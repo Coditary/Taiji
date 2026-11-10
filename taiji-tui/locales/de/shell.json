@@ -44,7 +44,8 @@
   },
   "folder_menu": {
     "open": "Ordner öffnen",
-    "new_chat": "Neuer Chat"
+    "new_chat": "Neuer Chat",
+    "delete": "Entfernen"
   },
   "footer": {
     "shortcuts_default": "Tab: Fokus · Umsch+Enter: Zeile · Enter: Senden · Esc: Stopp"

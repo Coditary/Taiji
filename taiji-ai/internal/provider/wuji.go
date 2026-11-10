@@ -21,6 +21,7 @@ type wujiProvider struct {
 	model       string
 	maxTokens   int
 	temperature float64
+	cfg         *taijicfg.Config
 	client      *WujiCoreClient
 }
 
@@ -45,6 +46,7 @@ func newWujiProvider(id string, pc taijicfg.ProviderConfig, cfg *taijicfg.Config
 		model:       strings.TrimSpace(pc.Model),
 		maxTokens:   pc.MaxTokens,
 		temperature: pc.Temperature,
+		cfg:         cfg,
 	}, nil
 }
 
@@ -96,7 +98,7 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 		messages = fromChatformatMessages(chatformat.SanitizeMessages(toChatformatMessages(messages)))
 	}
 	model := firstNonEmpty(req.Model, p.model)
-	model = modelref.Expand(model, modelref.Candidates(nil, p.id, p.model, model))
+	model = modelref.Expand(model, modelref.Candidates(p.cfg, p.id, p.model, model))
 	reqBody := map[string]any{
 		"messages":    messages,
 		"tools":       req.Tools,

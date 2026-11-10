@@ -57,6 +57,18 @@ func (m *TodoManager) Set(sessionID string, items []todoItem) (string, error) {
 	return m.FormatList(sessionID), nil
 }
 
+func (m *TodoManager) Clear(sessionID string) (string, error) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	m.sessions[sid] = []todoItem{}
+	m.mu.Unlock()
+	InvalidateSessionHUDCache(sessionID)
+	if err := m.persist(sessionID, []todoItem{}); err != nil {
+		return "", err
+	}
+	return m.FormatList(sessionID), nil
+}
+
 func (m *TodoManager) Update(sessionID string, items []todoItem) (string, error) {
 	if len(items) == 0 {
 		return "", fmt.Errorf("items must not be empty for update")

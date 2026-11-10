@@ -9,8 +9,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(TAIJI_TUI_FETCH_TUINATOR "Fetch Tuinator from GitHub when no local tree is set" ON)
 option(TAIJI_TUI_BUILD_TESTS "Build taiji-tui component tests and JSON test-agent" OFF)
 set(TAIJI_TUI_TUINATOR_DIR "" CACHE PATH "Local Tuinator source tree (overrides fetch)")
-if(TAIJI_TUI_TUINATOR_DIR STREQUAL "" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../Coditary/core/Tuinator/CMakeLists.txt")
-    set(TAIJI_TUI_TUINATOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../Coditary/core/Tuinator")
+# Do not auto-pick ../../../Coditary/core/Tuinator — stale trees break builds; default is fetch main.
+if(TAIJI_TUI_TUINATOR_DIR STREQUAL "" AND DEFINED ENV{TAIJI_TUI_TUINATOR_DIR} AND NOT "$ENV{TAIJI_TUI_TUINATOR_DIR}" STREQUAL "")
+    set(TAIJI_TUI_TUINATOR_DIR "$ENV{TAIJI_TUI_TUINATOR_DIR}" CACHE PATH "Local Tuinator source tree (overrides fetch)" FORCE)
 endif()
 
 set(TAIJI_AI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../taiji-ai")
@@ -142,6 +143,7 @@ elseif(TAIJI_TUI_FETCH_TUINATOR)
         tuinator
         GIT_REPOSITORY https://github.com/Coditary/Tuinator.git
         GIT_TAG main
+        GIT_SHALLOW TRUE
     )
     set(TUINATOR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(TUINATOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)

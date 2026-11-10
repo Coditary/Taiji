@@ -191,6 +191,7 @@ class ChatApp {
     bool try_reattach_worker_for_session(const std::string& session_id);
     void apply_turns_to_chat_ui();
     void delete_session(const std::string& project_root, const std::string& session_id);
+    void delete_project(const std::string& project_root);
     void show_session_context_menu(const tuinator::Point& position, const std::string& project_root,
                                    const std::string& session_id);
     void create_new_session(const std::string& project_root = "");

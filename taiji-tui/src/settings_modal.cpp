@@ -619,6 +619,8 @@ std::string SettingsModal::build_apply_json() const {
     json_escape_append(body, draft_.provider);
     body += ",\"model\":";
     json_escape_append(body, draft_.model);
+    body += ",\"model_default\":";
+    json_escape_append(body, draft_.model_default);
     {
         std::ostringstream num;
         num << draft_.temperature;

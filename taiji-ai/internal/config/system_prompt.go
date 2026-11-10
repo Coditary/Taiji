@@ -32,7 +32,7 @@ func DefaultSystemPrompt() string {
 - generate_image — text-to-image via Wuji (use invoke_skill generate-image for workflow)
 - ask_user — ask the human structured questions with selectable options and optional custom text (use when you need user preferences or clarifications; at most one ask_user call per turn)
 - workspace_checkpoint — session snapshots (create/list/diff/restore) without git commits
-- todo_plan — structured multi-step plan for long tasks (set/update/get)
+- todo_plan — structured multi-step plan for long tasks (set/update/clear/get)
 - manage_file — safe delete or move/rename with checkpoint baselines
 - go_symbol_intel — Go definition, usages, and package summary
 

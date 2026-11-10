@@ -267,9 +267,6 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	out.ProviderIsLocal = providerIsLocalEngine(h.cfg, providerID)
 	if pc, ok := h.cfg.Providers[providerID]; ok {
 		out.ModelDefault = modelref.Display(strings.TrimSpace(pc.Model))
-		if out.Model == "" {
-			out.Model = out.ModelDefault
-		}
 		if !out.TemperatureSet && pc.Temperature > 0 {
 			out.Temperature = pc.Temperature
 		}
@@ -589,15 +586,8 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 	if providerID == "" && h.session != nil {
 		providerID = h.session.ResolveProviderID(h.cfg)
 	}
-	candidates := modelref.Candidates(h.cfg, providerID)
-	defaultCanon := modelref.Expand(strings.TrimSpace(payload.ModelDefault), candidates)
-	userCanon := modelref.Expand(strings.TrimSpace(payload.Model), candidates)
-	if userCanon == "" || userCanon == defaultCanon ||
-		modelref.Display(userCanon) == modelref.Display(defaultCanon) {
-		st.Model = ""
-	} else {
-		st.Model = modelref.Display(userCanon)
-	}
+	applySessionModelOverride(h.cfg, providerID, payload.Model, payload.ModelDefault, &st)
+	syncProviderModelFromSessionSettings(h.cfg, providerID, &st)
 
 	if payload.TemperatureSet {
 		v := payload.Temperature
@@ -659,6 +649,53 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	h.session.State.Settings = st
 	return h.session.Save()
+}
+
+// syncProviderModelFromSessionSettings persists the chosen model on the provider entry so
+// restarts and new sessions pick it up even when the session override is empty.
+func syncProviderModelFromSessionSettings(cfg *taijicfg.Config, providerID string, st *session.Settings) {
+	if cfg == nil || st == nil || cfg.Providers == nil {
+		return
+	}
+	providerID = strings.TrimSpace(providerID)
+	display := strings.TrimSpace(st.Model)
+	if providerID == "" || display == "" {
+		return
+	}
+	pc, ok := cfg.Providers[providerID]
+	if !ok {
+		return
+	}
+	canon := modelref.Expand(display, modelref.Candidates(cfg, providerID))
+	if canon == "" {
+		canon = display
+	}
+	pc.Model = canon
+	pc.Pinned = true
+	cfg.Providers[providerID] = pc
+}
+
+func applySessionModelOverride(cfg *taijicfg.Config, providerID, model, modelDefault string, st *session.Settings) {
+	if st == nil {
+		return
+	}
+	providerID = strings.TrimSpace(providerID)
+	candidates := modelref.Candidates(cfg, providerID)
+	defaultDisplay := strings.TrimSpace(modelDefault)
+	if defaultDisplay == "" {
+		if pc, ok := cfg.Providers[providerID]; ok {
+			defaultDisplay = modelref.Display(strings.TrimSpace(pc.Model))
+		}
+	}
+	userDisplay := modelref.Display(modelref.Expand(strings.TrimSpace(model), candidates))
+	if userDisplay == "" {
+		userDisplay = modelref.Display(strings.TrimSpace(model))
+	}
+	if userDisplay == "" || userDisplay == defaultDisplay {
+		st.Model = ""
+		return
+	}
+	st.Model = userDisplay
 }
 
 func normalizeMCPToolsDeny(items []string) []string {

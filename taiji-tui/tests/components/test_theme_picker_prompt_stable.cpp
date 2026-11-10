@@ -5,6 +5,7 @@
 #include <tuinator/testing/cell_styles.hpp>
 #include <tuinator/testing/widget_query.hpp>
 
+#include "chat_input.hpp"
 #include "chat_input_bar.hpp"
 #include "message_composer.hpp"
 #include "scenes/scenes.hpp"
@@ -57,7 +58,7 @@ int painted_prompt_cells(const tuinator::testing::AppDriver& driver) {
 
 } // namespace
 
-/// While the theme list is open (and while previewing another theme), the prompt row must not shrink or change copy.
+/// While the theme list is open, prompt size stays stable; placeholder switches to filter copy, then restores after commit.
 TAIJI_TUI_TEST(theme_picker_keeps_prompt_bar_while_open_and_after_commit) {
     tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
     ui_apply_stylesheet(bootstrap, "dark");
@@ -85,7 +86,8 @@ TAIJI_TUI_TEST(theme_picker_keeps_prompt_bar_while_open_and_after_commit) {
 
     TAIJI_TUI_CHECK(mc->is_theme_picker_open());
     TAIJI_TUI_CHECK(input->value() == "Hallo");
-    TAIJI_TUI_CHECK(input->placeholder() == baseline_placeholder);
+    TAIJI_TUI_CHECK(input->placeholder().find("Filter") != std::string::npos);
+    TAIJI_TUI_CHECK(input->model_label().empty());
     TAIJI_TUI_CHECK(metrics_match(prompt_bar_metrics(driver), baseline));
 
     TAIJI_TUI_CHECK(mc->route_theme_picker_key(down_key()));
@@ -146,6 +148,44 @@ TAIJI_TUI_TEST(centered_chat_column_aligns_composer_to_stream_width) {
     TAIJI_TUI_CHECK(composer != nullptr);
     const ChatStreamLayout stream = chat_stream_layout_in_widget(80);
     TAIJI_TUI_CHECK(composer->bounds().width == stream.content_width);
+
+    ui_set_chat_stream_panel_width(0);
+}
+
+TAIJI_TUI_TEST(long_model_name_does_not_merge_with_composer_placeholder) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+    ui_set_chat_stream_panel_width(100);
+
+    tuinator::testing::AppDriver driver({52, 20}, taiji::ui::test_scenes::make_composer_column());
+    driver.present();
+
+    ChatTextInput* input = dynamic_cast<ChatTextInput*>(
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerPromptInput));
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->bounds().height >= 3);
+    input->set_model_info("gemma4_26b-128k-nothink", "Llama Local");
+    driver.focus(taiji::ui::test_id::kComposerPromptInput);
+    driver.present();
+
+    const std::string needle = input->placeholder();
+    TAIJI_TUI_CHECK(!needle.empty());
+    const std::string screen = driver.backend().snapshot();
+    const std::size_t prompt_row = screen.rfind(needle.substr(0, 8));
+    if (prompt_row != std::string::npos) {
+        const std::string row = screen.substr(prompt_row, 96);
+        TAIJI_TUI_CHECK(row.find("...-") == std::string::npos);
+        TAIJI_TUI_CHECK(row.find("…-") == std::string::npos);
+    }
+
+    MessageComposer* mc = dynamic_cast<MessageComposer*>(
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerRoot));
+    TAIJI_TUI_CHECK(mc != nullptr);
+    const int base_h = input->bounds().height;
+    mc->open_theme_picker("dark");
+    driver.present();
+    TAIJI_TUI_CHECK(mc->is_theme_picker_open());
+    TAIJI_TUI_CHECK(input->bounds().height >= base_h);
 
     ui_set_chat_stream_panel_width(0);
 }

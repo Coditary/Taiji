@@ -78,6 +78,10 @@ TAIJI_TUI_TEST(theme_picker_ctrl_t_enter_keeps_prompt_in_full_chat_app) {
 
     TAIJI_TUI_CHECK(painted_prompt_cells(*memory, *prompt) == baseline_cells);
     TAIJI_TUI_CHECK(prompt->bounds().width == baseline_width);
+    TAIJI_TUI_CHECK(prompt->bounds().height >= 3);
+    TAIJI_TUI_CHECK(chat_input->model_label().empty());
+    TAIJI_TUI_CHECK(!chat_input->placeholder().empty());
+    TAIJI_TUI_CHECK(chat_input->placeholder().find("Filter") != std::string::npos);
 
     app.dispatch_event(down_key());
     app.present();

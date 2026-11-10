@@ -13,6 +13,8 @@ class ChatTextInput : public tuinator::TextInput {
     ChatTextInput(tuinator::TextInputOptions options, tuinator::Style style, tuinator::Style focused_style);
 
     void set_model_info(std::string model, std::string provider);
+    const std::string& model_label() const { return model_label_; }
+    const std::string& provider_label() const { return provider_label_; }
     void sync_frame_border_style();
     void sync_field_styles(tuinator::Style normal, tuinator::Style focused);
     void set_quick_key_handler(QuickKeyHandler handler);
@@ -28,6 +30,7 @@ class ChatTextInput : public tuinator::TextInput {
 
     bool wants_initial_focus() const override { return true; }
 
+    tuinator::Size preferred_size() const override;
     void layout(tuinator::Rect bounds) override;
     void paint(tuinator::PaintContext& ctx) const override;
     bool handle_event(const tuinator::Event& event) override;

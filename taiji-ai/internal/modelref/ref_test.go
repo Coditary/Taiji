@@ -20,3 +20,12 @@ func TestExpand(t *testing.T) {
 		t.Fatalf("Expand canonical: %q", got)
 	}
 }
+
+func TestExpandShortLlamaNameNotInConfiguredCandidates(t *testing.T) {
+	// Picker can list manifest models while config still points at another default.
+	candidates := []string{"ollama/gemma4_26b-128k-nothink.gguf"}
+	want := "ollama/gemma4_e2b.gguf"
+	if got := Expand("gemma4_e2b", candidates); got != want {
+		t.Fatalf("Expand: got %q want %q", got, want)
+	}
+}

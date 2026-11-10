@@ -12,7 +12,7 @@ type TodoPlanTool struct{}
 func (TodoPlanTool) Name() string { return "todo_plan" }
 
 func (TodoPlanTool) Description() string {
-	return "Track multi-step work in the current session. Actions: set (replace list), update (merge by id), get. Status: pending, in_progress, done, cancelled."
+	return "Track multi-step work in the current session. Actions: set (replace list), update (merge by id), clear (remove all), get. Status: pending, in_progress, done, cancelled."
 }
 
 func (TodoPlanTool) Parameters() map[string]any {
@@ -21,7 +21,7 @@ func (TodoPlanTool) Parameters() map[string]any {
 		"properties": map[string]any{
 			"action": map[string]any{
 				"type":        "string",
-				"description": "set | update | get",
+				"description": "set | update | clear | get",
 			},
 			"items": map[string]any{
 				"type": "array",
@@ -57,6 +57,8 @@ func (TodoPlanTool) Run(ctx context.Context, args map[string]any) (string, error
 			return "", err
 		}
 		return mgr.Update(sessionID, items)
+	case "clear":
+		return mgr.Clear(sessionID)
 	case "get":
 		return mgr.Get(sessionID), nil
 	default:

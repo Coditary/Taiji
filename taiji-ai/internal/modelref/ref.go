@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
+	"github.com/coditary/taiji/internal/wujipath"
 )
 
 // Display strips Wuji llama storage prefixes (ollama/… and .gguf) for UI and session storage.
@@ -50,6 +51,11 @@ func Expand(input string, candidates []string) string {
 		if len(candidates) == 0 {
 			return try
 		}
+		for _, c := range candidates {
+			if strings.HasPrefix(c, "ollama/") {
+				return try
+			}
+		}
 	}
 	return input
 }
@@ -75,8 +81,27 @@ func Candidates(cfg *taijicfg.Config, providerID string, extra ...string) []stri
 	if cfg == nil || cfg.Providers == nil {
 		return out
 	}
+	wujiID := providerID
 	if pc, ok := cfg.Providers[providerID]; ok {
 		add(pc.Model)
+		if id := strings.TrimSpace(pc.ProviderID); id != "" {
+			wujiID = id
+		}
+	}
+	for id, pc := range cfg.Providers {
+		driver := strings.TrimSpace(pc.ProviderID)
+		if driver == "" {
+			driver = id
+		}
+		if driver != wujiID && id != providerID {
+			continue
+		}
+		add(pc.Model)
+	}
+	if wujiID == "llama" {
+		for _, ref := range wujipath.LlamaOllamaModelRefs() {
+			add(ref)
+		}
 	}
 	return out
 }

@@ -201,12 +201,10 @@ tuinator::Size MessageComposer::preferred_size() const {
 }
 
 tuinator::Rect MessageComposer::stream_bounds(const tuinator::Rect& bounds) const {
-    const ChatStreamLayout column = chat_stream_layout_in_widget(bounds.width);
-    // CenteredChatColumn already lays the composer on the stream column; do not inset twice.
-    if (column.offset_x == 0 && bounds.width <= column.content_width) {
-        return bounds;
-    }
-    return {bounds.x + column.offset_x, bounds.y, column.content_width, bounds.height};
+    // ChatInputBar/CenteredChatColumn already apply chat_stream_layout_in_widget().
+    // A second inset here (e.g. stale ui_set_chat_stream_panel_width from the scroll viewport)
+    // shrinks and shifts the prompt, so model chrome and placeholder paint on top of each other.
+    return bounds;
 }
 
 void MessageComposer::layout(tuinator::Rect bounds) {
@@ -1182,8 +1180,17 @@ void MessageComposer::open_theme_picker(const std::string& active_theme_id) {
     close_actor_picker();
     theme_revert_id_ = active_theme_id;
     stashed_input_ = input_->value();
+    stashed_model_label_ = input_->model_label();
+    stashed_provider_label_ = input_->provider_label();
+    input_->set_model_info("", "");
+    const bool draft_saved = !stashed_input_.empty();
+    const std::string ph =
+        ui_tr("common", draft_saved ? "theme_picker.filter_placeholder_draft" : "theme_picker.filter_placeholder");
+    input_->set_placeholder(ph.empty() ? (draft_saved ? "Filter themes — Esc restores your message"
+                                                     : "Filter color themes...")
+                                      : ph);
     input_->set_composer_intercept_key([this](const tuinator::KeyPress& key) { return route_theme_picker_key(key); });
-    theme_picker_.open(active_theme_id, !stashed_input_.empty());
+    theme_picker_.open(active_theme_id, draft_saved);
     if (on_palette_open_changed_) {
         on_palette_open_changed_(true);
     }
@@ -1218,6 +1225,11 @@ void MessageComposer::restore_stashed_input() {
     }
     input_->set_composer_intercept_key(nullptr);
     input_->set_placeholder(default_input_placeholder_);
+    if (!stashed_model_label_.empty() || !stashed_provider_label_.empty()) {
+        input_->set_model_info(stashed_model_label_, stashed_provider_label_);
+    }
+    stashed_model_label_.clear();
+    stashed_provider_label_.clear();
     const std::string restored = stashed_input_;
     stashed_input_.clear();
     input_->set_value(restored);

@@ -60,6 +60,43 @@ func TestSetActiveBranchExplicit(t *testing.T) {
 	}
 }
 
+func TestTodoPlanClear(t *testing.T) {
+	root := t.TempDir()
+	SetWorkspaceRootsForTest(root, filepath.Join(root, "sessions"))
+	ctx := WithToolSessionID(context.Background(), "todo-clear")
+	tool := TodoPlanTool{}
+	_, err := tool.Run(ctx, map[string]any{
+		"action": "set",
+		"items": []any{
+			map[string]any{"id": "a", "task": "keep me briefly", "status": "pending"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tool.Run(ctx, map[string]any{"action": "clear"})
+	if err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if out != "no todos" {
+		t.Fatalf("clear out=%q want no todos", out)
+	}
+	getOut, err := tool.Run(ctx, map[string]any{"action": "get"})
+	if err != nil || getOut != "no todos" {
+		t.Fatalf("get after clear: err=%v out=%q", err, getOut)
+	}
+	if FormatTodosSidebar("todo-clear") != "" {
+		t.Fatalf("sidebar should be empty after clear")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "sessions", "todo-clear", "todos.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(raw)) != "[]" {
+		t.Fatalf("persisted todos=%s", raw)
+	}
+}
+
 func TestTodoPlanSetGetUpdate(t *testing.T) {
 	ctx := WithToolSessionID(context.Background(), "todo-sess")
 	tool := TodoPlanTool{}

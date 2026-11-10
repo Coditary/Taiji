@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 419,
+  "key_count": 420,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -319,6 +319,7 @@
       "empty.quick_index_codebase",
       "empty.uncommitted_many",
       "empty.uncommitted_one",
+      "folder_menu.delete",
       "folder_menu.new_chat",
       "folder_menu.open",
       "footer.shortcuts_default",
@@ -1894,6 +1895,11 @@
       "module": "shell",
       "key": "empty.uncommitted_one",
       "en": "{count} uncommitted change"
+    },
+    {
+      "module": "shell",
+      "key": "folder_menu.delete",
+      "en": "Remove"
     },
     {
       "module": "shell",

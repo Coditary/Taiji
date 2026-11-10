@@ -90,6 +90,7 @@ int taiji_session_switch(uint64_t handle, char* project_root, char* session_id, 
 int taiji_session_new(uint64_t handle, char* project_root, char** error_out);
 int taiji_session_is_draft(uint64_t handle);
 int taiji_session_delete(uint64_t handle, char* project_root, char* session_id, char** error_out);
+int taiji_project_delete(uint64_t handle, char* project_root, char** error_out);
 char* taiji_init_error(void);
 
 int taiji_question_reply(uint64_t handle, char* request_id, char* answers_json);

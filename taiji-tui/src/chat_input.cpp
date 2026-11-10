@@ -39,17 +39,27 @@ void ChatTextInput::set_model_info(std::string model, std::string provider) {
     model_label_ = std::move(model);
     provider_label_ = std::move(provider);
 
-    std::string border;
-    if (!model_label_.empty()) {
-        border = std::string(kNfModel) + " " + model_label_;
-        if (!provider_label_.empty()) {
-            border += "  ";
-            border += provider_label_;
-        }
-    }
-    options_.border_label = std::move(border);
+    // Model chrome is painted in paint_border_label(); avoid Tuinator's embedded border_label
+    // (double paint + truncated label bleeding into the placeholder row on narrow widths).
+    options_.border_label.clear();
     set_options(options_);
+    mark_layout_dirty();
     mark_dirty();
+}
+
+tuinator::Size ChatTextInput::preferred_size() const {
+    tuinator::Size size = TextInput::preferred_size();
+    if (model_label_.empty() || options_.chrome != tuinator::TextInputChrome::Framed) {
+        return size;
+    }
+    std::string border = std::string(kNfModel) + " " + model_label_;
+    if (!provider_label_.empty()) {
+        border += "  ";
+        border += provider_label_;
+    }
+    const int label_w = tuinator::text_display_width(border) + 6;
+    size.width = std::max(size.width, label_w);
+    return size;
 }
 
 void ChatTextInput::set_quick_key_handler(QuickKeyHandler handler) {
@@ -183,22 +193,39 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
     const std::string spacer = provider_label_.empty() ? "" : "  ";
     const std::string provider_text = provider_label_;
 
-    const int content_w = tuinator::text_display_width(icon_text + model_text + spacer + provider_text);
-    const int erase_w = std::min(erase_reserve, content_w + 2);
-    if (erase_w > 0) {
+    const int inner_width = std::max(0, bounds_.width - 2);
+    int label_budget = std::max(0, inner_width - (label_start - 1) - 1);
+    if (erase_reserve > 0) {
+        label_budget = std::min(label_budget, erase_reserve);
+    }
+
+    if (label_budget > 0) {
         tuinator::Style erase = border_style;
-        ctx.canvas.fill_rect({label_start, 0, erase_w, 1}, ' ', erase);
+        ctx.canvas.fill_rect({label_start, 0, label_budget, 1}, ' ', erase);
     }
 
     int x = label_start;
-    ctx.canvas.draw_text({x, 0}, icon_text, icon_style);
-    x += tuinator::text_display_width(icon_text);
-    ctx.canvas.draw_text({x, 0}, model_text, model_style);
-    x += tuinator::text_display_width(model_text);
-    if (!provider_text.empty()) {
-        ctx.canvas.draw_text({x, 0}, spacer, provider_style);
-        x += tuinator::text_display_width(spacer);
-        ctx.canvas.draw_text({x, 0}, provider_text, provider_style);
+    int remaining = label_budget;
+    if (remaining > 0) {
+        const std::size_t icon_bytes = tuinator::text_byte_length_for_width(icon_text, remaining);
+        const std::string icon_draw = icon_text.substr(0, icon_bytes);
+        ctx.canvas.draw_text({x, 0}, icon_draw, icon_style);
+        const int icon_w = tuinator::text_display_width(icon_draw);
+        x += icon_w;
+        remaining -= icon_w;
+    }
+    if (remaining > 0 && !model_text.empty()) {
+        const std::size_t model_bytes = tuinator::text_byte_length_for_width(model_text, remaining);
+        const std::string model_draw = model_text.substr(0, model_bytes);
+        ctx.canvas.draw_text({x, 0}, model_draw, model_style);
+        const int model_w = tuinator::text_display_width(model_draw);
+        x += model_w;
+        remaining -= model_w;
+    }
+    if (remaining > 0 && !provider_text.empty()) {
+        const std::string tail = spacer + provider_text;
+        const std::size_t tail_bytes = tuinator::text_byte_length_for_width(tail, remaining);
+        ctx.canvas.draw_text({x, 0}, tail.substr(0, tail_bytes), provider_style);
     }
 }
 

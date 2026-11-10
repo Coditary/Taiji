@@ -1021,8 +1021,11 @@ void ChatApp::set_root() {
         app_.invalidate();
     });
     message_composer_->set_host_context([this]() { return build_message_composer_context(); });
-    message_composer_->set_on_palette_open_changed([this](bool) {
+    message_composer_->set_on_palette_open_changed([this](bool open) {
         sync_prompt_and_chat_layout();
+        if (!open) {
+            refresh_input_model_info();
+        }
         app_.repaint_all();
         focus_input();
     });
@@ -4258,11 +4261,14 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
     if (session_id.empty()) {
         const std::string open_label = ui_shell("folder_menu.open");
         const std::string new_label = ui_shell("folder_menu.new_chat");
+        const std::string delete_label = ui_shell("folder_menu.delete");
         menu->set_items({
             SessionContextMenu::Item{open_label.empty() ? "Open folder" : open_label,
                                      [this, project]() { open_workspace_folder(project); }},
             SessionContextMenu::Item{new_label.empty() ? "New chat" : new_label,
                                      [this, project]() { create_new_session(project); }},
+            SessionContextMenu::Item{delete_label.empty() ? "Remove" : delete_label,
+                                     [this, project]() { delete_project(project); }},
         });
         menu->show(position);
         app_.repaint_all();
@@ -4276,6 +4282,62 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
     });
     menu->show(position);
     app_.repaint_all();
+}
+
+void ChatApp::delete_project(const std::string& project_root) {
+    if (taiji_handle_ == 0 || project_root.empty()) {
+        return;
+    }
+
+    const std::string project = normalize_project_root(project_root);
+    const bool deleting_current = !project.empty() && project == normalize_project_root("");
+
+    if (deleting_current && worker_busy_ && is_worker_session_visible()) {
+        taiji_cancel(taiji_handle_);
+        detached_worker_.reset();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+        worker_busy_ = false;
+        has_active_turn_ = false;
+    }
+
+    char* error = nullptr;
+    if (taiji_project_delete(taiji_handle_, const_cast<char*>(project_root.c_str()), &error) == 0) {
+        if (error != nullptr) {
+            set_footer_status(ui_shell("status.failed_delete_session_prefix") + error);
+            std::free(error);
+        }
+        return;
+    }
+    if (error != nullptr) {
+        std::free(error);
+    }
+
+    new_session_composer_drafts_.erase(project);
+
+    if (deleting_current) {
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            turns_.clear();
+            job_queue_.clear();
+        }
+        for (std::size_t idx = 0; idx < turn_views_.size(); ++idx) {
+            clear_turn_view(idx);
+        }
+        request_chat_layout_refresh();
+        flush_chat_layout(true);
+        reload_turns_from_backend();
+        sync_empty_state();
+        refresh_decisions_sidebar();
+        refresh_todos_sidebar();
+    }
+
+    refresh_session_sidebar();
+    refresh_session_nav();
+    refresh_context_sidebar();
+    refresh_status_footer();
+    focus_input();
 }
 
 void ChatApp::delete_session(const std::string& project_root, const std::string& session_id) {

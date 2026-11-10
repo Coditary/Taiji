@@ -1,4 +1,23 @@
 default_provider: ""
+# Local Llama (Wuji) — example; copy into .taiji/config.yaml:
+# default_provider: gemma4e2b
+# providers:
+#   gemma4:
+#     type: wuji
+#     endpoint: auto
+#     provider_id: llama
+#     model: ollama/gemma4_26b-128k-nothink.gguf
+#     max_tokens: 4096
+#     temperature: 0.3
+#     pinned: true
+#   gemma4e2b:
+#     type: wuji
+#     endpoint: auto
+#     provider_id: llama
+#     model: ollama/gemma4_e2b.gguf
+#     max_tokens: 4096
+#     temperature: 0.3
+#     pinned: true
 wuji:
   auto_sync: false
   endpoint: auto

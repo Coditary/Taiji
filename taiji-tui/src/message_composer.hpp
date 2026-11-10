@@ -138,6 +138,8 @@ class MessageComposer : public tuinator::Widget {
     std::function<void(const std::string&)> on_theme_picked_;
     std::function<void(const tuinator::TerminalImage&, const std::string&)> on_image_preview_;
     std::string stashed_input_;
+    std::string stashed_model_label_;
+    std::string stashed_provider_label_;
     std::string actor_stash_prefix_;
     std::string theme_revert_id_;
     std::string default_input_placeholder_;

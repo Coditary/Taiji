@@ -89,6 +89,33 @@ func RegisterProject(root string, local bool) error {
 	return saveProjectsRegistry(entries)
 }
 
+// UnregisterProject removes a project root from the global registry (sidebar list only).
+func UnregisterProject(root string) error {
+	root = cleanProjectRoot(root)
+	if root == "" {
+		return nil
+	}
+	path := projectsRegistryPath()
+	if path == "" {
+		return nil
+	}
+	entries, err := loadProjectsRegistry()
+	if err != nil {
+		return err
+	}
+	filtered := entries[:0]
+	for _, entry := range entries {
+		if cleanProjectRoot(entry.Root) == root {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	if len(filtered) == len(entries) {
+		return nil
+	}
+	return saveProjectsRegistry(filtered)
+}
+
 func loadProjectsRegistry() ([]ProjectEntry, error) {
 	path := projectsRegistryPath()
 	if path == "" {

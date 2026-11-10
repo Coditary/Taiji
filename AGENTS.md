@@ -58,7 +58,7 @@ cmake --build build
 ./build/tuinator-tests
 ```
 
-Taiji links a local Tuinator via `TAIJI_TUI_TUINATOR_DIR` (see `taiji-tui/CMakeLists.txt`). After Tuinator changes, rebuild `taiji-tui`.
+By default `taiji-tui` **fetches Tuinator `main` from GitHub** at configure time. For a local tree, pass `-DTAIJI_TUI_TUINATOR_DIR=...` or set env `TAIJI_TUI_TUINATOR_DIR`. After Tuinator changes, reconfigure/rebuild `taiji-tui` (if the build still points at an old cached path, remove `taiji-tui/build` and configure again).
 
 ---
 

@@ -1719,6 +1719,56 @@ func taiji_session_delete(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 	return 1
 }
 
+//export taiji_project_delete
+func taiji_project_delete(handle C.uint64_t, projectRoot *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.cfg == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+
+	root := strings.TrimSpace(C.GoString(projectRoot))
+	if root == "" {
+		if errorOut != nil {
+			*errorOut = C.CString("project root is required")
+		}
+		return 0
+	}
+	abs, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	root = abs
+
+	currentRoot := strings.TrimSpace(h.cfg.Root)
+	if currentRoot != "" {
+		if currentAbs, err := filepath.Abs(filepath.Clean(currentRoot)); err == nil {
+			currentRoot = currentAbs
+		}
+	}
+	deletingCurrent := currentRoot != "" && root == currentRoot
+
+	if err := session.RemoveProject(root); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+
+	if deletingCurrent {
+		_ = session.ClearDirBinding(h.cfg.Root, h.workDir)
+		h.setSession(nil)
+	}
+	return 1
+}
+
 //export taiji_question_reply
 func taiji_question_reply(handle C.uint64_t, requestID *C.char, answersJSON *C.char) C.int {
 	handlesMu.Lock()
