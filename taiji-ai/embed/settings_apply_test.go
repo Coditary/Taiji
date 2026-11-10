@@ -156,3 +156,70 @@ func TestSetActiveSessionModelRejectsEmptyAndMissingRuntime(t *testing.T) {
 		t.Fatal("missing session should fail")
 	}
 }
+
+func TestApplySettingsFollowTheNextFolder(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	rootA := t.TempDir()
+	cfgA := &taijicfg.Config{
+		Root:         rootA,
+		StorageLocal: true,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"gemma4": {Model: "alpha"},
+		},
+	}
+	sessA, err := session.New(rootA, "a", "other", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessA.State.Name = "Chat A"
+	h := &runtimeHandle{cfg: cfgA, session: sessA, workDir: rootA}
+	steps := 12
+	if err := applySettingsPayload(h, settingsPayload{
+		Scope:          "chat",
+		Provider:       "gemma4",
+		Presentation:   "whatsapp",
+		MaxSteps:       steps,
+		ChainOfThought: "full",
+		SessionName:    "Chat A",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rootB := t.TempDir()
+	cfgB := &taijicfg.Config{
+		Root:         rootB,
+		StorageLocal: true,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"gemma4": {Model: "beta"},
+		},
+	}
+	sessB, err := session.New(rootB, "b", "other", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB.State.Name = "Chat B"
+	next := &runtimeHandle{cfg: cfgB, workDir: rootB}
+	next.setSession(sessB)
+
+	if sessB.State.Name != "Chat B" {
+		t.Fatalf("session name = %q", sessB.State.Name)
+	}
+	if sessB.State.Provider != "gemma4" {
+		t.Fatalf("provider = %q", sessB.State.Provider)
+	}
+	if sessB.State.Settings.Presentation != "whatsapp" {
+		t.Fatalf("presentation = %q", sessB.State.Settings.Presentation)
+	}
+	if sessB.State.Settings.MaxSteps == nil || *sessB.State.Settings.MaxSteps != 12 {
+		t.Fatalf("max_steps = %v", sessB.State.Settings.MaxSteps)
+	}
+	got := buildSettingsPayload(next, "chat")
+	if got.Presentation != "whatsapp" || got.Provider != "gemma4" || got.MaxSteps != 12 {
+		t.Fatalf("settings in other folder = %+v", got)
+	}
+	if got.ChainOfThought != "full" {
+		t.Fatalf("chain_of_thought = %q", got.ChainOfThought)
+	}
+}

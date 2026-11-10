@@ -137,9 +137,7 @@ func loadAtRoot(root string, opts LoadOptions) (*Config, error) {
 	cfg.StorageLocal = storageLocal
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		applyGlobalMCPDefaults(cfg)
-		if !storageLocal {
-			applyGlobalUserPrefs(cfg)
-		}
+		applyGlobalUserPrefs(cfg)
 		ensureDecisionProfileDirs(cfg)
 		ensureMemoryDirs(cfg)
 		normalizeConfig(cfg)
@@ -156,9 +154,7 @@ func loadAtRoot(root string, opts LoadOptions) (*Config, error) {
 	cfg.StorageLocal = storageLocal
 	sanitizeLegacyWujiPaths(cfg)
 	applyGlobalMCPDefaults(cfg)
-	if !storageLocal {
-		applyGlobalUserPrefs(cfg)
-	}
+	applyGlobalUserPrefs(cfg)
 	ensureSkillsDirs(cfg)
 	ensurePacksDirs(cfg)
 	ensureDecisionProfileDirs(cfg)
@@ -312,6 +308,8 @@ type fileConfig struct {
 	UI              UIConfig                  `yaml:"ui,omitempty"`
 	STT             STTConfig                 `yaml:"stt,omitempty"`
 	Tools           ToolsConfig               `yaml:"tools,omitempty"`
+	// Chat holds settings-modal preferences that follow the user, not the folder.
+	Chat map[string]any `yaml:"chat,omitempty"`
 }
 
 // Save writes project config to the managed store or <root>/.taiji when local.

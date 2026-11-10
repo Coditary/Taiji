@@ -18,8 +18,71 @@ func applyGlobalUserPrefs(cfg *Config) {
 	if global == nil {
 		return
 	}
-	overlayUI(&cfg.UI, global.UI)
+	if globalUISaved(global.UI) {
+		cfg.UI = global.UI
+	} else {
+		overlayUI(&cfg.UI, global.UI)
+	}
 	mergeSTT(&cfg.STT, global.STT)
+}
+
+// globalUISaved reports whether the global file holds a Look/settings save.
+// An empty ui block must not wipe a project config.
+func globalUISaved(ui UIConfig) bool {
+	return strings.TrimSpace(ui.Theme) != "" ||
+		strings.TrimSpace(ui.Locale) != "" ||
+		strings.TrimSpace(ui.KeybindingStyle) != "" ||
+		strings.TrimSpace(ui.UserMessageStyle) != ""
+}
+
+// SaveGlobalChat stores settings-modal chat preferences in the global config file.
+func SaveGlobalChat(chat map[string]any) error {
+	fc, err := readOrCreateGlobalFile()
+	if err != nil {
+		return err
+	}
+	fc.Chat = chat
+	return writeGlobalFile(fc)
+}
+
+// LoadGlobalChat returns saved settings-modal chat preferences.
+func LoadGlobalChat() (map[string]any, bool) {
+	global := loadGlobalFileConfig()
+	if global == nil || len(global.Chat) == 0 {
+		return nil, false
+	}
+	return global.Chat, true
+}
+
+func readOrCreateGlobalFile() (fileConfig, error) {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return fileConfig{}, fmt.Errorf("global config dir is not set")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fileConfig{}, fmt.Errorf("create global config dir: %w", err)
+	}
+	var fc fileConfig
+	path := filepath.Join(dir, configFile)
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = yaml.Unmarshal(raw, &fc)
+	}
+	return fc, nil
+}
+
+func writeGlobalFile(fc fileConfig) error {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return fmt.Errorf("global config dir is not set")
+	}
+	raw, err := yaml.Marshal(fc)
+	if err != nil {
+		return fmt.Errorf("marshal global config: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, configFile), raw, 0o644); err != nil {
+		return fmt.Errorf("write global config: %w", err)
+	}
+	return nil
 }
 
 // SaveGlobalUserPrefs persists appearance and STT preferences to the global config file.

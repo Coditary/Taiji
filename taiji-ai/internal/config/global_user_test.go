@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// User saves keybinding_style=standard in a local .taiji project; global config still
-// has vim from an earlier session. On restart, standard must not be overwritten.
-func TestLoadLocalProjectKeybindingStyleNotOverriddenByGlobal(t *testing.T) {
+// Look is a user preference. A local project file must not hide a newer global save.
+func TestLoadLocalProjectUsesGlobalLook(t *testing.T) {
 	configHome := t.TempDir()
 	dataHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -22,22 +21,24 @@ func TestLoadLocalProjectKeybindingStyleNotOverriddenByGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	globalDir := GlobalConfigDir()
-	if err := os.MkdirAll(globalDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	globalPath := filepath.Join(globalDir, configFile)
-	globalYAML := `ui:
-  keybinding_style: vim
-`
-	if err := os.WriteFile(globalPath, []byte(globalYAML), 0o644); err != nil {
+	cfg := defaultConfig(root)
+	cfg.StorageLocal = true
+	cfg.UI.Theme = "nord"
+	cfg.UI.UserMessageStyle = "messenger"
+	cfg.UI.KeybindingStyle = "standard"
+	cfg.UI.ChatMaxWidth = 0
+	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg := defaultConfig(root)
-	cfg.StorageLocal = true
-	cfg.UI.KeybindingStyle = "standard"
-	if err := cfg.Save(); err != nil {
+	globalPath := filepath.Join(GlobalConfigDir(), configFile)
+	globalYAML := `ui:
+  theme: gruvbox_dark
+  keybinding_style: vim
+  user_message_style: cornered
+  chat_max_width: 88
+`
+	if err := os.WriteFile(globalPath, []byte(globalYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -45,9 +46,17 @@ func TestLoadLocalProjectKeybindingStyleNotOverriddenByGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.UI.KeybindingStyleOrDefault() != "standard" {
-		t.Fatalf("keybinding_style = %q, want standard (global vim must not override local save)",
-			loaded.UI.KeybindingStyleOrDefault())
+	if loaded.UI.Theme != "gruvbox_dark" {
+		t.Fatalf("theme = %q, want global gruvbox_dark", loaded.UI.Theme)
+	}
+	if loaded.UI.UserMessageStyleOrDefault() != "cornered" {
+		t.Fatalf("user_message_style = %q, want cornered", loaded.UI.UserMessageStyleOrDefault())
+	}
+	if loaded.UI.ChatMaxWidth != 88 {
+		t.Fatalf("chat_max_width = %d, want 88", loaded.UI.ChatMaxWidth)
+	}
+	if loaded.UI.KeybindingStyleOrDefault() != "vim" {
+		t.Fatalf("keybinding_style = %q, want global vim", loaded.UI.KeybindingStyleOrDefault())
 	}
 }
 

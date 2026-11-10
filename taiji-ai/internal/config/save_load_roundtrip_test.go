@@ -7,6 +7,8 @@ import (
 )
 
 func TestConfigSaveAndLoadRoundTrip(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	taijiDir := filepath.Join(root, dirName)
 	if err := os.MkdirAll(taijiDir, 0o755); err != nil {

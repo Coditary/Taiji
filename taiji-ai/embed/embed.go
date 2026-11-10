@@ -1169,6 +1169,7 @@ func (h *runtimeHandle) setSession(sess *session.Session) {
 	}
 	h.session = sess
 	if sess != nil {
+		applyGlobalChatSettings(h.cfg, sess)
 		h.activeSkills = skills.ActiveFromMessages(sess.State.Messages)
 	} else {
 		h.activeSkills = nil

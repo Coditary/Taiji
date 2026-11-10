@@ -13,6 +13,8 @@ import (
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/tools"
+
+	"gopkg.in/yaml.v3"
 )
 
 type mcpToolPayload struct {
@@ -555,7 +557,26 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 		applyAppearancePrefs(h.cfg, payload)
 		applySTTSettings(h.cfg, payload)
-		return h.cfg.Save()
+		if err := h.cfg.Save(); err != nil {
+			return err
+		}
+		st := session.Settings{}
+		if chat, ok := taijicfg.LoadGlobalChat(); ok {
+			if raw, err := yaml.Marshal(chat); err == nil {
+				_ = yaml.Unmarshal(raw, &st)
+			}
+		}
+		if id := strings.TrimSpace(payload.ProjectDefaultProvider); id != "" {
+			st.Provider = id
+		}
+		if payload.ProjectMaxSteps > 0 {
+			v := payload.ProjectMaxSteps
+			st.MaxSteps = &v
+		}
+		if mode := strings.TrimSpace(payload.ProjectChainOfThought); mode != "" {
+			st.ChainOfThought = mode
+		}
+		return saveGlobalChatSettings(st)
 	}
 
 	if h.session == nil {
@@ -646,9 +667,81 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 	if err := h.cfg.Save(); err != nil {
 		return err
 	}
+	if err := saveGlobalChatSettings(st); err != nil {
+		return err
+	}
 
 	h.session.State.Settings = st
 	return h.session.Save()
+}
+
+func saveGlobalChatSettings(st session.Settings) error {
+	st.Avatar = ""
+	st.ThemeColor = ""
+	st.TemplateDisplayName = ""
+	st.FewShotExamples = nil
+	st.ActorState = nil
+	st.FollowUpActor = ""
+	st.ChatTools = nil
+	st.InteractionMode = ""
+	st.ActiveGitBranch = ""
+	st.AgentGoalObjective = ""
+	st.AgentGoalStatus = ""
+	raw, err := yaml.Marshal(st)
+	if err != nil {
+		return err
+	}
+	var chat map[string]any
+	if err := yaml.Unmarshal(raw, &chat); err != nil {
+		return err
+	}
+	return taijicfg.SaveGlobalChat(chat)
+}
+
+func applyGlobalChatSettings(cfg *taijicfg.Config, sess *session.Session) {
+	if sess == nil {
+		return
+	}
+	chat, ok := taijicfg.LoadGlobalChat()
+	if !ok {
+		return
+	}
+	raw, err := yaml.Marshal(chat)
+	if err != nil {
+		return
+	}
+	var st session.Settings
+	if err := yaml.Unmarshal(raw, &st); err != nil {
+		return
+	}
+	prev := sess.State.Settings
+	st.Avatar = prev.Avatar
+	st.ThemeColor = prev.ThemeColor
+	st.TemplateDisplayName = prev.TemplateDisplayName
+	st.FewShotExamples = prev.FewShotExamples
+	st.ActorState = prev.ActorState
+	st.FollowUpActor = prev.FollowUpActor
+	st.ChatTools = prev.ChatTools
+	st.InteractionMode = prev.InteractionMode
+	st.ActiveGitBranch = prev.ActiveGitBranch
+	st.AgentGoalObjective = prev.AgentGoalObjective
+	st.AgentGoalStatus = prev.AgentGoalStatus
+	sess.State.Settings = st
+	if id := strings.TrimSpace(st.Provider); id != "" {
+		sess.State.Provider = id
+		if cfg != nil {
+			cfg.DefaultProvider = id
+			syncProviderModelFromSessionSettings(cfg, id, &st)
+		}
+	}
+	if cfg != nil && st.MaxSteps != nil && *st.MaxSteps > 0 {
+		cfg.Agent.MaxSteps = *st.MaxSteps
+	}
+	if cfg != nil {
+		if mode := strings.TrimSpace(st.ChainOfThought); mode != "" {
+			cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+		}
+	}
 }
 
 // syncProviderModelFromSessionSettings persists the chosen model on the provider entry so
