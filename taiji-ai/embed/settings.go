@@ -675,6 +675,45 @@ func syncProviderModelFromSessionSettings(cfg *taijicfg.Config, providerID strin
 	cfg.Providers[providerID] = pc
 }
 
+// setActiveSessionModel pins model on the active provider and session without rewriting other settings.
+func setActiveSessionModel(h *runtimeHandle, model string) error {
+	if h == nil || h.cfg == nil || h.session == nil {
+		return fmt.Errorf("runtime not ready")
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return fmt.Errorf("empty model")
+	}
+	providerID := activeProviderID(h)
+	if providerID == "" {
+		return fmt.Errorf("no provider")
+	}
+	if _, ok := h.cfg.Providers[providerID]; !ok {
+		return fmt.Errorf("unknown provider")
+	}
+	candidates := modelref.Candidates(h.cfg, providerID)
+	display := modelref.Display(modelref.Expand(model, candidates))
+	if display == "" {
+		display = modelref.Display(model)
+	}
+	if display == "" {
+		return fmt.Errorf("unknown model")
+	}
+	st := h.session.State.Settings
+	st.Model = display
+	h.session.State.Settings = st
+	syncProviderModelFromSessionSettings(h.cfg, providerID, &h.session.State.Settings)
+	modelDefault := ""
+	if pc, ok := h.cfg.Providers[providerID]; ok {
+		modelDefault = modelref.Display(strings.TrimSpace(pc.Model))
+	}
+	stripUnsupportedModelSettings(h, providerID, display, modelDefault, &h.session.State.Settings)
+	if err := h.cfg.Save(); err != nil {
+		return err
+	}
+	return h.session.Save()
+}
+
 func applySessionModelOverride(cfg *taijicfg.Config, providerID, model, modelDefault string, st *session.Settings) {
 	if st == nil {
 		return

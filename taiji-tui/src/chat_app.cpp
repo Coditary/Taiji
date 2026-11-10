@@ -1034,6 +1034,17 @@ void ChatApp::set_root() {
         sync_prompt_and_chat_layout();
         app_.repaint_all();
     });
+    message_composer_->set_on_model_picked([this](const std::string& model_id) {
+        if (taiji_handle_ == 0 || model_id.empty()) {
+            return;
+        }
+        taiji_session_set_model(taiji_handle_, const_cast<char*>(model_id.c_str()));
+        refresh_input_model_info();
+        if (context_panel_ != nullptr) {
+            context_panel_->set_model_label(chat_model_label_);
+        }
+        app_.repaint_all();
+    });
     message_composer_->set_on_theme_picked([this](const std::string& theme_id) {
         apply_ui_theme(theme_id);
         if (settings_modal_ != nullptr && taiji_handle_ != 0) {
@@ -1143,6 +1154,16 @@ void ChatApp::set_root() {
         if (try_graph_hotkey(*key)) {
             return true;
         }
+        const bool model_picker_open =
+            message_composer_ != nullptr && message_composer_->is_model_picker_open();
+        if (model_picker_open) {
+            if (message_composer_->route_model_picker_key(*key)) {
+                message_composer_->mark_dirty();
+                app_.repaint_all();
+                return true;
+            }
+            return false;
+        }
         const bool theme_picker_open =
             message_composer_ != nullptr && message_composer_->is_theme_picker_open();
         if (theme_picker_open) {
@@ -1202,6 +1223,10 @@ void ChatApp::set_root() {
                 enter_insert_mode();
                 return true;
             }
+        }
+        if (ui_keybinding_matches("Ctrl+M", *key)) {
+            open_model_picker();
+            return true;
         }
         if (ui_keybinding_matches(key_open_theme_picker_, *key)) {
             if (message_composer_ != nullptr) {
@@ -2488,6 +2513,48 @@ void ChatApp::set_footer_status(const std::string& text) {
     }
 }
 
+void ChatApp::open_model_picker() {
+    if (message_composer_ == nullptr || taiji_handle_ == 0 || message_composer_->is_composer_overlay_open()) {
+        return;
+    }
+    char scope_buf[] = "chat";
+    char* settings_raw = taiji_settings_get(taiji_handle_, scope_buf);
+    if (settings_raw == nullptr) {
+        return;
+    }
+    const std::string settings_json = settings_raw;
+    std::free(settings_raw);
+    const std::string provider_id = json_extract_string(settings_json, "provider");
+    std::string current_model = json_extract_string(settings_json, "model");
+    if (current_model.empty()) {
+        current_model = json_extract_string(settings_json, "model_default");
+    }
+    std::vector<ComposerFuzzyPickerItem> items;
+    if (!provider_id.empty()) {
+        char* raw = taiji_provider_models(taiji_handle_, const_cast<char*>(provider_id.c_str()));
+        if (raw != nullptr) {
+            const std::vector<ProviderModelPick> picks = parse_taiji_provider_models_response(raw);
+            std::free(raw);
+            items.reserve(picks.size());
+            for (const ProviderModelPick& pick : picks) {
+                ComposerFuzzyPickerItem item;
+                item.id = pick.id;
+                const std::string display = format_model_display_label(pick.id);
+                item.label = !pick.name.empty() ? format_model_display_label(pick.name) : display;
+                item.line = item.label;
+                item.meta = pick.id + " " + pick.name + " " + display;
+                items.push_back(std::move(item));
+            }
+        }
+    }
+    message_composer_->open_model_picker(std::move(items), current_model);
+    message_composer_->mark_layout_dirty();
+    if (main_column_ != nullptr) {
+        main_column_->mark_layout_dirty();
+    }
+    app_.repaint_all();
+}
+
 void ChatApp::refresh_input_model_info() {
     if (input_ == nullptr || taiji_handle_ == 0) {
         return;
@@ -2762,7 +2829,8 @@ bool ChatApp::composer_blocks_vim_escape() const {
         return false;
     }
     return message_composer_->is_composer_overlay_open() || message_composer_->is_palette_open() ||
-           message_composer_->is_theme_picker_open() || message_composer_->is_actor_picker_open();
+           message_composer_->is_theme_picker_open() || message_composer_->is_actor_picker_open() ||
+           message_composer_->is_model_picker_open();
 }
 
 bool ChatApp::handle_vim_escape_sequence(const tuinator::KeyPress& key) {

@@ -215,6 +215,7 @@ class ChatApp {
     void trigger_empty_quick_action(int index);
     void refresh_status_footer();
     void refresh_input_model_info();
+    void open_model_picker();
     void refresh_mcp_sidebar();
     void refresh_skills_sidebar();
     void refresh_decisions_sidebar();

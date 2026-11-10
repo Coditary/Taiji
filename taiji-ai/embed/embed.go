@@ -710,6 +710,20 @@ func taiji_work_dir(handle C.uint64_t) *C.char {
 	return C.CString(strings.TrimSpace(h.workDir))
 }
 
+//export taiji_session_set_model
+func taiji_session_set_model(handle C.uint64_t, model *C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return 0
+	}
+	if err := setActiveSessionModel(h, C.GoString(model)); err != nil {
+		return 0
+	}
+	return 1
+}
+
 //export taiji_model_name
 func taiji_model_name(handle C.uint64_t) *C.char {
 	handlesMu.Lock()

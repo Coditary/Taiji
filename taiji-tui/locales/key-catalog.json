@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 420,
+  "key_count": 423,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -52,6 +52,9 @@
       "locale_names.tr",
       "locale_names.vi",
       "locale_names.zh",
+      "model_picker.filter_placeholder",
+      "model_picker.no_matches",
+      "model_picker.title",
       "theme_picker.draft_saved",
       "theme_picker.filter_placeholder",
       "theme_picker.filter_placeholder_draft",
@@ -580,6 +583,21 @@
       "module": "common",
       "key": "locale_names.zh",
       "en": "简体中文"
+    },
+    {
+      "module": "common",
+      "key": "model_picker.filter_placeholder",
+      "en": "Filter models..."
+    },
+    {
+      "module": "common",
+      "key": "model_picker.no_matches",
+      "en": "(no models for this provider)"
+    },
+    {
+      "module": "common",
+      "key": "model_picker.title",
+      "en": "Models"
     },
     {
       "module": "common",

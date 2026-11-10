@@ -237,6 +237,7 @@ set(TAIJI_TUI_SOURCES
     src/composer_fuzzy_picker.cpp
     src/composer_theme_picker.cpp
     src/composer_actor_picker.cpp
+    src/composer_model_picker.cpp
     src/ui_themes_bundled_lookup.cpp
     "${TAIJI_UI_THEMES_EMBED_CPP}"
     src/ui_message_time.cpp
@@ -314,6 +315,7 @@ if(TAIJI_TUI_BUILD_TESTS)
     set(TAIJI_TUI_TEST_SOURCES
         tests/main_test_runner.cpp
         tests/components/test_message_composer.cpp
+        tests/components/test_model_picker.cpp
         tests/components/test_chat_input_theme_chrome.cpp
         tests/components/test_theme_picker_esc.cpp
         tests/components/test_theme_picker_prompt_stable.cpp

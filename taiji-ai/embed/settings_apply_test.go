@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
@@ -90,5 +91,68 @@ func TestApplySessionModelOverrideClearsWhenMatchesDefault(t *testing.T) {
 	}
 	if s.State.Settings.Model != "" {
 		t.Fatalf("model=%q want empty override", s.State.Settings.Model)
+	}
+}
+
+func TestSetActiveSessionModelPinsChoiceAndKeepsOtherSettings(t *testing.T) {
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "ollama/alpha.gguf"},
+		},
+	}
+	s, err := session.New(root, "m3", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.State.Settings.SkillsAllow = []string{"keep-me"}
+	h := &runtimeHandle{cfg: cfg, session: s, workDir: root}
+	if err := setActiveSessionModel(h, "beta-model"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.State.Settings.Model; got != "beta-model" {
+		t.Fatalf("model=%q", got)
+	}
+	if len(s.State.Settings.SkillsAllow) != 1 || s.State.Settings.SkillsAllow[0] != "keep-me" {
+		t.Fatalf("skills=%v", s.State.Settings.SkillsAllow)
+	}
+	if !strings.Contains(cfg.Providers["local"].Model, "beta-model") {
+		t.Fatalf("provider model=%q", cfg.Providers["local"].Model)
+	}
+
+	s2, err := session.New(root, "m4", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.session = s2
+	if err := setActiveSessionModel(h, "gamma"); err != nil {
+		t.Fatal(err)
+	}
+	if s2.State.Settings.Model != "gamma" {
+		t.Fatalf("second model=%q", s2.State.Settings.Model)
+	}
+}
+
+func TestSetActiveSessionModelRejectsEmptyAndMissingRuntime(t *testing.T) {
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root:      root,
+		Providers: map[string]taijicfg.ProviderConfig{"local": {Model: "alpha"}},
+	}
+	s, err := session.New(root, "m5", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: s, workDir: root}
+	if err := setActiveSessionModel(h, "  "); err == nil {
+		t.Fatal("empty model should fail")
+	}
+	if err := setActiveSessionModel(nil, "alpha"); err == nil {
+		t.Fatal("nil runtime should fail")
+	}
+	h.session = nil
+	if err := setActiveSessionModel(h, "alpha"); err == nil {
+		t.Fatal("missing session should fail")
 	}
 }

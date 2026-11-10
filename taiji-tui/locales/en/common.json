@@ -14,6 +14,11 @@
     "filter_placeholder": "Filter actors…",
     "no_matches": "(no actors — templates missing?)"
   },
+  "model_picker": {
+    "title": "Models",
+    "filter_placeholder": "Filter models...",
+    "no_matches": "(no models for this provider)"
+  },
   "theme_picker": {
     "title": "Color themes",
     "filter_placeholder": "Filter color themes...",
