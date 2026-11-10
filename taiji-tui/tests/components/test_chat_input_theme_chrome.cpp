@@ -117,6 +117,45 @@ TAIJI_TUI_TEST(theme_stylesheet_keeps_other_model_name_off_placeholder_row) {
     TAIJI_TUI_CHECK(!rows.bracket_placeholder);
 }
 
+/// Provider sits beside the model name. The top rule runs from there to the right corner.
+TAIJI_TUI_TEST(provider_sits_beside_model_and_rule_fills_the_rest) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    tuinator::TextInputOptions options = framed_prompt_options();
+    options.min_width = 72;
+    tuinator::Style field = ui_composer_input_style();
+    auto owned = std::make_unique<ChatTextInput>(options, field, field);
+    ChatTextInput* input = owned.get();
+    input->set_model_info("gemma4_26b-128k-think", "Llama Local");
+    input->sync_frame_border_style();
+
+    tuinator::testing::AppDriver driver({80, 8}, std::move(owned));
+    driver.present();
+    const std::string screen = driver.snapshot_text();
+    restore_process_theme();
+
+    const auto row_end = screen.find('\n');
+    const std::string top = screen.substr(0, row_end == std::string::npos ? screen.size() : row_end);
+    const auto model_at = top.find("gemma4_26b-128k-think");
+    const auto provider_at = top.find("Llama Local");
+    TAIJI_TUI_CHECK(model_at != std::string::npos);
+    TAIJI_TUI_CHECK(provider_at != std::string::npos);
+    TAIJI_TUI_CHECK(provider_at > model_at);
+    const std::string between = top.substr(model_at + std::string("gemma4_26b-128k-think").size(),
+                                            provider_at - (model_at + std::string("gemma4_26b-128k-think").size()));
+    TAIJI_TUI_CHECK(between.find("Llama") == std::string::npos);
+    TAIJI_TUI_CHECK(between.size() <= 4);
+    const std::string after = top.substr(provider_at + std::string("Llama Local").size());
+    int rules = 0;
+    for (unsigned char ch : after) {
+        if (ch == 0xE2) {
+            ++rules;
+        }
+    }
+    TAIJI_TUI_CHECK(rules >= 8);
+}
+
 /// Empty model chrome still stays a framed prompt; theme apply must not collapse it to [brackets].
 TAIJI_TUI_TEST(theme_stylesheet_keeps_empty_model_prompt_framed) {
     tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));

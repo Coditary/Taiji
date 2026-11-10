@@ -204,8 +204,9 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
 
     const std::string icon_text = std::string(kNfModel) + " ";
     const std::string model_text = model_label_;
-    const std::string spacer = provider_label_.empty() ? "" : "  ";
     const std::string provider_text = provider_label_;
+    const std::string rule = ui_corners_framed() ? ui_frame_border_glyphs().horizontal : std::string(1, '-');
+    const int rule_w = std::max(1, tuinator::text_display_width(rule));
 
     const int inner_width = std::max(0, bounds_.width - 2);
     int label_budget = std::max(0, inner_width - (label_start - 1) - 1);
@@ -213,13 +214,18 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
         label_budget = std::min(label_budget, erase_reserve);
     }
 
+    const std::string provider_gap = provider_text.empty() ? "" : "  ";
+    const int provider_w =
+        provider_text.empty() ? 0 : tuinator::text_display_width(provider_gap + provider_text);
+    int model_budget = std::max(0, label_budget - provider_w);
+
     if (label_budget > 0) {
         tuinator::Style erase = border_style;
         ctx.canvas.fill_rect({label_start, 0, label_budget, 1}, ' ', erase);
     }
 
     int x = label_start;
-    int remaining = label_budget;
+    int remaining = model_budget;
     if (remaining > 0) {
         const std::size_t icon_bytes = tuinator::text_byte_length_for_width(icon_text, remaining);
         const std::string icon_draw = icon_text.substr(0, icon_bytes);
@@ -236,10 +242,21 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
         x += model_w;
         remaining -= model_w;
     }
-    if (remaining > 0 && !provider_text.empty()) {
-        const std::string tail = spacer + provider_text;
-        const std::size_t tail_bytes = tuinator::text_byte_length_for_width(tail, remaining);
-        ctx.canvas.draw_text({x, 0}, tail.substr(0, tail_bytes), provider_style);
+
+    const int tail = std::max(0, label_start + label_budget - x);
+    if (provider_w > 0 && tail >= provider_w) {
+        ctx.canvas.draw_text({x, 0}, provider_gap, provider_style);
+        x += tuinator::text_display_width(provider_gap);
+        const int provider_room = std::max(0, label_start + label_budget - x);
+        const std::size_t provider_bytes = tuinator::text_byte_length_for_width(provider_text, provider_room);
+        const std::string provider_draw = provider_text.substr(0, provider_bytes);
+        ctx.canvas.draw_text({x, 0}, provider_draw, provider_style);
+        x += tuinator::text_display_width(provider_draw);
+    }
+    const int rule_end = label_start + label_budget;
+    while (x + rule_w <= rule_end) {
+        ctx.canvas.draw_text({x, 0}, rule, border_style);
+        x += rule_w;
     }
 }
 
