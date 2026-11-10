@@ -1,3 +1,6 @@
+#include <sstream>
+
+#include <tuinator/render/text.hpp>
 #include <tuinator/testing/app_driver.hpp>
 #include <tuinator/testing/cell_styles.hpp>
 
@@ -81,6 +84,44 @@ TAIJI_TUI_TEST(activity_log_failed_tool_uses_main_background_when_expanded) {
         TAIJI_TUI_CHECK(bg != kFailedToolPanelBg);
         TAIJI_TUI_CHECK(bg != kFailedToolBadgeBg);
     }
+}
+
+int display_col_of(const std::string& line, const std::string& glyph) {
+    const std::size_t pos = line.find(glyph);
+    if (pos == std::string::npos) {
+        return -1;
+    }
+    return tuinator::text_display_width(line.substr(0, pos));
+}
+
+/// Expanded body trunk (│) stays in the same column as the row's ├, not shifted into the text.
+TAIJI_TUI_TEST(activity_log_expanded_tree_bar_aligns_with_branch) {
+    auto log = make_failed_remember_log();
+    log->layout({0, 0, 72, 16});
+    tuinator::testing::AppDriver driver({72, 16}, std::move(log));
+    ui_apply_stylesheet(driver.app(), "dark");
+    click_activity_log_header(driver);
+    driver.present();
+
+    int branch_col = -1;
+    int bar_col = -1;
+    std::string line;
+    std::istringstream snapshot(driver.snapshot_text());
+    while (std::getline(snapshot, line)) {
+        if (branch_col < 0) {
+            for (const char* glyph : {"├", "╰", "╭"}) {
+                if (line.find(glyph) != std::string::npos) {
+                    branch_col = display_col_of(line, glyph);
+                    break;
+                }
+            }
+        }
+        if (bar_col < 0 && line.find("Parameters") != std::string::npos) {
+            bar_col = display_col_of(line, "│");
+        }
+    }
+    TAIJI_TUI_CHECK(branch_col >= 0);
+    TAIJI_TUI_CHECK(bar_col == branch_col);
 }
 
 /// Tree branch glyphs (├─, │) stay muted; failure color is only on ✗ and the tool title text.

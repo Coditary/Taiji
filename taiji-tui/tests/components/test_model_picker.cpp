@@ -53,12 +53,39 @@ TAIJI_TUI_TEST(model_picker_lists_only_supplied_models_and_filters) {
     driver.present();
 
     TAIJI_TUI_CHECK(mc->is_model_picker_open());
+    tuinator::Widget* field =
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerPromptInput);
+    auto* input = dynamic_cast<tuinator::TextInput*>(field);
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->value().empty());
 
     std::string picked;
     mc->set_on_model_picked([&](const std::string& id) { picked = id; });
-    driver.type_into(taiji::ui::test_id::kComposerPromptInput, "Beta");
-    mc->notify_input_changed("Beta");
+    input->set_value("Beta");
+    mc->notify_input_changed(input->value());
     driver.present();
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(picked == "beta-coder");
+}
+
+TAIJI_TUI_TEST(model_picker_letter_filters_without_clicking_the_prompt) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    std::string picked;
+    mc->set_on_model_picked([&](const std::string& id) { picked = id; });
+    tuinator::testing::AppDriver driver({80, 24}, std::move(composer));
+    driver.present();
+
+    mc->open_model_picker(sample_models(), "alpha-model");
+    driver.present();
+    tuinator::KeyPress letter;
+    letter.character = 'B';
+    TAIJI_TUI_CHECK(mc->insert_picker_query_key(letter));
+    tuinator::Widget* field =
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerPromptInput);
+    auto* input = dynamic_cast<tuinator::TextInput*>(field);
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->value() == "B");
     TAIJI_TUI_CHECK(mc->route_model_picker_key(enter_key()));
     TAIJI_TUI_CHECK(picked == "beta-coder");
 }

@@ -1236,6 +1236,7 @@ void MessageComposer::open_model_picker(std::vector<ComposerFuzzyPickerItem> ite
     stashed_provider_label_ = input_->provider_label();
     input_->set_composer_intercept_key([this](const tuinator::KeyPress& key) { return route_model_picker_key(key); });
     model_picker_.open(std::move(items), active_model_id);
+    input_->set_value("");
     input_bounds_ = {};
     if (on_palette_open_changed_) {
         on_palette_open_changed_(true);
@@ -1300,6 +1301,32 @@ bool MessageComposer::route_model_picker_key(const tuinator::KeyPress& key) {
     return false;
 }
 
+bool MessageComposer::insert_picker_query_key(const tuinator::KeyPress& key) {
+    if (input_ == nullptr || (!model_picker_.is_open() && !theme_picker_.is_open())) {
+        return false;
+    }
+    if (key.ctrl || key.alt || key.character == '\0') {
+        if (key.key != tuinator::Key::Backspace) {
+            return false;
+        }
+    }
+    std::string query = input_->value();
+    if (key.key == tuinator::Key::Backspace) {
+        if (query.empty()) {
+            return true;
+        }
+        query.pop_back();
+        while (!query.empty() && (static_cast<unsigned char>(query.back()) & 0xC0) == 0x80) {
+            query.pop_back();
+        }
+    } else {
+        query.push_back(key.character);
+    }
+    input_->set_value(query);
+    notify_input_changed(query);
+    return true;
+}
+
 void MessageComposer::confirm_model_picker_selection() {
     if (!model_picker_.is_open()) {
         return;
@@ -1324,6 +1351,7 @@ void MessageComposer::open_theme_picker(const std::string& active_theme_id) {
     const bool draft_saved = !stashed_input_.empty();
     input_->set_composer_intercept_key([this](const tuinator::KeyPress& key) { return route_theme_picker_key(key); });
     theme_picker_.open(active_theme_id, draft_saved);
+    input_->set_value("");
     input_bounds_ = {};
     if (on_palette_open_changed_) {
         on_palette_open_changed_(true);

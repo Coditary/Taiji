@@ -1157,7 +1157,8 @@ void ChatApp::set_root() {
         const bool model_picker_open =
             message_composer_ != nullptr && message_composer_->is_model_picker_open();
         if (model_picker_open) {
-            if (message_composer_->route_model_picker_key(*key)) {
+            if (message_composer_->route_model_picker_key(*key) ||
+                message_composer_->insert_picker_query_key(*key)) {
                 message_composer_->mark_dirty();
                 app_.repaint_all();
                 return true;
@@ -1167,7 +1168,8 @@ void ChatApp::set_root() {
         const bool theme_picker_open =
             message_composer_ != nullptr && message_composer_->is_theme_picker_open();
         if (theme_picker_open) {
-            if (message_composer_->route_theme_picker_key(*key)) {
+            if (message_composer_->route_theme_picker_key(*key) ||
+                message_composer_->insert_picker_query_key(*key)) {
                 message_composer_->mark_dirty();
                 app_.repaint_all();
                 return true;
@@ -1231,6 +1233,7 @@ void ChatApp::set_root() {
         if (ui_keybinding_matches(key_open_theme_picker_, *key)) {
             if (message_composer_ != nullptr) {
                 message_composer_->open_theme_picker(current_ui_theme_);
+                focus_input();
                 message_composer_->mark_layout_dirty();
                 if (main_column_ != nullptr) {
                     main_column_->mark_layout_dirty();
@@ -2553,6 +2556,7 @@ void ChatApp::open_model_picker() {
         main_column_->mark_layout_dirty();
     }
     app_.repaint_all();
+    focus_input();
 }
 
 void ChatApp::refresh_input_model_info() {

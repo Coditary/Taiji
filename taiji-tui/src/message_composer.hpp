@@ -68,6 +68,8 @@ class MessageComposer : public tuinator::Widget {
     /// Theme-picker list navigation (also used from global key preprocess while the overlay is open).
     bool route_theme_picker_key(const tuinator::KeyPress& key);
     bool route_model_picker_key(const tuinator::KeyPress& key);
+    /// Letters and backspace edit the prompt query even when the text field is not focused yet.
+    bool insert_picker_query_key(const tuinator::KeyPress& key);
     bool route_actor_picker_key(const tuinator::KeyPress& key);
     static bool theme_picker_navigation_key(const tuinator::KeyPress& key);
 

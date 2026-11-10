@@ -143,7 +143,7 @@ TAIJI_TUI_TEST(theme_picker_keeps_prompt_bar_while_open_and_after_commit) {
     driver.present();
 
     TAIJI_TUI_CHECK(mc->is_theme_picker_open());
-    TAIJI_TUI_CHECK(input->value() == "Hallo");
+    TAIJI_TUI_CHECK(input->value().empty());
     TAIJI_TUI_CHECK(input->placeholder() == baseline_placeholder);
     TAIJI_TUI_CHECK(metrics_match(prompt_bar_metrics(driver), baseline));
     TAIJI_TUI_CHECK(painted_prompt_cells(driver) > 0);
@@ -151,7 +151,7 @@ TAIJI_TUI_TEST(theme_picker_keeps_prompt_bar_while_open_and_after_commit) {
     TAIJI_TUI_CHECK(mc->route_theme_picker_key(down_key()));
     driver.present();
     TAIJI_TUI_CHECK(metrics_match(prompt_bar_metrics(driver), baseline));
-    TAIJI_TUI_CHECK(input->value() == "Hallo");
+    TAIJI_TUI_CHECK(input->value().empty());
 
     TAIJI_TUI_CHECK(mc->route_theme_picker_key(enter_key()));
     driver.present();
@@ -382,12 +382,13 @@ TAIJI_TUI_TEST(theme_picker_in_composer_scrolls_the_row_under_the_prompt) {
     driver.present();
 
     mc->open_theme_picker(ids.front());
+    input->set_value("qry");
     driver.present();
 
     const int visible = leading_visible_themes(driver.backend().snapshot(), ids);
     TAIJI_TUI_CHECK(visible >= 3);
     TAIJI_TUI_CHECK(visible < static_cast<int>(ids.size()));
-    TAIJI_TUI_CHECK(screen_shows_theme(driver.backend().snapshot(), "Hallo"));
+    TAIJI_TUI_CHECK(screen_shows_theme(driver.backend().snapshot(), "qry"));
 
     for (int step = 0; step < visible; ++step) {
         TAIJI_TUI_CHECK(mc->route_theme_picker_key(down_key()));
@@ -397,7 +398,7 @@ TAIJI_TUI_TEST(theme_picker_in_composer_scrolls_the_row_under_the_prompt) {
     const std::string screen = driver.backend().snapshot();
     TAIJI_TUI_CHECK(screen_shows_theme(screen, ui_theme_display_name(ids[static_cast<std::size_t>(visible)])));
     TAIJI_TUI_CHECK(!screen_shows_theme(screen, ui_theme_display_name(ids.front())));
-    TAIJI_TUI_CHECK(screen_shows_theme(screen, "Hallo"));
+    TAIJI_TUI_CHECK(screen_shows_theme(screen, "qry"));
 
     restore_process_theme();
 }

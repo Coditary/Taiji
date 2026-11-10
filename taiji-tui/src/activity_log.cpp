@@ -170,7 +170,7 @@ std::string skill_name_from_result_text(const std::string& text) {
 }
 
 constexpr int kTreeTextCol = 5; // "├─ ✓ "
-constexpr int kBodyBarCol = 2;
+constexpr int kBodyBarCol = 0; // same column as the ├ / ╰ branch glyph
 constexpr int kBodyIndent = 4;
 constexpr int kSpinnerPeriodMs = 80;
 constexpr std::size_t kMaxThinkingLines = 120;
