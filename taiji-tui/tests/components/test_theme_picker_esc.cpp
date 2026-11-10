@@ -43,7 +43,7 @@ TAIJI_TUI_TEST(theme_picker_esc_restores_draft_and_prompt_layout) {
     driver.present();
 
     TAIJI_TUI_CHECK(mc->is_theme_picker_open());
-    TAIJI_TUI_CHECK(selector_height(driver, taiji::ui::test_id::kComposerPromptInput) > 0);
+    TAIJI_TUI_CHECK(selector_height(driver, taiji::ui::test_id::kComposerPromptInput) >= 3);
 
     TAIJI_TUI_CHECK(mc->route_theme_picker_key(escape_key()));
     driver.present();
@@ -84,7 +84,7 @@ TAIJI_TUI_TEST(theme_picker_confirm_then_esc_keeps_prompt_visible_in_short_termi
 
     mc->open_theme_picker("dark");
     driver.present();
-    TAIJI_TUI_CHECK(selector_height(driver, taiji::ui::test_id::kComposerPromptInput) > 0);
+    TAIJI_TUI_CHECK(selector_height(driver, taiji::ui::test_id::kComposerPromptInput) >= 3);
 
     TAIJI_TUI_CHECK(mc->route_theme_picker_key(enter_key()));
     driver.present();

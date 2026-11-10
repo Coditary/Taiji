@@ -57,6 +57,8 @@ class ComposerFuzzyPicker {
 
     void set_on_preview(std::function<void(const std::string& id)> handler) { on_preview_ = std::move(handler); }
     void set_on_commit(std::function<void(const std::string& id)> handler) { on_commit_ = std::move(handler); }
+    /// 0 = use full stream width (theme picker); default caps at 52 cols for @-mention lists.
+    void set_panel_max_width(int cols) { panel_max_width_ = cols; }
     void commit_selection();
     void preview_selection();
 
@@ -78,6 +80,7 @@ class ComposerFuzzyPicker {
     int selected_ = 0;
     int list_scroll_ = 0;
     tuinator::Rect bounds_{};
+    int panel_max_width_ = 52;
     std::function<void(const std::string& id)> on_preview_;
     std::function<void(const std::string& id)> on_commit_;
 };

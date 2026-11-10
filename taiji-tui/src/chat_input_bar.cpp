@@ -45,9 +45,18 @@ void ChatInputBar::set_mic(std::unique_ptr<SpeechMicButton> mic) {
     }
 }
 
+void ChatInputBar::set_suppress_prompt_chrome(bool suppress) {
+    if (suppress_prompt_chrome_ == suppress) {
+        return;
+    }
+    suppress_prompt_chrome_ = suppress;
+    mark_layout_dirty();
+    mark_dirty();
+}
+
 tuinator::Size ChatInputBar::preferred_size() const {
     const int width = bounds_.width > 0 ? bounds_.width : kChatStreamMaxCols;
-    int height = 3;
+    int height = suppress_prompt_chrome_ ? 0 : 3;
     if (column_ != nullptr) {
         height = std::max(height, column_->preferred_size().height);
     }
@@ -59,11 +68,17 @@ void ChatInputBar::layout(tuinator::Rect bounds) {
     if (column_ != nullptr) {
         column_->layout(bounds_);
     }
-    if (mic_ != nullptr && bounds_.width > 0 && bounds_.height > 0) {
-        const tuinator::Rect inner = chat_stream_inner_abs(bounds_);
-        if (inner.width > 2 && inner.height > 2) {
-            const tuinator::Size mic_size = mic_->preferred_size();
-            mic_->layout(mic_local_bounds(inner, mic_size));
+    if (mic_ != nullptr) {
+        if (suppress_prompt_chrome_ || bounds_.width <= 0 || bounds_.height <= 0) {
+            mic_->layout({0, 0, 0, 0});
+        } else {
+            const tuinator::Rect inner = chat_stream_inner_abs(bounds_);
+            if (inner.width > 2 && inner.height > 2) {
+                const tuinator::Size mic_size = mic_->preferred_size();
+                mic_->layout(mic_local_bounds(inner, mic_size));
+            } else {
+                mic_->layout({0, 0, 0, 0});
+            }
         }
     }
 }
@@ -75,7 +90,7 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
     if (column_ != nullptr) {
         column_->paint(ctx);
     }
-    if (mic_ != nullptr && mic_->bounds().width > 0 && mic_->bounds().height > 0) {
+    if (!suppress_prompt_chrome_ && mic_ != nullptr && mic_->bounds().width > 0 && mic_->bounds().height > 0) {
         const tuinator::Rect local{
             mic_->bounds().x - bounds_.x,
             mic_->bounds().y - bounds_.y,

@@ -18,6 +18,20 @@ void ChatTextInput::sync_field_styles(tuinator::Style normal, tuinator::Style fo
     set_field_styles(std::move(normal), std::move(focused));
 }
 
+void ChatTextInput::apply_stylesheet(const tuinator::StyleResolver& styles) {
+    const std::string live_placeholder = placeholder();
+    tuinator::TextInput::apply_stylesheet(styles);
+    // Theme stylesheets rebuild TextInputOptions from a partial field list. Omitted
+    // fields fall back to bracket chrome and drop the framed prompt (model border,
+    // padding, multiline), so the model label is painted on the placeholder row.
+    tuinator::TextInputOptions restored = options_;
+    if (!live_placeholder.empty()) {
+        restored.placeholder = live_placeholder;
+    }
+    options_.placeholder = restored.placeholder;
+    set_options(restored);
+}
+
 void ChatTextInput::sync_frame_border_style() {
     const tuinator::BorderStyle style = ui_frame_border_style();
     const bool show_border = ui_corners_framed();
@@ -305,6 +319,9 @@ void ChatTextInput::paint_chrome_animation(tuinator::PaintContext& ctx) const {
 }
 
 void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
+    if (bounds_.width <= 0 || bounds_.height <= 0) {
+        return;
+    }
     const bool focused = is_focused();
     tuinator::TextInput::paint(ctx);
     paint_border_label(ctx);

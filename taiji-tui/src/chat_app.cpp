@@ -1021,13 +1021,13 @@ void ChatApp::set_root() {
         app_.invalidate();
     });
     message_composer_->set_host_context([this]() { return build_message_composer_context(); });
-    message_composer_->set_on_palette_open_changed([this](bool open) {
+    message_composer_->set_on_palette_open_changed([this](bool /*open*/) {
         sync_prompt_and_chat_layout();
-        if (!open) {
+        if (message_composer_ != nullptr && !message_composer_->is_theme_picker_open()) {
             refresh_input_model_info();
+            focus_input();
         }
         app_.repaint_all();
-        focus_input();
     });
     message_composer_->set_on_theme_preview([this](const std::string& theme_id) {
         apply_ui_theme(theme_id);
@@ -1091,6 +1091,7 @@ void ChatApp::set_root() {
     speech_mic_ = speech_mic.get();
 
     auto input_bar = std::make_unique<ChatInputBar>();
+    input_bar_ = input_bar.get();
     input_bar->set_composer(std::move(composer_switch));
     input_bar->set_mic(std::move(speech_mic));
 
@@ -1209,7 +1210,6 @@ void ChatApp::set_root() {
                 if (main_column_ != nullptr) {
                     main_column_->mark_layout_dirty();
                 }
-                focus_input();
                 app_.repaint_all();
             }
             return true;
@@ -1632,6 +1632,12 @@ void ChatApp::request_chat_layout_refresh() {
 
 void ChatApp::sync_prompt_and_chat_layout() {
     request_chat_layout_refresh();
+    if (tuinator::Widget* root = app_.root()) {
+        root->mark_layout_dirty();
+    }
+    if (main_column_ != nullptr) {
+        main_column_->mark_layout_dirty();
+    }
     app_.repaint_all();
     flush_chat_layout(false);
     if (message_composer_ != nullptr) {
@@ -2165,11 +2171,12 @@ void ChatApp::toggle_speech_input() {
 
 void ChatApp::update_chat_wrap_widths() {
     int panel_width = kMainMinCols;
+    int main_width = 0;
     if (chat_scroll_ != nullptr && chat_scroll_->bounds().width > 0) {
         // Match the scroll content viewport (scrollbar sits inside the scroll widget).
         panel_width = std::max(16, chat_scroll_->bounds().width - 1);
     } else if (main_column_ != nullptr) {
-        const int main_width = main_column_->bounds().width;
+        main_width = main_column_->bounds().width;
         if (main_width > 0) {
             panel_width = main_width;
         }
@@ -2178,6 +2185,16 @@ void ChatApp::update_chat_wrap_widths() {
         if (term.width > 0) {
             panel_width = std::max(8, term.width - kNavSidebarCols - kSidebarCols - 3);
         }
+    }
+    if (main_width <= 0 && main_column_ != nullptr) {
+        main_width = main_column_->bounds().width;
+    }
+    if (main_width > 0) {
+        panel_width = std::max(panel_width, main_width);
+    }
+    const int prev_panel = ui_chat_stream_panel_width();
+    if (panel_width <= kMainMinCols && prev_panel > panel_width + 8) {
+        panel_width = prev_panel;
     }
     ui_set_chat_stream_panel_width(panel_width);
     int wrap_width = chat_stream_content_width(panel_width);

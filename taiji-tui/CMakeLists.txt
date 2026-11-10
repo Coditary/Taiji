@@ -314,6 +314,7 @@ if(TAIJI_TUI_BUILD_TESTS)
     set(TAIJI_TUI_TEST_SOURCES
         tests/main_test_runner.cpp
         tests/components/test_message_composer.cpp
+        tests/components/test_chat_input_theme_chrome.cpp
         tests/components/test_theme_picker_esc.cpp
         tests/components/test_theme_picker_prompt_stable.cpp
         tests/components/test_session_sidebar.cpp

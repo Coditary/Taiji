@@ -2,6 +2,7 @@
 
 #include "activity_log.hpp"
 #include "assistant_markdown.hpp"
+#include "chat_input_bar.hpp"
 #include "chat_input.hpp"
 #include "message_composer.hpp"
 #include "question_composer.hpp"
@@ -299,6 +300,7 @@ class ChatApp {
     ChatTextInput* input_ = nullptr;
     MessageComposer* message_composer_ = nullptr;
     SpeechMicButton* speech_mic_ = nullptr;
+    ChatInputBar* input_bar_ = nullptr;
     QuestionComposer* question_composer_ = nullptr;
     ComposerSwitch* composer_switch_ = nullptr;
     ChatSessionHeader* chat_header_ = nullptr;

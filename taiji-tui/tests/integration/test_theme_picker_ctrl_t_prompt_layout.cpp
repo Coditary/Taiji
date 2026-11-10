@@ -223,6 +223,7 @@ TAIJI_TUI_TEST(theme_picker_ctrl_t_enter_keeps_prompt_bar_layout) {
     driver.app().dispatch_event(ctrl_t_key());
     driver.present();
     TAIJI_TUI_CHECK(scene.composer->is_theme_picker_open());
+    TAIJI_TUI_CHECK(prompt_input_height(driver) >= baseline_height);
 
     driver.app().dispatch_event(enter_key());
     driver.present();

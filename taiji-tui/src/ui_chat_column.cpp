@@ -35,8 +35,8 @@ ChatStreamLayout chat_stream_layout_for_panel(int panel_width) {
     return chat_stream_layout_for_panel(panel_width, g_chat_stream_max_cols);
 }
 
-ChatStreamLayout chat_stream_layout_for_panel(int panel_width, int max_content_cols) {
-    if (g_chat_stream_panel_width > 0) {
+ChatStreamLayout chat_stream_layout_for_panel(int panel_width, int max_content_cols, bool honor_global_panel_width) {
+    if (honor_global_panel_width && g_chat_stream_panel_width > 0) {
         panel_width = g_chat_stream_panel_width;
     }
     ChatStreamLayout out;
@@ -51,8 +51,12 @@ ChatStreamLayout chat_stream_layout_for_panel(int panel_width, int max_content_c
 }
 
 ChatStreamLayout chat_stream_layout_in_widget(int widget_width) {
-    const int panel_w = g_chat_stream_panel_width > 0 ? g_chat_stream_panel_width : widget_width;
-    ChatStreamLayout column = chat_stream_layout_for_panel(panel_w);
+    int panel_w = g_chat_stream_panel_width > 0 ? g_chat_stream_panel_width : widget_width;
+    // Stale global panel width (e.g. kMainMinCols after Ctrl+T) must not shrink the prompt below the host.
+    if (widget_width > 0 && panel_w < widget_width) {
+        panel_w = widget_width;
+    }
+    ChatStreamLayout column = chat_stream_layout_for_panel(panel_w, g_chat_stream_max_cols, false);
     if (widget_width > 0 && panel_w > widget_width) {
         const int shift = (panel_w - widget_width) / 2;
         column.offset_x = std::max(0, column.offset_x - shift);

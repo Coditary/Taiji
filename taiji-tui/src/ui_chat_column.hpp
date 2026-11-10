@@ -20,7 +20,8 @@ void ui_set_chat_stream_max_cols(int max_cols);
 void ui_set_chat_stream_panel_width(int panel_width);
 int ui_chat_stream_panel_width();
 ChatStreamLayout chat_stream_layout_for_panel(int panel_width);
-ChatStreamLayout chat_stream_layout_for_panel(int panel_width, int max_content_cols);
+ChatStreamLayout chat_stream_layout_for_panel(int panel_width, int max_content_cols,
+                                             bool honor_global_panel_width = true);
 
 /// Stream column aligned inside a widget (avoids double-inset when the widget is narrower than the panel).
 ChatStreamLayout chat_stream_layout_in_widget(int widget_width);

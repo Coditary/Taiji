@@ -69,19 +69,24 @@ TAIJI_TUI_TEST(theme_picker_ctrl_t_enter_keeps_prompt_in_full_chat_app) {
     const int baseline_cells = painted_prompt_cells(*memory, *prompt);
     const int baseline_width = prompt->bounds().width;
     const int baseline_height = prompt->bounds().height;
+    const std::string baseline_model = chat_input->model_label();
+    const std::string baseline_placeholder = chat_input->placeholder();
     TAIJI_TUI_CHECK(baseline_width >= 40);
     TAIJI_TUI_CHECK(baseline_height >= 3);
     TAIJI_TUI_CHECK(baseline_cells >= 36);
+    TAIJI_TUI_CHECK(baseline_model == "gemma4_26b-128k-nothink");
+    TAIJI_TUI_CHECK(baseline_placeholder.find("Write a message") != std::string::npos);
 
     app.dispatch_event(ctrl_t_key());
     app.present();
 
+    // The theme list opens above the prompt. The prompt itself keeps its frame,
+    // model border, and placeholder — it does not collapse or turn into a filter field.
     TAIJI_TUI_CHECK(painted_prompt_cells(*memory, *prompt) == baseline_cells);
     TAIJI_TUI_CHECK(prompt->bounds().width == baseline_width);
-    TAIJI_TUI_CHECK(prompt->bounds().height >= 3);
-    TAIJI_TUI_CHECK(chat_input->model_label().empty());
-    TAIJI_TUI_CHECK(!chat_input->placeholder().empty());
-    TAIJI_TUI_CHECK(chat_input->placeholder().find("Filter") != std::string::npos);
+    TAIJI_TUI_CHECK(prompt->bounds().height == baseline_height);
+    TAIJI_TUI_CHECK(chat_input->model_label() == baseline_model);
+    TAIJI_TUI_CHECK(chat_input->placeholder() == baseline_placeholder);
 
     app.dispatch_event(down_key());
     app.present();
@@ -95,12 +100,15 @@ TAIJI_TUI_TEST(theme_picker_ctrl_t_enter_keeps_prompt_in_full_chat_app) {
     TAIJI_TUI_CHECK(prompt->bounds().width == baseline_width);
     TAIJI_TUI_CHECK(prompt->bounds().height == baseline_height);
     TAIJI_TUI_CHECK(painted_prompt_cells(*memory, *prompt) == baseline_cells);
-
+    TAIJI_TUI_CHECK(chat_input->placeholder() == baseline_placeholder);
     const std::string screen = memory->snapshot();
     const std::size_t prompt_row = screen.rfind("Write a message");
+    TAIJI_TUI_CHECK(prompt_row != std::string::npos);
     if (prompt_row != std::string::npos) {
-        const std::string row = screen.substr(prompt_row, 120);
+        const std::string row = screen.substr(prompt_row, 140);
+        TAIJI_TUI_CHECK(row.find('[') == std::string::npos);
         TAIJI_TUI_CHECK(row.find("…-") == std::string::npos);
         TAIJI_TUI_CHECK(row.find("...-") == std::string::npos);
     }
+
 }

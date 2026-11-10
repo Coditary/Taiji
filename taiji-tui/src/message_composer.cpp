@@ -263,11 +263,14 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         chips_bounds_ = {stream.x, input_y - chips_h, stream.width, chips_h};
     }
 
-    input_bounds_ = {stream.x, input_y, stream.width, input_h};
-    if (input_ != nullptr && input_h > 0) {
-        input_->layout(input_bounds_);
-    } else if (input_ != nullptr) {
-        input_->layout({stream.x, input_y, stream.width, 0});
+    input_bounds_ = {};
+    if (input_ != nullptr) {
+        if (input_h > 0) {
+            input_bounds_ = {stream.x, input_y, stream.width, input_h};
+            input_->layout(input_bounds_);
+        } else {
+            input_->layout({stream.x, input_y, stream.width, 0});
+        }
     }
 }
 
@@ -1182,15 +1185,10 @@ void MessageComposer::open_theme_picker(const std::string& active_theme_id) {
     stashed_input_ = input_->value();
     stashed_model_label_ = input_->model_label();
     stashed_provider_label_ = input_->provider_label();
-    input_->set_model_info("", "");
     const bool draft_saved = !stashed_input_.empty();
-    const std::string ph =
-        ui_tr("common", draft_saved ? "theme_picker.filter_placeholder_draft" : "theme_picker.filter_placeholder");
-    input_->set_placeholder(ph.empty() ? (draft_saved ? "Filter themes — Esc restores your message"
-                                                     : "Filter color themes...")
-                                      : ph);
     input_->set_composer_intercept_key([this](const tuinator::KeyPress& key) { return route_theme_picker_key(key); });
     theme_picker_.open(active_theme_id, draft_saved);
+    input_bounds_ = {};
     if (on_palette_open_changed_) {
         on_palette_open_changed_(true);
     }

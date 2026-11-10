@@ -17,6 +17,7 @@ class ChatTextInput : public tuinator::TextInput {
     const std::string& provider_label() const { return provider_label_; }
     void sync_frame_border_style();
     void sync_field_styles(tuinator::Style normal, tuinator::Style focused);
+    void apply_stylesheet(const tuinator::StyleResolver& styles) override;
     void set_quick_key_handler(QuickKeyHandler handler);
     /// Runs before bracketed paste is inserted (e.g. image attachments from clipboard).
     void set_paste_intercept(PasteInterceptHandler handler);

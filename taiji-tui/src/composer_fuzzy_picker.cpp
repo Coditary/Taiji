@@ -181,9 +181,12 @@ int ComposerFuzzyPicker::panel_height(int max_rows) const {
 
 tuinator::Rect ComposerFuzzyPicker::panel_rect() const {
     const int h = panel_height();
-    const int w = bounds_.width <= 0 ? kPanelMaxWidth : std::min(bounds_.width, kPanelMaxWidth);
+    const int cap = panel_max_width_ > 0 ? panel_max_width_ : kPanelMaxWidth;
+    const int w = bounds_.width <= 0 ? cap : (panel_max_width_ == 0 ? bounds_.width : std::min(bounds_.width, cap));
     const int x = bounds_.width <= 0 ? 0 : std::max(0, (bounds_.width - w) / 2);
-    return {x, 0, w, h};
+    const int y =
+        bounds_.height > h && panel_max_width_ == 0 ? bounds_.height - h : 0;
+    return {x, y, w, h};
 }
 
 int ComposerFuzzyPicker::list_start_y(const tuinator::Rect& panel) const {

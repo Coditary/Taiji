@@ -7,6 +7,7 @@
 
 ComposerThemePicker::ComposerThemePicker(tuinator::Theme theme)
     : theme_(theme), picker_(std::move(theme)) {
+    picker_.set_panel_max_width(0);
     picker_.set_on_preview([this](const std::string& id) {
         if (on_preview_) {
             on_preview_(id);
