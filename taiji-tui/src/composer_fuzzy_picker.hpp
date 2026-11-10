@@ -65,7 +65,10 @@ class ComposerFuzzyPicker {
   private:
     tuinator::Rect panel_rect() const;
     int panel_height(int max_rows = 10) const;
+    /// Preferred panel height, clamped to the laid-out bounds when those are shorter.
+    int painted_panel_height() const;
     int visible_list_rows(int panel_h) const;
+    void sync_scroll_to_selection();
     int list_start_y(const tuinator::Rect& panel) const;
 
     void rebuild_filter(bool preview = true);

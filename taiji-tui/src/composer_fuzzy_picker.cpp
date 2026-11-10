@@ -83,7 +83,7 @@ void ComposerFuzzyPicker::rebuild_filter(bool preview) {
     if (selected_ >= static_cast<int>(filtered_.size())) {
         selected_ = std::max(0, static_cast<int>(filtered_.size()) - 1);
     }
-    sync_scroll(visible_list_rows(panel_height()));
+    sync_scroll_to_selection();
     if (preview) {
         preview_selection();
     }
@@ -140,7 +140,7 @@ void ComposerFuzzyPicker::set_initial_selection_id(const std::string& id) {
             break;
         }
     }
-    sync_scroll(visible_list_rows(panel_height()));
+    sync_scroll_to_selection();
     preview_selection();
 }
 
@@ -162,6 +162,18 @@ const std::string& ComposerFuzzyPicker::selected_id() const {
     return items_[static_cast<std::size_t>(filtered_[selected_])].id;
 }
 
+int ComposerFuzzyPicker::painted_panel_height() const {
+    const int preferred = panel_height();
+    if (bounds_.height > 0) {
+        return std::min(preferred, bounds_.height);
+    }
+    return preferred;
+}
+
+void ComposerFuzzyPicker::sync_scroll_to_selection() {
+    sync_scroll(visible_list_rows(painted_panel_height()));
+}
+
 int ComposerFuzzyPicker::visible_list_rows(int panel_h) const {
     if (panel_h <= 0) {
         return 1;
@@ -180,7 +192,7 @@ int ComposerFuzzyPicker::panel_height(int max_rows) const {
 }
 
 tuinator::Rect ComposerFuzzyPicker::panel_rect() const {
-    const int h = panel_height();
+    const int h = painted_panel_height();
     const int cap = panel_max_width_ > 0 ? panel_max_width_ : kPanelMaxWidth;
     const int w = bounds_.width <= 0 ? cap : (panel_max_width_ == 0 ? bounds_.width : std::min(bounds_.width, cap));
     const int x = bounds_.width <= 0 ? 0 : std::max(0, (bounds_.width - w) / 2);
@@ -202,6 +214,9 @@ tuinator::Size ComposerFuzzyPicker::preferred_size(int width, int max_rows) cons
 
 void ComposerFuzzyPicker::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
+    if (open_) {
+        sync_scroll_to_selection();
+    }
 }
 
 void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
@@ -287,7 +302,7 @@ bool ComposerFuzzyPicker::move_selection(int delta) {
     }
     const int n = static_cast<int>(filtered_.size());
     selected_ = std::clamp(selected_ + delta, 0, n - 1);
-    sync_scroll(visible_list_rows(panel_height()));
+    sync_scroll_to_selection();
     preview_selection();
     return true;
 }
@@ -301,7 +316,7 @@ bool ComposerFuzzyPicker::jump_selection(bool to_end) {
         return false;
     }
     selected_ = to_end ? static_cast<int>(filtered_.size()) - 1 : 0;
-    sync_scroll(visible_list_rows(panel_height()));
+    sync_scroll_to_selection();
     preview_selection();
     return true;
 }

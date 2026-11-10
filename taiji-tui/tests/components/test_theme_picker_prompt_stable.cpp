@@ -7,12 +7,15 @@
 
 #include "chat_input.hpp"
 #include "chat_input_bar.hpp"
+#include "composer_theme_picker.hpp"
 #include "message_composer.hpp"
 #include "scenes/scenes.hpp"
 #include "support/test_harness.hpp"
 #include "ui_chat_column.hpp"
 #include "ui_test_ids.hpp"
 #include "ui_theme.hpp"
+
+#include <sstream>
 
 namespace {
 
@@ -54,6 +57,61 @@ int painted_prompt_cells(const tuinator::testing::AppDriver& driver) {
         return 0;
     }
     return tuinator::testing::analyze_region(driver.backend(), widget->bounds()).cells_sampled;
+}
+
+/// The composer caps the theme list below its preferred height. Selection that
+/// leaves that window must scroll into the painted rows.
+class ShortThemePickerHost : public tuinator::Widget {
+  public:
+    explicit ShortThemePickerHost(tuinator::Theme theme) : picker(std::move(theme)) {}
+
+    ComposerThemePicker picker;
+
+    bool wants_full_screen() const override { return true; }
+
+    tuinator::Size preferred_size() const override {
+        if (bounds_.width > 0 && bounds_.height > 0) {
+            return bounds_.size();
+        }
+        return picker.preferred_size(80);
+    }
+
+    void layout(tuinator::Rect bounds) override {
+        bounds_ = bounds;
+        picker.layout(bounds_);
+    }
+
+    void paint(tuinator::PaintContext& ctx) const override { picker.paint(ctx); }
+};
+
+bool screen_shows_theme(const std::string& screen, const std::string& name) {
+    if (name.empty()) {
+        return false;
+    }
+    std::istringstream in(screen);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.find(name) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int leading_visible_themes(const std::string& screen, const std::vector<std::string>& ids) {
+    int count = 0;
+    for (const std::string& id : ids) {
+        if (!screen_shows_theme(screen, ui_theme_display_name(id))) {
+            break;
+        }
+        ++count;
+    }
+    return count;
+}
+
+void restore_process_theme() {
+    static tuinator::Application anchor(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(anchor, "dark");
 }
 
 } // namespace
@@ -243,4 +301,103 @@ TAIJI_TUI_TEST(theme_picker_after_commit_keeps_prompt_width_with_stale_narrow_pa
     TAIJI_TUI_CHECK(prompt_bar_metrics(driver).width == baseline_width);
 
     ui_set_chat_stream_panel_width(0);
+}
+
+TAIJI_TUI_TEST(theme_picker_scrolls_when_selection_leaves_the_visible_rows) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    const std::vector<std::string> ids = ui_list_theme_ids();
+    TAIJI_TUI_CHECK(ids.size() >= 10);
+    const std::string first_name = ui_theme_display_name(ids.front());
+
+    auto owned = std::make_unique<ShortThemePickerHost>(tuinator::Theme{});
+    ShortThemePickerHost* host = owned.get();
+    host->picker.open(ids.front(), true);
+
+    tuinator::testing::AppDriver driver({80, 10}, std::move(owned));
+    driver.present();
+
+    const int visible = leading_visible_themes(driver.backend().snapshot(), ids);
+    TAIJI_TUI_CHECK(visible >= 3);
+    TAIJI_TUI_CHECK(visible < static_cast<int>(ids.size()));
+
+    // One step inside the window keeps the first row on screen.
+    TAIJI_TUI_CHECK(host->picker.move_selection(1));
+    driver.present();
+    TAIJI_TUI_CHECK(screen_shows_theme(driver.backend().snapshot(), first_name));
+
+    host->picker.open(ids.front(), true);
+    driver.present();
+    const int window = leading_visible_themes(driver.backend().snapshot(), ids);
+    TAIJI_TUI_CHECK(window == visible);
+
+    for (int step = 0; step < window; ++step) {
+        TAIJI_TUI_CHECK(host->picker.move_selection(1));
+    }
+    driver.present();
+
+    const std::string hidden_name = ui_theme_display_name(ids[static_cast<std::size_t>(window)]);
+    const std::string screen = driver.backend().snapshot();
+    TAIJI_TUI_CHECK(host->picker.selected_theme_id() == ids[static_cast<std::size_t>(window)]);
+    TAIJI_TUI_CHECK(screen_shows_theme(screen, hidden_name));
+    TAIJI_TUI_CHECK(!screen_shows_theme(screen, first_name));
+
+    // A shorter window than the 10-row composer cap scrolls the same way.
+    auto short_owned = std::make_unique<ShortThemePickerHost>(tuinator::Theme{});
+    ShortThemePickerHost* short_host = short_owned.get();
+    short_host->picker.open(ids.back(), true);
+    tuinator::testing::AppDriver short_driver({72, 8}, std::move(short_owned));
+    short_driver.present();
+    const std::string short_screen = short_driver.backend().snapshot();
+    TAIJI_TUI_CHECK(screen_shows_theme(short_screen, ui_theme_display_name(ids.back())));
+    TAIJI_TUI_CHECK(!screen_shows_theme(short_screen, first_name));
+
+    TAIJI_TUI_CHECK(short_host->picker.jump_selection(false));
+    short_driver.present();
+    const std::string back_to_top = short_driver.backend().snapshot();
+    TAIJI_TUI_CHECK(screen_shows_theme(back_to_top, first_name));
+    TAIJI_TUI_CHECK(!screen_shows_theme(back_to_top, ui_theme_display_name(ids.back())));
+
+    restore_process_theme();
+}
+
+TAIJI_TUI_TEST(theme_picker_in_composer_scrolls_the_row_under_the_prompt) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+    ui_set_chat_stream_panel_width(0);
+
+    const std::vector<std::string> ids = ui_list_theme_ids();
+    TAIJI_TUI_CHECK(ids.size() >= 10);
+
+    tuinator::testing::AppDriver driver({80, 20}, taiji::ui::test_scenes::make_composer_column());
+    driver.present();
+
+    MessageComposer* mc = dynamic_cast<MessageComposer*>(
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerRoot));
+    TAIJI_TUI_CHECK(mc != nullptr);
+    ChatTextInput* input = mc->text_input();
+    TAIJI_TUI_CHECK(input != nullptr);
+    input->set_value("Hallo");
+    driver.present();
+
+    mc->open_theme_picker(ids.front());
+    driver.present();
+
+    const int visible = leading_visible_themes(driver.backend().snapshot(), ids);
+    TAIJI_TUI_CHECK(visible >= 3);
+    TAIJI_TUI_CHECK(visible < static_cast<int>(ids.size()));
+    TAIJI_TUI_CHECK(screen_shows_theme(driver.backend().snapshot(), "Hallo"));
+
+    for (int step = 0; step < visible; ++step) {
+        TAIJI_TUI_CHECK(mc->route_theme_picker_key(down_key()));
+    }
+    driver.present();
+
+    const std::string screen = driver.backend().snapshot();
+    TAIJI_TUI_CHECK(screen_shows_theme(screen, ui_theme_display_name(ids[static_cast<std::size_t>(visible)])));
+    TAIJI_TUI_CHECK(!screen_shows_theme(screen, ui_theme_display_name(ids.front())));
+    TAIJI_TUI_CHECK(screen_shows_theme(screen, "Hallo"));
+
+    restore_process_theme();
 }
