@@ -233,6 +233,8 @@ class SettingsModal : public tuinator::Widget {
     void set_category(Category cat);
     void activate_row(int row, int direction = 1);
     void cycle_row_value(int row, int direction);
+    /// -1 when the click is on the left ◂, +1 on the value or the right ▸.
+    int arrow_cycle_direction(tuinator::Point local, int row) const;
     void begin_value_edit(int row);
     void commit_text_edit();
     void cancel_text_edit();
@@ -353,6 +355,11 @@ class SettingsModal : public tuinator::Widget {
 };
 
 bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out);
+/// Fixed-width cycle control. Arrows stay put when the value text changes length.
+int settings_cycle_slot_width(int value_w);
+int settings_cycle_right_arrow_x(int slot_w);
+/// Click x within that slot. Left arrow is -1, the value and right arrow are +1.
+int settings_cycle_arrow_direction(int x_in_value, int slot_w);
 
 struct ProviderModelPick {
     std::string id;

@@ -1725,6 +1725,52 @@ void SettingsModal::commit_text_edit() {
     }
 }
 
+int settings_cycle_slot_width(int value_w) {
+    constexpr int kSlotCols = 28;
+    const int min_w = tuinator::text_display_width("◂ ") + tuinator::text_display_width("▸") + 4;
+    if (value_w <= 0) {
+        return min_w;
+    }
+    return std::min(value_w, std::max(min_w, kSlotCols));
+}
+
+int settings_cycle_right_arrow_x(int slot_w) {
+    const int left_w = tuinator::text_display_width("◂ ");
+    const int arrow_w = tuinator::text_display_width("▸");
+    return std::max(left_w, slot_w - arrow_w);
+}
+
+int settings_cycle_arrow_direction(int x_in_value, int slot_w) {
+    if (x_in_value < 0 || slot_w <= 0) {
+        return 1;
+    }
+    const int left_w = tuinator::text_display_width("◂ ");
+    if (x_in_value < left_w) {
+        return -1;
+    }
+    if (x_in_value >= settings_cycle_right_arrow_x(slot_w)) {
+        return 1;
+    }
+    return 1;
+}
+
+int SettingsModal::arrow_cycle_direction(tuinator::Point local, int row) const {
+    if (row < 0 || row >= static_cast<int>(rows_.size())) {
+        return 1;
+    }
+    const Row& r = rows_[static_cast<std::size_t>(row)];
+    if (r.kind != Row::Kind::EnumCycle && r.kind != Row::Kind::PresetCombo) {
+        return 1;
+    }
+    if (r.kind == Row::Kind::EnumCycle && r.enum_key == "ui_theme") {
+        return 1;
+    }
+    const PanelRect panel = panel_rect();
+    const int value_x = panel.x + nav_width() + 2 + key_col_width();
+    const int value_w = std::max(0, panel.w - (value_x - panel.x) - 2);
+    return settings_cycle_arrow_direction(local.x - value_x, settings_cycle_slot_width(value_w));
+}
+
 void SettingsModal::cycle_row_value(int row, int direction) {
     if (!row_is_interactive(row)) {
         return;
@@ -2305,8 +2351,15 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
     if (row.kind == Row::Kind::EnumCycle || row.kind == Row::Kind::ProviderCycle ||
         row.kind == Row::Kind::PresetCombo) {
-        rendered = "◂ " + value + " ▸";
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), value_style);
+        const int slot_w = settings_cycle_slot_width(value_w);
+        const int left_w = tuinator::text_display_width("◂ ");
+        const int right_x = settings_cycle_right_arrow_x(slot_w);
+        const int mid_w = std::max(0, right_x - left_w - 1);
+        clipped.draw_text({value_x, y}, "◂", value_style);
+        if (mid_w > 0 && !value.empty()) {
+            clipped.draw_text({value_x + left_w, y}, clip(value, mid_w), value_style);
+        }
+        clipped.draw_text({value_x + right_x, y}, "▸", value_style);
         return;
     }
 
@@ -2881,7 +2934,7 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                             update_percent_bar_from_local(local, row);
                             percent_bar_drag_row_ = -1;
                         } else {
-                            activate_row(row, 1);
+                            activate_row(row, arrow_cycle_direction(local, row));
                         }
                     } else if (row_is_interactive(row)) {
                         const Row& r = rows_[row];
