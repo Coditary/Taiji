@@ -1250,7 +1250,9 @@ void MessageComposer::close_model_picker(bool commit) {
         return;
     }
     model_picker_.close();
-    restore_stashed_input();
+    // Cancelling puts the previous model chrome back. Committing must not:
+    // the row the user confirmed is applied after this returns.
+    restore_stashed_input(!commit);
     if (input_ != nullptr) {
         layout_input_height_ = std::max(3, input_->preferred_size().height);
         input_->sync_frame_border_style();
@@ -1332,10 +1334,15 @@ void MessageComposer::confirm_model_picker_selection() {
         return;
     }
     const std::string id = model_picker_.selected_id();
+    const std::string label = model_picker_.selected_label();
+    const std::string provider = input_ != nullptr ? input_->provider_label() : std::string{};
     model_picker_.commit_selection();
     close_model_picker(true);
     if (on_model_picked_ && !id.empty()) {
         on_model_picked_(id);
+    }
+    if (input_ != nullptr && !label.empty()) {
+        input_->set_model_info(label, provider);
     }
 }
 
@@ -1381,13 +1388,13 @@ void MessageComposer::close_theme_picker(bool commit) {
     mark_dirty();
 }
 
-void MessageComposer::restore_stashed_input() {
+void MessageComposer::restore_stashed_input(bool restore_model) {
     if (input_ == nullptr) {
         return;
     }
     input_->set_composer_intercept_key(nullptr);
     input_->set_placeholder(default_input_placeholder_);
-    if (!stashed_model_label_.empty() || !stashed_provider_label_.empty()) {
+    if (restore_model && (!stashed_model_label_.empty() || !stashed_provider_label_.empty())) {
         input_->set_model_info(stashed_model_label_, stashed_provider_label_);
     }
     stashed_model_label_.clear();

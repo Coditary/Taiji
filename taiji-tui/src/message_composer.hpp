@@ -129,7 +129,7 @@ class MessageComposer : public tuinator::Widget {
     void confirm_actor_picker_selection();
     void confirm_model_picker_selection();
     void confirm_theme_picker_selection();
-    void restore_stashed_input();
+    void restore_stashed_input(bool restore_model = true);
     std::string read_file_snippet(const std::string& rel_path) const;
     tuinator::Rect stream_bounds(const tuinator::Rect& bounds) const;
 

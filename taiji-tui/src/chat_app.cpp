@@ -1040,6 +1040,13 @@ void ChatApp::set_root() {
         }
         taiji_session_set_model(taiji_handle_, const_cast<char*>(model_id.c_str()));
         refresh_input_model_info();
+        const std::string picked = format_model_display_label(model_id);
+        if (!picked.empty()) {
+            chat_model_label_ = picked;
+            if (input_ != nullptr) {
+                input_->set_model_info(chat_model_label_, input_->provider_label());
+            }
+        }
         if (context_panel_ != nullptr) {
             context_panel_->set_model_label(chat_model_label_);
         }

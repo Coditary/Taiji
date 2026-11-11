@@ -74,6 +74,10 @@ const std::string& ComposerModelPicker::selected_id() const {
     return picker_.selected_id();
 }
 
+std::string ComposerModelPicker::selected_label() const {
+    return picker_.selected_label();
+}
+
 tuinator::Size ComposerModelPicker::preferred_size(int width, int max_rows) const {
     return picker_.preferred_size(width, max_rows);
 }

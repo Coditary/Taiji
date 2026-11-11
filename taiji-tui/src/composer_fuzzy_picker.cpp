@@ -135,7 +135,7 @@ void ComposerFuzzyPicker::set_initial_selection_id(const std::string& id) {
     }
     for (int row = 0; row < static_cast<int>(filtered_.size()); ++row) {
         const ComposerFuzzyPickerItem& item = items_[static_cast<std::size_t>(filtered_[row])];
-        if (item.id == id) {
+        if (item.id == id || item.label == id || item.line == id) {
             selected_ = row;
             break;
         }
@@ -160,6 +160,20 @@ const std::string& ComposerFuzzyPicker::selected_id() const {
         return kEmpty;
     }
     return items_[static_cast<std::size_t>(filtered_[selected_])].id;
+}
+
+std::string ComposerFuzzyPicker::selected_label() const {
+    if (!open_ || filtered_.empty() || selected_ < 0 || selected_ >= static_cast<int>(filtered_.size())) {
+        return {};
+    }
+    const ComposerFuzzyPickerItem& item = items_[static_cast<std::size_t>(filtered_[selected_])];
+    if (!item.label.empty()) {
+        return item.label;
+    }
+    if (!item.line.empty()) {
+        return item.line;
+    }
+    return item.id;
 }
 
 int ComposerFuzzyPicker::painted_panel_height() const {

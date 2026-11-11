@@ -16,6 +16,7 @@ class ComposerModelPicker {
 
     void set_filter(const std::string& query);
     const std::string& selected_id() const;
+    std::string selected_label() const;
 
     tuinator::Size preferred_size(int width, int max_rows = 10) const;
 

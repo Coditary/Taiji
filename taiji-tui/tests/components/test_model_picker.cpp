@@ -3,6 +3,7 @@
 #include <tuinator/testing/widget_query.hpp>
 #include <tuinator/widgets/controls/text_input.hpp>
 
+#include "chat_input.hpp"
 #include "message_composer.hpp"
 #include "scenes/scenes.hpp"
 #include "support/test_harness.hpp"
@@ -139,6 +140,91 @@ TAIJI_TUI_TEST(model_picker_enter_commits_selection_and_esc_restores_draft) {
     TAIJI_TUI_CHECK(input != nullptr);
     TAIJI_TUI_CHECK(input->value() == "keep-me");
     TAIJI_TUI_CHECK(picked == "beta-coder");
+}
+
+ChatTextInput* composer_input(tuinator::testing::AppDriver& driver) {
+    tuinator::Widget* field =
+        tuinator::testing::find_by_selector(driver.root(), taiji::ui::test_id::kComposerPromptInput);
+    return dynamic_cast<ChatTextInput*>(field);
+}
+
+TAIJI_TUI_TEST(model_picker_commit_shows_chosen_model_not_the_first) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    tuinator::testing::AppDriver driver({80, 24}, std::move(composer));
+    driver.present();
+
+    ChatTextInput* input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    input->set_model_info("Alpha", "Llama Local");
+
+    mc->open_model_picker(sample_models(), "alpha-model");
+    driver.present();
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(enter_key()));
+    driver.present();
+
+    input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->model_label() == "Beta Coder");
+    TAIJI_TUI_CHECK(input->provider_label() == "Llama Local");
+}
+
+TAIJI_TUI_TEST(model_picker_commit_shows_a_different_later_model) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    tuinator::testing::AppDriver driver({80, 24}, std::move(composer));
+    driver.present();
+
+    ChatTextInput* input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    input->set_model_info("Alpha", "Ollama");
+
+    ComposerFuzzyPickerItem mid;
+    mid.id = "mid-model";
+    mid.label = "Mid Model";
+    mid.line = "Mid Model";
+    ComposerFuzzyPickerItem zeta;
+    zeta.id = "zeta-model";
+    zeta.label = "Zeta";
+    zeta.line = "Zeta";
+    std::vector<ComposerFuzzyPickerItem> models = sample_models();
+    models.push_back(std::move(mid));
+    models.push_back(std::move(zeta));
+    mc->open_model_picker(std::move(models), "alpha-model");
+    driver.present();
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(enter_key()));
+    driver.present();
+
+    input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->model_label() == "Zeta");
+    TAIJI_TUI_CHECK(input->provider_label() == "Ollama");
+}
+
+TAIJI_TUI_TEST(model_picker_escape_keeps_the_model_that_was_already_shown) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    tuinator::testing::AppDriver driver({80, 24}, std::move(composer));
+    driver.present();
+
+    ChatTextInput* input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    input->set_model_info("Alpha", "Llama Local");
+
+    mc->open_model_picker(sample_models(), "alpha-model");
+    driver.present();
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_model_picker_key(escape_key()));
+    driver.present();
+
+    input = composer_input(driver);
+    TAIJI_TUI_CHECK(input != nullptr);
+    TAIJI_TUI_CHECK(input->model_label() == "Alpha");
+    TAIJI_TUI_CHECK(input->provider_label() == "Llama Local");
 }
 
 TAIJI_TUI_TEST(model_picker_empty_catalog_shows_no_matches_and_enter_does_not_commit) {
