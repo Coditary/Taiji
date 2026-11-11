@@ -10,6 +10,8 @@ import (
 )
 
 func TestApplySessionModelOverrideKeepsNonDefaultModel(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := &taijicfg.Config{
 		Root: root,
@@ -67,6 +69,8 @@ func TestApplySessionModelOverrideKeepsNonDefaultModel(t *testing.T) {
 }
 
 func TestApplySessionModelOverrideClearsWhenMatchesDefault(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := &taijicfg.Config{
 		Root: root,
@@ -95,6 +99,8 @@ func TestApplySessionModelOverrideClearsWhenMatchesDefault(t *testing.T) {
 }
 
 func TestSetActiveSessionModelPinsChoiceAndKeepsOtherSettings(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := &taijicfg.Config{
 		Root: root,
@@ -135,6 +141,8 @@ func TestSetActiveSessionModelPinsChoiceAndKeepsOtherSettings(t *testing.T) {
 }
 
 func TestSetActiveSessionModelRejectsEmptyAndMissingRuntime(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := &taijicfg.Config{
 		Root:      root,
@@ -221,5 +229,217 @@ func TestApplySettingsFollowTheNextFolder(t *testing.T) {
 	}
 	if got.ChainOfThought != "full" {
 		t.Fatalf("chain_of_thought = %q", got.ChainOfThought)
+	}
+}
+
+func TestSetActiveSessionModelFollowsTheNextFolder(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	rootA := t.TempDir()
+	cfgA := &taijicfg.Config{
+		Root: rootA,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sessA, err := session.New(rootA, "a", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfgA, session: sessA, workDir: rootA}
+	if err := setActiveSessionModel(h, "beta-model"); err != nil {
+		t.Fatal(err)
+	}
+
+	rootB := t.TempDir()
+	cfgB := &taijicfg.Config{
+		Root: rootB,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sessB, err := session.New(rootB, "b", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &runtimeHandle{cfg: cfgB, workDir: rootB}
+	next.setSession(sessB)
+	if sessB.State.Settings.Model != "beta-model" {
+		t.Fatalf("next folder model=%q", sessB.State.Settings.Model)
+	}
+	if !strings.Contains(cfgB.Providers["local"].Model, "beta-model") {
+		t.Fatalf("next folder provider model=%q", cfgB.Providers["local"].Model)
+	}
+}
+
+func TestSetActiveSessionModelSecondChoiceReplacesTheFirst(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sess, err := session.New(root, "c", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: sess, workDir: root}
+	if err := setActiveSessionModel(h, "beta-model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setActiveSessionModel(h, "gamma-model"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := session.New(root, "d", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.setSession(other)
+	if other.State.Settings.Model != "gamma-model" {
+		t.Fatalf("model=%q", other.State.Settings.Model)
+	}
+}
+
+func TestSetActiveSessionModelKeepsOtherGlobalChatFields(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if err := taijicfg.SaveGlobalChat(map[string]any{"presentation": "whatsapp"}); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sess, err := session.New(root, "e", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: sess, workDir: root}
+	if err := setActiveSessionModel(h, "beta-model"); err != nil {
+		t.Fatal(err)
+	}
+	chat, ok := taijicfg.LoadGlobalChat()
+	if !ok {
+		t.Fatal("global chat missing")
+	}
+	if chat["presentation"] != "whatsapp" {
+		t.Fatalf("presentation=%v", chat["presentation"])
+	}
+	if chat["model"] != "beta-model" {
+		t.Fatalf("model=%v", chat["model"])
+	}
+}
+
+func TestBuildSettingsToolLabelsLocaleFollowsUILocale(t *testing.T) {
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		UI:   taijicfg.UIConfig{Locale: "de"},
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sess, err := session.New(root, "loc", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.State.Settings.ToolLabelsLocale = "fr"
+	h := &runtimeHandle{cfg: cfg, session: sess, workDir: root}
+	got := buildSettingsPayload(h, "chat")
+	if got.ToolLabelsLocale != "de" {
+		t.Fatalf("tool_labels_locale=%q", got.ToolLabelsLocale)
+	}
+	if got.UILocale != "de" {
+		t.Fatalf("ui_locale=%q", got.UILocale)
+	}
+}
+
+func TestBuildSettingsToolLabelsLocaleJapanese(t *testing.T) {
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		UI:   taijicfg.UIConfig{Locale: "ja"},
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sess, err := session.New(root, "loc2", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: sess, workDir: root}
+	got := buildSettingsPayload(h, "chat")
+	if got.ToolLabelsLocale != "ja" {
+		t.Fatalf("tool_labels_locale=%q", got.ToolLabelsLocale)
+	}
+}
+
+func TestBuildSettingsToolLabelsLocaleDefaultsToEnglish(t *testing.T) {
+	root := t.TempDir()
+	cfg := &taijicfg.Config{
+		Root: root,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"local": {Model: "alpha"},
+		},
+	}
+	sess, err := session.New(root, "loc3", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: sess, workDir: root}
+	got := buildSettingsPayload(h, "chat")
+	if got.ToolLabelsLocale != "en" {
+		t.Fatalf("tool_labels_locale=%q", got.ToolLabelsLocale)
+	}
+}
+
+func TestApplyCatalogLimitsKeepsMaxTokensWithoutTemperature(t *testing.T) {
+	maxTokens := 2048
+	temp := 0.4
+	st := session.Settings{Temperature: &temp, MaxTokens: &maxTokens}
+	applyCatalogCapabilityLimits(settingsPayload{
+		ModelCatalogKnown:       true,
+		ModelCatalogTemperature: false,
+		ModelCatalogOutput:      8192,
+	}, &st)
+	if st.Temperature != nil {
+		t.Fatal("temperature should be cleared")
+	}
+	if st.MaxTokens == nil || *st.MaxTokens != 2048 {
+		t.Fatalf("max_tokens=%v", st.MaxTokens)
+	}
+}
+
+func TestApplyCatalogLimitsClearsMaxTokensWhenOutputUnsupported(t *testing.T) {
+	maxTokens := 1024
+	st := session.Settings{MaxTokens: &maxTokens}
+	applyCatalogCapabilityLimits(settingsPayload{
+		ModelCatalogKnown:  true,
+		ModelCatalogOutput: 0,
+	}, &st)
+	if st.MaxTokens != nil {
+		t.Fatalf("max_tokens=%v", st.MaxTokens)
+	}
+}
+
+func TestApplyCatalogLimitsLeavesSettingsWhenCatalogUnknown(t *testing.T) {
+	maxTokens := 512
+	temp := 0.2
+	st := session.Settings{Temperature: &temp, MaxTokens: &maxTokens}
+	applyCatalogCapabilityLimits(settingsPayload{ModelCatalogKnown: false}, &st)
+	if st.Temperature == nil || *st.Temperature != 0.2 {
+		t.Fatalf("temperature=%v", st.Temperature)
+	}
+	if st.MaxTokens == nil || *st.MaxTokens != 512 {
+		t.Fatalf("max_tokens=%v", st.MaxTokens)
 	}
 }

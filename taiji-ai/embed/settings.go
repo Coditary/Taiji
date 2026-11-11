@@ -313,10 +313,6 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 			out.TurnMetricsPreset = "dev"
 		}
 	}
-	out.ToolLabelsLocale = out.UILocale
-	if out.ToolLabelsLocale == "" {
-		out.ToolLabelsLocale = "en"
-	}
 	if len(out.MCPEnabled) == 0 {
 		out.MCPEnabled = append([]string(nil), out.MCPAvailable...)
 	}
@@ -327,6 +323,10 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	out.Templates = session.ListChatTemplates(h.cfg.Root)
 	fillModelCatalogHints(h, providerID, out.Model, out.ModelDefault, &out)
 	fillAppearancePrefs(h, &out)
+	out.ToolLabelsLocale = strings.TrimSpace(out.UILocale)
+	if out.ToolLabelsLocale == "" {
+		out.ToolLabelsLocale = "en"
+	}
 	fillSTTSettings(h, &out)
 	out.STTRecording = sttRecording(h)
 	if svc != nil && svc.Tools != nil {
@@ -516,17 +516,14 @@ func fillModelCatalogHints(h *runtimeHandle, providerID, model, modelDefault str
 	out.ModelCatalogOutput = details.Output
 }
 
-func stripUnsupportedModelSettings(h *runtimeHandle, providerID, model, modelDefault string, st *session.Settings) {
-	if h == nil || h.cfg == nil || st == nil {
-		return
-	}
-	var hints settingsPayload
-	fillModelCatalogHints(h, providerID, model, modelDefault, &hints)
-	if !hints.ModelCatalogKnown {
+func applyCatalogCapabilityLimits(hints settingsPayload, st *session.Settings) {
+	if st == nil || !hints.ModelCatalogKnown {
 		return
 	}
 	if !hints.ModelCatalogTemperature {
 		st.Temperature = nil
+	}
+	if hints.ModelCatalogOutput <= 0 {
 		st.MaxTokens = nil
 	}
 	if hints.ModelCatalogContext > 0 {
@@ -535,6 +532,15 @@ func stripUnsupportedModelSettings(h *runtimeHandle, providerID, model, modelDef
 	} else {
 		st.ContextWindow = nil
 	}
+}
+
+func stripUnsupportedModelSettings(h *runtimeHandle, providerID, model, modelDefault string, st *session.Settings) {
+	if h == nil || h.cfg == nil || st == nil {
+		return
+	}
+	var hints settingsPayload
+	fillModelCatalogHints(h, providerID, model, modelDefault, &hints)
+	applyCatalogCapabilityLimits(hints, st)
 }
 
 func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
@@ -804,7 +810,28 @@ func setActiveSessionModel(h *runtimeHandle, model string) error {
 	if err := h.cfg.Save(); err != nil {
 		return err
 	}
-	return h.session.Save()
+	if err := h.session.Save(); err != nil {
+		return err
+	}
+	return persistActiveModelGlobally(providerID, h.session.State.Settings.Model)
+}
+
+func persistActiveModelGlobally(providerID, model string) error {
+	chat, ok := taijicfg.LoadGlobalChat()
+	if !ok || chat == nil {
+		chat = map[string]any{}
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		delete(chat, "model")
+	} else {
+		chat["model"] = model
+	}
+	providerID = strings.TrimSpace(providerID)
+	if providerID != "" {
+		chat["provider"] = providerID
+	}
+	return taijicfg.SaveGlobalChat(chat)
 }
 
 func applySessionModelOverride(cfg *taijicfg.Config, providerID, model, modelDefault string, st *session.Settings) {
