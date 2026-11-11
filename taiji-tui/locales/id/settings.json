@@ -37,6 +37,7 @@
     "thinking": "Berpikir",
     "prompt": "Perintah",
     "mcp_servers": "Server MCP",
+    "permissions": "Permissions",
     "skills": "Keterampilan",
     "speech_to_text": "Pengubahan suara menjadi teks (Wuji)",
     "theme": "Tema",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "(tidak ada yang terhubung)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(belum dimuat)"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "Nama obrolan",
       "hint": "Nama tampilan untuk sesi obrolan ini."

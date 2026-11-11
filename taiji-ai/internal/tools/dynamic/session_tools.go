@@ -91,5 +91,6 @@ func ExtendRegistry(base *tools.Registry, s *session.Session, workDir string) *t
 	for _, def := range s.State.Settings.ChatTools {
 		out.Register(SessionChatTool{Def: def, WorkDir: workDir})
 	}
+	out.SetPermission(base.Permission())
 	return out
 }

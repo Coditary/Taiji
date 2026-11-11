@@ -37,6 +37,7 @@
     "thinking": "सोचना",
     "prompt": "प्रॉम्प्ट",
     "mcp_servers": "एमसीपी सर्वर",
+    "permissions": "Permissions",
     "skills": "कौशल",
     "speech_to_text": "वॉयस-टू-टेक्स्ट (वुजी)",
     "theme": "थीम",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "(कोई जुड़ा नहीं है)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(कोई लोड नहीं)"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "चैट का नाम",
       "hint": "इस चैट सत्र के लिए प्रदर्शित नाम।"

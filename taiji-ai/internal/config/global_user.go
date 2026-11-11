@@ -24,6 +24,9 @@ func applyGlobalUserPrefs(cfg *Config) {
 		overlayUI(&cfg.UI, global.UI)
 	}
 	mergeSTT(&cfg.STT, global.STT)
+	if global.PermissionsSaved {
+		cfg.Permissions = append([]PermissionRule(nil), global.Permissions...)
+	}
 }
 
 // globalUISaved reports whether the global file holds a Look/settings save.
@@ -83,6 +86,17 @@ func writeGlobalFile(fc fileConfig) error {
 		return fmt.Errorf("write global config: %w", err)
 	}
 	return nil
+}
+
+// SaveGlobalPermissions stores permission rules so they follow the user across folders.
+func SaveGlobalPermissions(rules []PermissionRule) error {
+	fc, err := readOrCreateGlobalFile()
+	if err != nil {
+		return err
+	}
+	fc.Permissions = append([]PermissionRule(nil), rules...)
+	fc.PermissionsSaved = true
+	return writeGlobalFile(fc)
 }
 
 // SaveGlobalUserPrefs persists appearance and STT preferences to the global config file.

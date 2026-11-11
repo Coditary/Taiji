@@ -15,6 +15,14 @@
     "appearance_short": "Посмотри"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "ui_locale": {
       "label": "Язык интерфейса",
       "hint": "Язык для меток настроек и общего текста пользовательского интерфейса."
@@ -243,6 +251,7 @@
     "thinking": "Размышления",
     "prompt": "Подсказка",
     "mcp_servers": "Серверы MCP",
+    "permissions": "Permissions",
     "skills": "Навыки",
     "speech_to_text": "Преобразование речи в текст (Wuji)",
     "theme": "Тема",
@@ -255,6 +264,7 @@
   },
   "empty": {
     "mcp_none": "(не подключено)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(не загружено)"
   },
   "options": {

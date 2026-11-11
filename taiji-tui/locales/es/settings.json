@@ -19,6 +19,7 @@
     "thinking": "Pensamiento",
     "prompt": "Avisa",
     "mcp_servers": "Servidores MCP",
+    "permissions": "Permissions",
     "skills": "Competencias",
     "speech_to_text": "Voz a texto (Wuji)",
     "theme": "Tema",
@@ -30,6 +31,14 @@
     "language": "Idioma"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "Nombre del chat",
       "hint": "Mostrar nombre para esta sesión de chat."
@@ -255,6 +264,7 @@
   },
   "empty": {
     "mcp_none": "(ninguno conectado)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(ninguno cargado)"
   },
   "options": {

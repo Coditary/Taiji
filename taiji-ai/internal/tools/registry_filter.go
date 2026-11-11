@@ -17,5 +17,6 @@ func FilterRegistry(main *Registry, allow []string) *Registry {
 			sub.Register(tool)
 		}
 	}
+	sub.SetPermission(main.Permission())
 	return sub
 }

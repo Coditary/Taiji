@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 423,
+  "key_count": 429,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -79,6 +79,7 @@
       "empty.council_actors_none",
       "empty.mcp_none",
       "empty.packs_none",
+      "empty.permissions_none",
       "empty.skills_none",
       "nav.categories",
       "options.auto_compact.off",
@@ -197,6 +198,10 @@
       "rows.model.label",
       "rows.pack_toggle.hint",
       "rows.pack_toggle.label",
+      "rows.permission_add.hint",
+      "rows.permission_add.label",
+      "rows.permission_rule.hint",
+      "rows.permission_rule.label",
       "rows.presentation.hint",
       "rows.presentation.label",
       "rows.preset_combo.hint",
@@ -278,6 +283,7 @@
       "sections.language",
       "sections.mcp_servers",
       "sections.packs",
+      "sections.permissions",
       "sections.prompt",
       "sections.skills",
       "sections.speech_to_text",
@@ -708,6 +714,11 @@
       "module": "settings",
       "key": "empty.packs_none",
       "en": "(none — add .taiji/packs/<name>/)"
+    },
+    {
+      "module": "settings",
+      "key": "empty.permissions_none",
+      "en": "(no extra rules)"
     },
     {
       "module": "settings",
@@ -1301,6 +1312,26 @@
     },
     {
       "module": "settings",
+      "key": "rows.permission_add.hint",
+      "en": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    {
+      "module": "settings",
+      "key": "rows.permission_add.label",
+      "en": "Add rule"
+    },
+    {
+      "module": "settings",
+      "key": "rows.permission_rule.hint",
+      "en": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    {
+      "module": "settings",
+      "key": "rows.permission_rule.label",
+      "en": "Rule"
+    },
+    {
+      "module": "settings",
       "key": "rows.presentation.hint",
       "en": "How assistant messages are rendered in this chat."
     },
@@ -1703,6 +1734,11 @@
       "module": "settings",
       "key": "sections.packs",
       "en": "Context packs"
+    },
+    {
+      "module": "settings",
+      "key": "sections.permissions",
+      "en": "Permissions"
     },
     {
       "module": "settings",

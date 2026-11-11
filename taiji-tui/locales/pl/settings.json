@@ -15,6 +15,14 @@
     "appearance_short": "Zobacz"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "ui_locale": {
       "label": "Język interfejsu",
       "hint": "Język etykiet ustawień i typowych tekstów interfejsu użytkownika."
@@ -243,6 +251,7 @@
     "thinking": "Myślenie",
     "prompt": "Podpowiedź",
     "mcp_servers": "Serwery MCP",
+    "permissions": "Permissions",
     "skills": "Umiejętności",
     "speech_to_text": "Przekształcanie mowy na tekst (Wuji)",
     "theme": "Temat",
@@ -255,6 +264,7 @@
   },
   "empty": {
     "mcp_none": "(brak połączeń)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(nie załadowano żadnych)"
   },
   "options": {

@@ -74,6 +74,12 @@ class SettingsModal : public tuinator::Widget {
         std::vector<std::string> packs_available;
         std::vector<int> packs_node_counts;
         std::vector<std::string> packs_allow;
+        struct PermissionRule {
+            std::string action;
+            std::string resource;
+            std::string effect = "ask";
+        };
+        std::vector<PermissionRule> permissions;
         bool decisions_enabled = true;
         bool memory_enabled = true;
         std::string project_default_provider;
@@ -215,6 +221,7 @@ class SettingsModal : public tuinator::Widget {
         std::string builtin_tool_name;
         int skill_index = -1;
         int pack_index = -1;
+        int permission_index = -1;
     };
 
     void reload_from_backend();

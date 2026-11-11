@@ -37,6 +37,7 @@
     "thinking": "التفكير",
     "prompt": "الموجه",
     "mcp_servers": "خوادم MCP",
+    "permissions": "Permissions",
     "skills": "المهارات",
     "speech_to_text": "تحويل الكلام إلى نص (Wuji)",
     "theme": "الموضوع",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "(لا يوجد اتصال)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(لم يتم تحميل أي شيء)"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "اسم الدردشة",
       "hint": "الاسم المعروض لهذه الجلسة الدردشة."

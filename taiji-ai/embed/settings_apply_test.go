@@ -443,3 +443,100 @@ func TestApplyCatalogLimitsLeavesSettingsWhenCatalogUnknown(t *testing.T) {
 		t.Fatalf("max_tokens=%v", st.MaxTokens)
 	}
 }
+
+func TestApplySettingsStoresPermissionRules(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := t.TempDir()
+	cfg := &taijicfg.Config{Root: root, StorageLocal: true}
+	s, err := session.New(root, "perm", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: s, workDir: root}
+	err = applySettingsPayload(h, settingsPayload{
+		Scope:         "chat",
+		PermActions:   []string{"shell", "future_tool"},
+		PermResources: []string{"git push *", "*"},
+		PermEffects:   []string{"deny", "allow"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Permissions) != 2 || cfg.Permissions[0].Action != "shell" || cfg.Permissions[0].Effect != "deny" {
+		t.Fatalf("rules=%+v", cfg.Permissions)
+	}
+	if cfg.Permissions[1].Resource != "*" || cfg.Permissions[1].Effect != "allow" {
+		t.Fatalf("second=%+v", cfg.Permissions[1])
+	}
+	got := buildSettingsPayload(h, "chat")
+	if len(got.PermActions) != 2 || got.PermActions[1] != "future_tool" || got.PermEffects[0] != "deny" {
+		t.Fatalf("payload=%+v %+v %+v", got.PermActions, got.PermResources, got.PermEffects)
+	}
+	if err := applySettingsPayload(h, settingsPayload{
+		Scope:         "project",
+		PermActions:   []string{"read_file"},
+		PermResources: []string{"*.env"},
+		PermEffects:   []string{"ask"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Permissions) != 1 || cfg.Permissions[0].Resource != "*.env" {
+		t.Fatalf("project rules=%+v", cfg.Permissions)
+	}
+
+	other := t.TempDir()
+	loaded, err := taijicfg.LoadAt(other, taijicfg.LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Permissions) != 1 || loaded.Permissions[0].Action != "read_file" {
+		t.Fatalf("global rules=%+v", loaded.Permissions)
+	}
+}
+
+func TestApplySettingsDenyListFollowsStarEffect(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := t.TempDir()
+	cfg := &taijicfg.Config{Root: root, StorageLocal: true}
+	s, err := session.New(root, "perm-deny", "local", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.State.Settings.BuiltinToolsDeny = []string{"shell", "read_file"}
+	h := &runtimeHandle{cfg: cfg, session: s, workDir: root}
+	if err := applySettingsPayload(h, settingsPayload{
+		Scope:            "chat",
+		PermActions:      []string{"shell", "write_file"},
+		PermResources:    []string{"*", "*"},
+		PermEffects:      []string{"allow", "deny"},
+		BuiltinToolsDeny: []string{"shell", "read_file"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deny := s.State.Settings.BuiltinToolsDeny
+	for _, name := range deny {
+		if name == "shell" {
+			t.Fatalf("shell still denied: %v", deny)
+		}
+	}
+	foundRead := false
+	for _, name := range deny {
+		if name == "read_file" {
+			foundRead = true
+		}
+	}
+	if !foundRead {
+		t.Fatalf("read_file deny lost: %v", deny)
+	}
+	foundWrite := false
+	for _, name := range deny {
+		if name == "write_file" {
+			foundWrite = true
+		}
+	}
+	if !foundWrite {
+		t.Fatalf("write_file not denied: %v", deny)
+	}
+}

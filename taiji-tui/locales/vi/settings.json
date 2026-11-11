@@ -37,6 +37,7 @@
     "thinking": "Suy nghĩ",
     "prompt": "Yêu cầu",
     "mcp_servers": "Máy chủ MCP",
+    "permissions": "Permissions",
     "skills": "Kỹ năng",
     "speech_to_text": "Chuyển đổi giọng nói thành văn bản (Wuji)",
     "theme": "Chủ đề",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "(không có thiết bị nào được kết nối)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(chưa tải)"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "Tên trên chat",
       "hint": "Tên hiển thị cho phiên trò chuyện này."

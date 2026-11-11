@@ -37,6 +37,7 @@
     "thinking": "思考",
     "prompt": "提示词",
     "mcp_servers": "MCP 服务器",
+    "permissions": "Permissions",
     "skills": "技能",
     "speech_to_text": "语音转文字 (Wuji)",
     "theme": "主题",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "（未连接）",
+    "permissions_none": "(no extra rules)",
     "skills_none": "（未加载）"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "聊天名称",
       "hint": "此聊天会话的显示名称。"

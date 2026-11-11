@@ -25,6 +25,7 @@ type Config struct {
 	Skills          SkillsConfig              `yaml:"skills"`
 	Packs           PacksConfig               `yaml:"packs"`
 	Hooks           HooksConfig               `yaml:"hooks"`
+	Permissions     []PermissionRule          `yaml:"permissions,omitempty"`
 	UI              UIConfig                  `yaml:"ui"`
 	STT             STTConfig                 `yaml:"stt"`
 	Tools           ToolsConfig               `yaml:"tools"`
@@ -44,20 +45,20 @@ type WujiConfig struct {
 
 // AgentConfig holds agent loop defaults.
 type AgentConfig struct {
-	MaxSteps         int                `yaml:"max_steps"`
-	SystemPrompt     string             `yaml:"system_prompt"`
-	ChainOfThought   ChainOfThoughtMode `yaml:"chain_of_thought"`
-	ThoughtMaxChars  int                `yaml:"thought_max_chars"`
-	ContinueTrigger  string             `yaml:"continue_trigger"`
-	MaxContinues     int                `yaml:"max_continues"`
-	ContinuePrompt   string             `yaml:"continue_prompt"`
-	AutoNameSessions     *bool `yaml:"auto_name_sessions,omitempty"`
-	DefaultContextWindow      int   `yaml:"default_context_window,omitempty"`
-	PruneStaleObservations    *bool `yaml:"prune_stale_observations,omitempty"`
-	ThrashingThreshold        int   `yaml:"thrashing_threshold,omitempty"`
-	CacheFriendlyPruning      *bool `yaml:"cache_friendly_pruning,omitempty"`
-	MaxContextChars           *int  `yaml:"max_context_chars,omitempty"`
-	DelegateMaxConcurrent     int   `yaml:"delegate_max_concurrent,omitempty"`
+	MaxSteps               int                `yaml:"max_steps"`
+	SystemPrompt           string             `yaml:"system_prompt"`
+	ChainOfThought         ChainOfThoughtMode `yaml:"chain_of_thought"`
+	ThoughtMaxChars        int                `yaml:"thought_max_chars"`
+	ContinueTrigger        string             `yaml:"continue_trigger"`
+	MaxContinues           int                `yaml:"max_continues"`
+	ContinuePrompt         string             `yaml:"continue_prompt"`
+	AutoNameSessions       *bool              `yaml:"auto_name_sessions,omitempty"`
+	DefaultContextWindow   int                `yaml:"default_context_window,omitempty"`
+	PruneStaleObservations *bool              `yaml:"prune_stale_observations,omitempty"`
+	ThrashingThreshold     int                `yaml:"thrashing_threshold,omitempty"`
+	CacheFriendlyPruning   *bool              `yaml:"cache_friendly_pruning,omitempty"`
+	MaxContextChars        *int               `yaml:"max_context_chars,omitempty"`
+	DelegateMaxConcurrent  int                `yaml:"delegate_max_concurrent,omitempty"`
 }
 
 // AutoNameSessionsEnabled reports whether chat sessions should get an LLM-generated title.
@@ -87,9 +88,9 @@ type ProviderConfig struct {
 	AnthropicVersion string `yaml:"anthropic_version"`
 
 	// Shared generation defaults
-	MaxTokens      int     `yaml:"max_tokens"`
-	ContextWindow  int     `yaml:"context_window,omitempty"`
-	Temperature    float64 `yaml:"temperature"`
+	MaxTokens     int     `yaml:"max_tokens"`
+	ContextWindow int     `yaml:"context_window,omitempty"`
+	Temperature   float64 `yaml:"temperature"`
 
 	// Synced is set when imported from Wuji (refresh may update model/endpoint).
 	Synced bool `yaml:"synced,omitempty"`
@@ -201,8 +202,8 @@ func defaultConfig(root string) *Config {
 			Dirs: DefaultSkillsDirs(root),
 		},
 		Packs: defaultPacksConfig(),
-		UI:  DefaultUIConfig(),
-		STT: DefaultSTTConfig(),
+		UI:    DefaultUIConfig(),
+		STT:   DefaultSTTConfig(),
 	}
 }
 
@@ -294,20 +295,22 @@ func SessionsDir(root string) string {
 }
 
 type fileConfig struct {
-	DefaultProvider string                    `yaml:"default_provider,omitempty"`
-	Wuji            WujiConfig                `yaml:"wuji,omitempty"`
-	Agent           AgentConfig               `yaml:"agent,omitempty"`
-	Providers       map[string]ProviderConfig `yaml:"providers,omitempty"`
-	RAG             RAGConfig                 `yaml:"rag,omitempty"`
-	Decisions       DecisionConfig            `yaml:"decisions,omitempty"`
-	Memory          MemoryConfig              `yaml:"memory,omitempty"`
-	MCP             MCPConfig                 `yaml:"mcp,omitempty"`
-	Skills          SkillsConfig              `yaml:"skills,omitempty"`
-	Packs           PacksConfig               `yaml:"packs,omitempty"`
-	Hooks           HooksConfig               `yaml:"hooks,omitempty"`
-	UI              UIConfig                  `yaml:"ui,omitempty"`
-	STT             STTConfig                 `yaml:"stt,omitempty"`
-	Tools           ToolsConfig               `yaml:"tools,omitempty"`
+	DefaultProvider  string                    `yaml:"default_provider,omitempty"`
+	Wuji             WujiConfig                `yaml:"wuji,omitempty"`
+	Agent            AgentConfig               `yaml:"agent,omitempty"`
+	Providers        map[string]ProviderConfig `yaml:"providers,omitempty"`
+	RAG              RAGConfig                 `yaml:"rag,omitempty"`
+	Decisions        DecisionConfig            `yaml:"decisions,omitempty"`
+	Memory           MemoryConfig              `yaml:"memory,omitempty"`
+	MCP              MCPConfig                 `yaml:"mcp,omitempty"`
+	Skills           SkillsConfig              `yaml:"skills,omitempty"`
+	Packs            PacksConfig               `yaml:"packs,omitempty"`
+	Hooks            HooksConfig               `yaml:"hooks,omitempty"`
+	Permissions      []PermissionRule          `yaml:"permissions,omitempty"`
+	PermissionsSaved bool                      `yaml:"permissions_saved,omitempty"`
+	UI               UIConfig                  `yaml:"ui,omitempty"`
+	STT              STTConfig                 `yaml:"stt,omitempty"`
+	Tools            ToolsConfig               `yaml:"tools,omitempty"`
 	// Chat holds settings-modal preferences that follow the user, not the folder.
 	Chat map[string]any `yaml:"chat,omitempty"`
 }
@@ -338,6 +341,7 @@ func (c *Config) Save() error {
 		Skills:          c.Skills,
 		Packs:           c.Packs,
 		Hooks:           c.Hooks,
+		Permissions:     c.Permissions,
 		Tools:           c.Tools,
 	}
 	if c.StorageLocal {

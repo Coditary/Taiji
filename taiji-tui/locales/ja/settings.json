@@ -37,6 +37,7 @@
     "thinking": "思考",
     "prompt": "プロンプト",
     "mcp_servers": "MCP サーバー",
+    "permissions": "Permissions",
     "skills": "スキル",
     "speech_to_text": "音声認識 (Wuji)",
     "theme": "テーマ",
@@ -49,9 +50,18 @@
   },
   "empty": {
     "mcp_none": "（接続なし）",
+    "permissions_none": "(no extra rules)",
     "skills_none": "（読み込みなし）"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "チャット名",
       "hint": "このチャットセッションの表示名。"

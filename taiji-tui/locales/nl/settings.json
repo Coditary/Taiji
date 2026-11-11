@@ -15,6 +15,14 @@
     "appearance_short": "Kijk eens"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "ui_locale": {
       "label": "Taal van de gebruikersinterface",
       "hint": "Taal voor labels van instellingen en algemene UI-tekst."
@@ -243,6 +251,7 @@
     "thinking": "Nadenken",
     "prompt": "Opdracht",
     "mcp_servers": "MCP-servers",
+    "permissions": "Permissions",
     "skills": "Vaardigheden",
     "speech_to_text": "Spraak-naar-tekst (Wuji)",
     "theme": "Thema",
@@ -255,6 +264,7 @@
   },
   "empty": {
     "mcp_none": "(geen verbinding)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(geen geladen)"
   },
   "options": {

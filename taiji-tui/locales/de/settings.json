@@ -37,6 +37,7 @@
     "thinking": "Denken",
     "prompt": "Prompt-Vorlage",
     "mcp_servers": "MCP-Server",
+    "permissions": "Rechte",
     "skills": "Fertigkeiten",
     "packs": "Context-Packs",
     "builtin_tools": "Integrierte Tools",
@@ -51,6 +52,14 @@
     "language": "Sprache"
   },
   "rows": {
+    "permission_add": {
+      "label": "Regel hinzufügen",
+      "hint": "Neue Regel. Enter bearbeitet Aktion | Ressource. Links/rechts schaltet ask, allow, deny. Leerer Text löscht."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Neue Regel. Enter bearbeitet Aktion | Ressource. Links/rechts schaltet ask, allow, deny. Leerer Text löscht."
+    },
     "session_name": {
       "label": "Chat-Name",
       "hint": "Anzeigename für diese Chat-Sitzung."
@@ -398,6 +407,7 @@
   },
   "empty": {
     "mcp_none": "(nicht verbunden)",
+    "permissions_none": "(keine Extra-Regeln)",
     "skills_none": "(nicht geladen)",
     "packs_none": "(keine — .taiji/packs/<name>/ anlegen)",
     "builtin_tools_none": "(keine)",

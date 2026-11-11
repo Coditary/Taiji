@@ -10,6 +10,7 @@ import (
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/modelref"
 	"github.com/coditary/taiji/internal/packs"
+	"github.com/coditary/taiji/internal/permissions"
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/tools"
@@ -28,77 +29,80 @@ type mcpToolPayload struct {
 type settingsPayload struct {
 	Scope string `json:"scope"`
 
-	SessionName       string   `json:"session_name"`
-	TemplateID        string   `json:"template_id"`
-	Preset            string   `json:"preset"`
-	Provider          string   `json:"provider"`
-	ProviderOptions   []string `json:"provider_options"`
-	Model             string   `json:"model"`
-	ModelDefault      string   `json:"model_default"`
-	Temperature         float64 `json:"temperature"`
-	TemperatureSet      bool    `json:"temperature_set"`
-	TemperatureDefault  float64 `json:"temperature_default"`
-	MaxTokens           int     `json:"max_tokens"`
-	MaxTokensSet        bool    `json:"max_tokens_set"`
-	MaxTokensDefault    int     `json:"max_tokens_default"`
-	ContextWindow       int      `json:"context_window"`
-	ContextWindowSet    bool     `json:"context_window_set"`
-	ContextWindowDefault int     `json:"context_window_default"`
-	ProviderLabels      []string `json:"provider_labels"`
-	ProviderModels      []string `json:"provider_models"`
-	ProviderIsLocal     bool     `json:"provider_is_local"`
-	MaxSteps          int      `json:"max_steps"`
-	ChainOfThought    string   `json:"chain_of_thought"`
-	ThoughtMaxChars   int      `json:"thought_max_chars"`
-	SystemPromptExtra string   `json:"system_prompt_extra"`
-	Presentation      string   `json:"presentation"`
-	TurnMetricsPreset string `json:"turn_metrics_preset"`
-	ToolLabelsLocale  string `json:"tool_labels_locale"`
+	SessionName          string   `json:"session_name"`
+	TemplateID           string   `json:"template_id"`
+	Preset               string   `json:"preset"`
+	Provider             string   `json:"provider"`
+	ProviderOptions      []string `json:"provider_options"`
+	Model                string   `json:"model"`
+	ModelDefault         string   `json:"model_default"`
+	Temperature          float64  `json:"temperature"`
+	TemperatureSet       bool     `json:"temperature_set"`
+	TemperatureDefault   float64  `json:"temperature_default"`
+	MaxTokens            int      `json:"max_tokens"`
+	MaxTokensSet         bool     `json:"max_tokens_set"`
+	MaxTokensDefault     int      `json:"max_tokens_default"`
+	ContextWindow        int      `json:"context_window"`
+	ContextWindowSet     bool     `json:"context_window_set"`
+	ContextWindowDefault int      `json:"context_window_default"`
+	ProviderLabels       []string `json:"provider_labels"`
+	ProviderModels       []string `json:"provider_models"`
+	ProviderIsLocal      bool     `json:"provider_is_local"`
+	MaxSteps             int      `json:"max_steps"`
+	ChainOfThought       string   `json:"chain_of_thought"`
+	ThoughtMaxChars      int      `json:"thought_max_chars"`
+	SystemPromptExtra    string   `json:"system_prompt_extra"`
+	Presentation         string   `json:"presentation"`
+	TurnMetricsPreset    string   `json:"turn_metrics_preset"`
+	ToolLabelsLocale     string   `json:"tool_labels_locale"`
 
-	UITheme                 string `json:"ui_theme"`
-	UILocale                string `json:"ui_locale"`
-	UICorners               string `json:"ui_corners"`
-	ToolCallDensity         string `json:"tool_call_density"`
-	FileDiffLayout          string `json:"file_diff_layout"`
-	ActivitySpacingLines    int    `json:"activity_spacing_lines"`
-	MessageSpacingLines        int  `json:"message_spacing_lines"`
-	ActivityShowPipelineTitle  bool   `json:"activity_show_pipeline_title"`
-	ToolExpandShowParameters bool   `json:"tool_expand_show_parameters"`
-	ToolExpandShowResult     bool   `json:"tool_expand_show_result"`
-	ToolExpandArgsFormat     string `json:"tool_expand_args_format"`
-	ToolExpandResultFormat   string `json:"tool_expand_result_format"`
-	TurnMetricsShowActions  bool   `json:"turn_metrics_show_actions"`
-	CodeBlockWrap           bool   `json:"code_block_wrap"`
-	ChatWidth               string `json:"chat_width"`
-	ReduceMotion            bool   `json:"reduce_motion"`
-	MessageTimestamps       bool   `json:"message_timestamps"`
-	MessageTimeClock        string `json:"message_time_clock"`
-	StickyUserMessage       bool   `json:"sticky_user_message"`
-	MessageFillBackground            bool `json:"message_fill_background"`
-	UserMessageFillBackground        bool `json:"user_message_fill_background"`
-	AssistantMessageFillBackground   bool `json:"assistant_message_fill_background"`
-	UserMessageStyle          string `json:"user_message_style"`
-	UserMessageAlign          string `json:"user_message_align"`
-	UserMessageMaxWidthPct    int    `json:"user_message_max_width_pct"`
-	AssistantMessageStyle     string `json:"assistant_message_style"`
-	AssistantMessageAlign     string `json:"assistant_message_align"`
-	AssistantMessageMaxWidthPct int  `json:"assistant_message_max_width_pct"`
-	AutoCompactContextPct   int    `json:"auto_compact_context_pct"`
-	KeyOpenThemePicker      string `json:"key_open_theme_picker"`
-	KeybindingStyle         string `json:"keybinding_style"`
-	VimEscapeSequence       string `json:"vim_escape_sequence"`
-	LeaderKey               string `json:"leader_key"`
+	UITheme                        string `json:"ui_theme"`
+	UILocale                       string `json:"ui_locale"`
+	UICorners                      string `json:"ui_corners"`
+	ToolCallDensity                string `json:"tool_call_density"`
+	FileDiffLayout                 string `json:"file_diff_layout"`
+	ActivitySpacingLines           int    `json:"activity_spacing_lines"`
+	MessageSpacingLines            int    `json:"message_spacing_lines"`
+	ActivityShowPipelineTitle      bool   `json:"activity_show_pipeline_title"`
+	ToolExpandShowParameters       bool   `json:"tool_expand_show_parameters"`
+	ToolExpandShowResult           bool   `json:"tool_expand_show_result"`
+	ToolExpandArgsFormat           string `json:"tool_expand_args_format"`
+	ToolExpandResultFormat         string `json:"tool_expand_result_format"`
+	TurnMetricsShowActions         bool   `json:"turn_metrics_show_actions"`
+	CodeBlockWrap                  bool   `json:"code_block_wrap"`
+	ChatWidth                      string `json:"chat_width"`
+	ReduceMotion                   bool   `json:"reduce_motion"`
+	MessageTimestamps              bool   `json:"message_timestamps"`
+	MessageTimeClock               string `json:"message_time_clock"`
+	StickyUserMessage              bool   `json:"sticky_user_message"`
+	MessageFillBackground          bool   `json:"message_fill_background"`
+	UserMessageFillBackground      bool   `json:"user_message_fill_background"`
+	AssistantMessageFillBackground bool   `json:"assistant_message_fill_background"`
+	UserMessageStyle               string `json:"user_message_style"`
+	UserMessageAlign               string `json:"user_message_align"`
+	UserMessageMaxWidthPct         int    `json:"user_message_max_width_pct"`
+	AssistantMessageStyle          string `json:"assistant_message_style"`
+	AssistantMessageAlign          string `json:"assistant_message_align"`
+	AssistantMessageMaxWidthPct    int    `json:"assistant_message_max_width_pct"`
+	AutoCompactContextPct          int    `json:"auto_compact_context_pct"`
+	KeyOpenThemePicker             string `json:"key_open_theme_picker"`
+	KeybindingStyle                string `json:"keybinding_style"`
+	VimEscapeSequence              string `json:"vim_escape_sequence"`
+	LeaderKey                      string `json:"leader_key"`
 
-	MCPAvailable []string         `json:"mcp_available"`
-	MCPEnabled   []string         `json:"mcp_enabled"`
-	MCPTools     []mcpToolPayload `json:"mcp_tools"`
-	MCPToolsDeny []string         `json:"mcp_tools_deny"`
-	SkillsAvail  []string `json:"skills_available"`
-	SkillsAllow  []string `json:"skills_allow"`
-	SkillsDeny   []string `json:"skills_deny"`
-	PacksAvail       []string `json:"packs_available"`
-	PacksNodeCounts  []int    `json:"packs_node_counts"`
-	PacksAllow       []string `json:"packs_allow"`
+	MCPAvailable    []string         `json:"mcp_available"`
+	MCPEnabled      []string         `json:"mcp_enabled"`
+	MCPTools        []mcpToolPayload `json:"mcp_tools"`
+	MCPToolsDeny    []string         `json:"mcp_tools_deny"`
+	SkillsAvail     []string         `json:"skills_available"`
+	SkillsAllow     []string         `json:"skills_allow"`
+	SkillsDeny      []string         `json:"skills_deny"`
+	PermActions     []string         `json:"permissions_action"`
+	PermResources   []string         `json:"permissions_resource"`
+	PermEffects     []string         `json:"permissions_effect"`
+	PacksAvail      []string         `json:"packs_available"`
+	PacksNodeCounts []int            `json:"packs_node_counts"`
+	PacksAllow      []string         `json:"packs_allow"`
 
 	DecisionsEnabled bool `json:"decisions_enabled"`
 	MemoryEnabled    bool `json:"memory_enabled"`
@@ -108,8 +112,8 @@ type settingsPayload struct {
 	ProjectMaxSteps        int    `json:"project_max_steps,omitempty"`
 	ProjectChainOfThought  string `json:"project_chain_of_thought,omitempty"`
 
-	Templates         []session.TemplateSummary `json:"templates"`
-	ApplyTemplateID   string                    `json:"apply_template_id,omitempty"`
+	Templates       []session.TemplateSummary `json:"templates"`
+	ApplyTemplateID string                    `json:"apply_template_id,omitempty"`
 
 	Avatar              string            `json:"avatar,omitempty"`
 	ThemeColor          string            `json:"theme_color,omitempty"`
@@ -130,19 +134,19 @@ type settingsPayload struct {
 	ModelCatalogContext     int  `json:"model_catalog_context"`
 	ModelCatalogOutput      int  `json:"model_catalog_output"`
 
-	STTEnabled        bool     `json:"stt_enabled"`
-	STTDriver         string   `json:"stt_driver"`
-	STTModel          string   `json:"stt_model"`
-	STTLanguage       string   `json:"stt_language"`
-	STTQuality        string   `json:"stt_quality"`
-	STTTrimSilence    bool     `json:"stt_trim_silence"`
-	STTSilenceLevel   float32  `json:"stt_silence_level"`
-	STTCaptureDevice  string   `json:"stt_capture_device"`
-	STTSampleRate     int      `json:"stt_sample_rate"`
-	STTDriverOptions  []string `json:"stt_driver_options"`
-	STTDriverLabels   []string `json:"stt_driver_labels"`
-	STTDriversError   string   `json:"stt_drivers_error,omitempty"`
-	STTRecording      bool     `json:"stt_recording"`
+	STTEnabled       bool     `json:"stt_enabled"`
+	STTDriver        string   `json:"stt_driver"`
+	STTModel         string   `json:"stt_model"`
+	STTLanguage      string   `json:"stt_language"`
+	STTQuality       string   `json:"stt_quality"`
+	STTTrimSilence   bool     `json:"stt_trim_silence"`
+	STTSilenceLevel  float32  `json:"stt_silence_level"`
+	STTCaptureDevice string   `json:"stt_capture_device"`
+	STTSampleRate    int      `json:"stt_sample_rate"`
+	STTDriverOptions []string `json:"stt_driver_options"`
+	STTDriverLabels  []string `json:"stt_driver_labels"`
+	STTDriversError  string   `json:"stt_drivers_error,omitempty"`
+	STTRecording     bool     `json:"stt_recording"`
 }
 
 func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
@@ -161,6 +165,11 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	}
 	sort.Strings(providerIDs)
 	out.ProviderOptions = providerIDs
+	for _, rule := range h.cfg.Permissions {
+		out.PermActions = append(out.PermActions, rule.Action)
+		out.PermResources = append(out.PermResources, rule.Resource)
+		out.PermEffects = append(out.PermEffects, rule.Effect)
+	}
 	for _, id := range providerIDs {
 		out.ProviderLabels = append(out.ProviderLabels, providerEngineLabel(h.cfg, id))
 		if pc, ok := h.cfg.Providers[id]; ok {
@@ -236,6 +245,7 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		out.CouncilActors = append([]string(nil), st.CouncilActors...)
 		out.BuiltinToolsAllow = append([]string(nil), st.BuiltinToolsAllow...)
 		out.BuiltinToolsDeny = append([]string(nil), st.BuiltinToolsDeny...)
+		appendDenyRulesForHiddenTools(&out)
 		if st.Temperature != nil {
 			out.Temperature = *st.Temperature
 			out.TemperatureSet = true
@@ -563,6 +573,9 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 		applyAppearancePrefs(h.cfg, payload)
 		applySTTSettings(h.cfg, payload)
+		if err := applyPermissionSettings(h, payload); err != nil {
+			return err
+		}
 		if err := h.cfg.Save(); err != nil {
 			return err
 		}
@@ -670,6 +683,10 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	applyAppearancePrefs(h.cfg, payload)
 	applySTTSettings(h.cfg, payload)
+	if err := applyPermissionSettings(h, payload); err != nil {
+		return err
+	}
+	syncBuiltinDenyFromPermissions(&st, h.cfg.Permissions)
 	if err := h.cfg.Save(); err != nil {
 		return err
 	}
@@ -679,6 +696,130 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	h.session.State.Settings = st
 	return h.session.Save()
+}
+
+func applyPermissionSettings(h *runtimeHandle, payload settingsPayload) error {
+	if h == nil || h.cfg == nil {
+		return nil
+	}
+	if payload.PermActions == nil && payload.PermResources == nil && payload.PermEffects == nil {
+		return nil
+	}
+	n := len(payload.PermActions)
+	if len(payload.PermResources) < n {
+		n = len(payload.PermResources)
+	}
+	if len(payload.PermEffects) < n {
+		n = len(payload.PermEffects)
+	}
+	rules := make([]taijicfg.PermissionRule, 0, n)
+	for i := 0; i < n; i++ {
+		action := strings.TrimSpace(payload.PermActions[i])
+		resource := strings.TrimSpace(payload.PermResources[i])
+		effect := strings.ToLower(strings.TrimSpace(payload.PermEffects[i]))
+		if action == "" || resource == "" {
+			continue
+		}
+		if effect != "allow" && effect != "deny" && effect != "ask" {
+			continue
+		}
+		rules = append(rules, taijicfg.PermissionRule{Action: action, Resource: resource, Effect: effect})
+	}
+	h.cfg.Permissions = rules
+	if err := taijicfg.SaveGlobalPermissions(rules); err != nil {
+		return err
+	}
+	h.rtMu.RLock()
+	rt := h.rt
+	h.rtMu.RUnlock()
+	if rt != nil && rt.Tools != nil {
+		extra := make([]permissions.Rule, 0, len(rules))
+		for _, rule := range rules {
+			extra = append(extra, permissions.Rule{
+				Action:   rule.Action,
+				Resource: rule.Resource,
+				Effect:   permissions.Effect(rule.Effect),
+			})
+		}
+		permissions.Bind(rt.Tools, extra)
+	}
+	return nil
+}
+
+func appendDenyRulesForHiddenTools(out *settingsPayload) {
+	if out == nil {
+		return
+	}
+	for _, name := range out.BuiltinToolsDeny {
+		name = strings.TrimSpace(name)
+		if name == "" || permissionStarEffect(out, name) != "" {
+			continue
+		}
+		out.PermActions = append(out.PermActions, name)
+		out.PermResources = append(out.PermResources, "*")
+		out.PermEffects = append(out.PermEffects, "deny")
+	}
+}
+
+func permissionStarEffect(out *settingsPayload, action string) string {
+	effect := ""
+	for i := range out.PermActions {
+		if i >= len(out.PermResources) || i >= len(out.PermEffects) {
+			break
+		}
+		if strings.TrimSpace(out.PermActions[i]) != action {
+			continue
+		}
+		resource := strings.TrimSpace(out.PermResources[i])
+		if resource != "" && resource != "*" {
+			continue
+		}
+		effect = out.PermEffects[i]
+	}
+	return effect
+}
+
+func syncBuiltinDenyFromPermissions(st *session.Settings, rules []taijicfg.PermissionRule) {
+	if st == nil {
+		return
+	}
+	deny := map[string]struct{}{}
+	var order []string
+	for _, name := range st.BuiltinToolsDeny {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := deny[name]; ok {
+			continue
+		}
+		deny[name] = struct{}{}
+		order = append(order, name)
+	}
+	for _, rule := range rules {
+		if strings.TrimSpace(rule.Resource) != "" && strings.TrimSpace(rule.Resource) != "*" {
+			continue
+		}
+		action := strings.TrimSpace(rule.Action)
+		if action == "" || strings.ContainsAny(action, "*?[") {
+			continue
+		}
+		if rule.Effect == "deny" {
+			if _, ok := deny[action]; !ok {
+				order = append(order, action)
+			}
+			deny[action] = struct{}{}
+			continue
+		}
+		delete(deny, action)
+	}
+	next := make([]string, 0, len(order))
+	for _, name := range order {
+		if _, ok := deny[name]; ok {
+			next = append(next, name)
+		}
+	}
+	st.BuiltinToolsDeny = next
 }
 
 func saveGlobalChatSettings(st session.Settings) error {

@@ -37,6 +37,7 @@
     "thinking": "Thinking",
     "prompt": "Prompt",
     "mcp_servers": "MCP Servers",
+    "permissions": "Permissions",
     "skills": "Skills",
     "packs": "Context packs",
     "builtin_tools": "Built-in tools",
@@ -52,12 +53,21 @@
   },
   "empty": {
     "mcp_none": "(none connected)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(none loaded)",
     "packs_none": "(none — add .taiji/packs/<name>/)",
     "builtin_tools_none": "(none)",
     "council_actors_none": "(use /council add <id>)"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "session_name": {
       "label": "Chat name",
       "hint": "Display name for this chat session."

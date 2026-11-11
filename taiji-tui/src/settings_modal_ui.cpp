@@ -21,6 +21,150 @@ std::string settings_section_label(const char* key, const std::string& fallback)
     return translated.empty() ? fallback : translated;
 }
 
+int permission_rule_index(const std::string& key) {
+    const std::string prefix = "permission_rule:";
+    if (key.compare(0, prefix.size(), prefix) != 0) {
+        return -1;
+    }
+    try {
+        return std::stoi(key.substr(prefix.size()));
+    } catch (...) {
+        return -1;
+    }
+}
+
+std::string next_permission_effect(const std::string& effect, int direction) {
+    const char* order[] = {"ask", "allow", "deny"};
+    int index = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (effect == order[i]) {
+            index = i;
+        }
+    }
+    index = (index + (direction < 0 ? 2 : 1)) % 3;
+    return order[index];
+}
+
+bool baseline_allow_tool(const std::string& name) {
+    static const char* names[] = {
+        "list_dir", "glob_search", "workspace_find", "grep", "read_file", "go_symbol_intel",
+        "file_outline", "git_inspect", "read_lints", "search_conversations", "await", "todo_plan",
+    };
+    for (const char* known : names) {
+        if (name == known) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string tool_star_effect(const SettingsModal::Draft& draft, const std::string& tool) {
+    std::string effect = baseline_allow_tool(tool) ? "allow" : "ask";
+    for (const auto& rule : draft.permissions) {
+        const bool action_match = rule.action == tool || rule.action == "*";
+        const bool resource_match = rule.resource.empty() || rule.resource == "*";
+        if (action_match && resource_match && !rule.effect.empty()) {
+            effect = rule.effect;
+        }
+    }
+    return effect;
+}
+
+std::string tool_extra_rules(const SettingsModal::Draft& draft, const std::string& tool) {
+    std::string out;
+    for (const auto& rule : draft.permissions) {
+        if (rule.action != tool || rule.resource.empty() || rule.resource == "*") {
+            continue;
+        }
+        if (!out.empty()) {
+            out += ", ";
+        }
+        out += rule.resource + "=" + rule.effect;
+    }
+    return out;
+}
+
+void set_tool_star_effect(SettingsModal::Draft& draft, const std::string& tool, const std::string& effect) {
+    std::vector<SettingsModal::Draft::PermissionRule> next;
+    next.reserve(draft.permissions.size() + 1);
+    for (const auto& rule : draft.permissions) {
+        if (rule.action == tool && (rule.resource.empty() || rule.resource == "*")) {
+            continue;
+        }
+        next.push_back(rule);
+    }
+    SettingsModal::Draft::PermissionRule rule;
+    rule.action = tool;
+    rule.resource = "*";
+    rule.effect = effect;
+    next.push_back(rule);
+    draft.permissions = std::move(next);
+    auto& deny = draft.builtin_tools_deny;
+    const auto it = std::find(deny.begin(), deny.end(), tool);
+    if (effect == "deny") {
+        if (it == deny.end()) {
+            deny.push_back(tool);
+            std::sort(deny.begin(), deny.end());
+        }
+    } else if (it != deny.end()) {
+        deny.erase(it);
+    }
+}
+
+void set_tool_extra_rules(SettingsModal::Draft& draft, const std::string& tool, const std::string& text) {
+    std::vector<SettingsModal::Draft::PermissionRule> next;
+    for (const auto& rule : draft.permissions) {
+        if (rule.action == tool && !rule.resource.empty() && rule.resource != "*") {
+            continue;
+        }
+        next.push_back(rule);
+    }
+    std::size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == ' ' || text[i] == ',')) {
+            ++i;
+        }
+        if (i >= text.size()) {
+            break;
+        }
+        const std::size_t end = text.find(',', i);
+        std::string piece = text.substr(i, end == std::string::npos ? std::string::npos : end - i);
+        i = end == std::string::npos ? text.size() : end + 1;
+        while (!piece.empty() && piece.front() == ' ') {
+            piece.erase(piece.begin());
+        }
+        while (!piece.empty() && piece.back() == ' ') {
+            piece.pop_back();
+        }
+        if (piece.empty()) {
+            continue;
+        }
+        SettingsModal::Draft::PermissionRule rule;
+        rule.action = tool;
+        const std::size_t eq = piece.rfind('=');
+        if (eq == std::string::npos) {
+            rule.resource = piece;
+            rule.effect = "deny";
+        } else {
+            rule.resource = piece.substr(0, eq);
+            while (!rule.resource.empty() && rule.resource.back() == ' ') {
+                rule.resource.pop_back();
+            }
+            rule.effect = piece.substr(eq + 1);
+            while (!rule.effect.empty() && rule.effect.front() == ' ') {
+                rule.effect.erase(rule.effect.begin());
+            }
+            if (rule.effect != "allow" && rule.effect != "ask" && rule.effect != "deny") {
+                rule.effect = "deny";
+            }
+        }
+        if (!rule.resource.empty()) {
+            next.push_back(rule);
+        }
+    }
+    draft.permissions = std::move(next);
+}
+
 std::string settings_empty_label(const char* key, const std::string& fallback) {
     const std::string translated = ui_tr("settings", std::string("empty.") + key);
     return translated.empty() ? fallback : translated;
@@ -742,6 +886,34 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 hint.enum_key = "none";
                 rows.push_back(hint);
             }
+            Row gap_perm;
+            gap_perm.kind = Row::Kind::Gap;
+            rows.push_back(gap_perm);
+            Row sec_perm;
+            sec_perm.kind = Row::Kind::Section;
+            sec_perm.label = settings_section_label("permissions", "Permissions");
+            rows.push_back(sec_perm);
+            if (draft_.permissions.empty()) {
+                Row hint;
+                hint.label = settings_empty_label("permissions_none", "(no extra rules)");
+                hint.kind = Row::Kind::Text;
+                hint.enum_key = "none";
+                rows.push_back(hint);
+            }
+            for (std::size_t i = 0; i < draft_.permissions.size(); ++i) {
+                Row rule_row;
+                const std::string& action = draft_.permissions[i].action;
+                rule_row.label = action.empty() ? "Rule" : action;
+                rule_row.kind = Row::Kind::Text;
+                rule_row.enum_key = "permission_rule:" + std::to_string(i);
+                rule_row.permission_index = static_cast<int>(i);
+                rows.push_back(rule_row);
+            }
+            Row add_rule;
+            add_rule.label = "Add rule";
+            add_rule.kind = Row::Kind::Text;
+            add_rule.enum_key = "permission_add";
+            rows.push_back(add_rule);
             Row gap_sk;
             gap_sk.kind = Row::Kind::Gap;
             rows.push_back(gap_sk);
@@ -1232,6 +1404,17 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "leader_key") {
                 return draft_.leader_key.empty() ? "Space" : draft_.leader_key;
             }
+            if (permission_rule_index(row.enum_key) >= 0) {
+                const int index = row.permission_index;
+                if (editing_text_ && text_edit_target_ == row.enum_key) {
+                    return text_edit_buffer_ + "|";
+                }
+                if (index < 0 || index >= static_cast<int>(draft_.permissions.size())) {
+                    return "";
+                }
+                const auto& rule = draft_.permissions[static_cast<std::size_t>(index)];
+                return rule.resource + "  " + rule.effect;
+            }
             if (row.enum_key == "system_prompt_extra") {
                 if (draft_.system_prompt_extra.empty()) {
                     return settings_value_label("empty", "(empty)");
@@ -1492,9 +1675,16 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                                       allowed ? "allowed" : "blocked");
         }
         case Row::Kind::BuiltinToolToggle: {
-            const bool allowed = !builtin_tool_denied(row.builtin_tool_name);
-            return ui_settings_option("mcp_tool_state", allowed ? "allowed" : "blocked",
-                                      allowed ? "allowed" : "blocked");
+            const std::string target = "permtool:" + row.builtin_tool_name;
+            if (editing_text_ && text_edit_target_ == target) {
+                return text_edit_buffer_ + "|";
+            }
+            const std::string effect = tool_star_effect(draft_, row.builtin_tool_name);
+            const std::string extra = tool_extra_rules(draft_, row.builtin_tool_name);
+            if (extra.empty()) {
+                return effect;
+            }
+            return effect + "  " + extra;
         }
         case Row::Kind::SkillAllowToggle: {
             const std::string& name = draft_.skills_available[row.skill_index];
@@ -1523,6 +1713,13 @@ std::string SettingsModal::row_value_text(const Row& row) const {
 }
 
 std::string SettingsModal::row_hint_text(const Row& row) const {
+    if (row.enum_key == "permission_add" || permission_rule_index(row.enum_key) >= 0) {
+        const std::string hint = ui_settings_row_hint("permission_rule", "");
+        if (!hint.empty()) {
+            return hint;
+        }
+        return "Enter edits action | resource. Left and right cycle ask, allow, and deny.";
+    }
     if (row.kind == Row::Kind::Section) {
         return "";
     }
@@ -1538,6 +1735,9 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
             return desc;
         }
         return apply_settings_hint_placeholders(ui_settings_row_hint("mcp_tool_toggle", ""));
+    }
+    if (row.kind == Row::Kind::BuiltinToolToggle) {
+        return "Left/right or Space: allow, ask, deny. Enter: edit exceptions, for example git push *=deny.";
     }
     if (row.kind == Row::Kind::SkillAllowToggle) {
         return apply_settings_hint_placeholders(ui_settings_row_hint("skill_toggle", ""));
@@ -1651,6 +1851,37 @@ void SettingsModal::commit_text_edit() {
     }
     if (target == "leader_key") {
         draft_.leader_key = buf.empty() ? "Space" : buf;
+        note_dirty();
+        return;
+    }
+    if (target.compare(0, 9, "permtool:") == 0) {
+        set_tool_extra_rules(draft_, target.substr(9), buf);
+        note_dirty();
+        return;
+    }
+    const int permission_index = permission_rule_index(target);
+    if (permission_index >= 0 && permission_index < static_cast<int>(draft_.permissions.size())) {
+        auto& rule = draft_.permissions[static_cast<std::size_t>(permission_index)];
+        const std::string trimmed = buf;
+        if (trimmed.empty() || trimmed == "-") {
+            draft_.permissions.erase(draft_.permissions.begin() + permission_index);
+        } else {
+            const std::string sep = " | ";
+            const std::size_t cut = trimmed.find(sep);
+            if (cut == std::string::npos) {
+                rule.action = trimmed;
+            } else {
+                rule.action = trimmed.substr(0, cut);
+                rule.resource = trimmed.substr(cut + sep.size());
+            }
+            if (rule.action.empty()) {
+                rule.action = "shell";
+            }
+            if (rule.resource.empty()) {
+                rule.resource = "*";
+            }
+        }
+        rebuild_rows();
         note_dirty();
         return;
     }
@@ -1775,6 +2006,15 @@ void SettingsModal::cycle_row_value(int row, int direction) {
     if (!row_is_interactive(row)) {
         return;
     }
+    if (permission_rule_index(rows_[row].enum_key) >= 0) {
+        const int index = rows_[row].permission_index;
+        if (index >= 0 && index < static_cast<int>(draft_.permissions.size())) {
+            auto& rule = draft_.permissions[static_cast<std::size_t>(index)];
+            rule.effect = next_permission_effect(rule.effect, direction);
+            note_dirty();
+        }
+        return;
+    }
     if (rows_[row].kind == Row::Kind::ProviderCycle) {
         cycle_provider_row(row, direction);
         return;
@@ -1795,6 +2035,27 @@ void SettingsModal::activate_row(int row, int direction) {
             break;
         case Row::Kind::Text:
             if (r.enum_key == "none") {
+                break;
+            }
+            if (r.enum_key == "permission_add") {
+                Draft::PermissionRule rule;
+                rule.action = "shell";
+                rule.resource = "*";
+                rule.effect = "ask";
+                draft_.permissions.push_back(rule);
+                rebuild_rows();
+                note_dirty();
+                break;
+            }
+            if (permission_rule_index(r.enum_key) >= 0) {
+                const int index = r.permission_index;
+                if (editing_text_ || index < 0 || index >= static_cast<int>(draft_.permissions.size())) {
+                    break;
+                }
+                const auto& rule = draft_.permissions[static_cast<std::size_t>(index)];
+                editing_text_ = true;
+                text_edit_target_ = r.enum_key;
+                text_edit_buffer_ = rule.action + " | " + rule.resource;
                 break;
             }
             if (r.enum_key == "model") {
@@ -2127,9 +2388,11 @@ void SettingsModal::activate_row(int row, int direction) {
         case Row::Kind::MCPToolToggle:
             toggle_mcp_tool_denied(r.mcp_tool_server, r.mcp_tool_name);
             break;
-        case Row::Kind::BuiltinToolToggle:
-            toggle_builtin_tool_denied(r.builtin_tool_name);
+        case Row::Kind::BuiltinToolToggle: {
+            const std::string effect = tool_star_effect(draft_, r.builtin_tool_name);
+            set_tool_star_effect(draft_, r.builtin_tool_name, next_permission_effect(effect, dir));
             break;
+        }
         case Row::Kind::SkillAllowToggle: {
             const std::string& name = draft_.skills_available[r.skill_index];
             cycle_skill_state(name);
@@ -2286,7 +2549,25 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
         return;
     }
-    if (row.kind == Row::Kind::MCPToolToggle || row.kind == Row::Kind::BuiltinToolToggle) {
+    if (row.kind == Row::Kind::BuiltinToolToggle) {
+        const std::string effect = tool_star_effect(draft_, row.builtin_tool_name);
+        tuinator::Style toggle = value_style;
+        if (effect == "allow") {
+            toggle.foreground_rgb = ui_status_ok();
+            rendered = "● " + value;
+        } else if (effect == "deny") {
+            toggle.foreground_rgb = ui_toggle_off();
+            toggle.dim = true;
+            rendered = "○ " + value;
+        } else {
+            toggle.foreground_rgb = ui_status_ok();
+            toggle.dim = true;
+            rendered = "◐ " + value;
+        }
+        clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
+        return;
+    }
+    if (row.kind == Row::Kind::MCPToolToggle) {
         const bool allowed = row_bool_toggle_on(row);
         tuinator::Style toggle = value_style;
         if (allowed) {
@@ -2813,6 +3094,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     } else if (r.kind == Row::Kind::Text || r.kind == Row::Kind::IntValue ||
                                r.kind == Row::Kind::FloatValue) {
                         begin_value_edit(selected_row_);
+                    } else if (r.kind == Row::Kind::BuiltinToolToggle && key->key == tuinator::Key::Enter) {
+                        editing_text_ = true;
+                        text_edit_target_ = "permtool:" + r.builtin_tool_name;
+                        text_edit_buffer_ = tool_extra_rules(draft_, r.builtin_tool_name);
+                        note_dirty();
                     } else if (r.kind == Row::Kind::BoolToggle || r.kind == Row::Kind::MCPToggle ||
                                r.kind == Row::Kind::MCPToolToggle || r.kind == Row::Kind::BuiltinToolToggle ||
                                r.kind == Row::Kind::SkillAllowToggle || r.kind == Row::Kind::PackAllowToggle) {

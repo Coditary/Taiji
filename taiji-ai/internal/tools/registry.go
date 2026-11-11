@@ -7,10 +7,15 @@ import (
 	"sync"
 )
 
+// PermissionFunc runs before every tool execution. A nil func allows the call.
+// New tools are covered automatically because Registry.Run is the only entry.
+type PermissionFunc func(ctx context.Context, tool string, args map[string]any) error
+
 // Registry holds tools by name.
 type Registry struct {
-	mu    sync.RWMutex
-	tools map[string]Tool
+	mu         sync.RWMutex
+	tools      map[string]Tool
+	permission PermissionFunc
 }
 
 // NewRegistry creates an empty registry.
@@ -23,6 +28,26 @@ func (r *Registry) Register(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tools[t.Name()] = t
+}
+
+// SetPermission installs the gate used by Run. nil clears it.
+func (r *Registry) SetPermission(fn PermissionFunc) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.permission = fn
+}
+
+// Permission returns the installed gate.
+func (r *Registry) Permission() PermissionFunc {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.permission
 }
 
 // Get returns the tool registered under name.
@@ -69,6 +94,14 @@ func (r *Registry) Run(ctx context.Context, name string, argsJSON string) (RunRe
 	if stringsTrim(argsJSON) != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 			return RunResult{}, fmt.Errorf("parse tool args: %w", err)
+		}
+	}
+	r.mu.RLock()
+	gate := r.permission
+	r.mu.RUnlock()
+	if gate != nil {
+		if err := gate(ctx, name, args); err != nil {
+			return RunResult{}, err
 		}
 	}
 	if mt, ok := t.(MetadataTool); ok {

@@ -12,8 +12,9 @@ import (
 	"github.com/coditary/taiji/internal/hooks"
 	"github.com/coditary/taiji/internal/memory"
 	"github.com/coditary/taiji/internal/packs"
-	"github.com/coditary/taiji/internal/question"
+	"github.com/coditary/taiji/internal/permissions"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/rag"
 	"github.com/coditary/taiji/internal/skills"
 	"github.com/coditary/taiji/internal/tools"
@@ -38,19 +39,19 @@ func logInfo(opts Options, format string, args ...any) {
 
 // Runtime holds shared Taiji services.
 type Runtime struct {
-	Config    *taijicfg.Config
-	Providers *provider.Registry
-	Tools     *tools.Registry
-	Skills        *skills.Loader
-	SkillsCatalog *skills.Catalog
-	MCP           *mcp.Bridge
-	RAG       *rag.Service
-	Decisions         *decision.Service
-	DecisionProfiles  *decisions.Loader
-	Memory            *memory.Service
-	PackIndex         *packs.Index
-	Questions         *question.Service
-	Hooks             *hooks.Runner
+	Config           *taijicfg.Config
+	Providers        *provider.Registry
+	Tools            *tools.Registry
+	Skills           *skills.Loader
+	SkillsCatalog    *skills.Catalog
+	MCP              *mcp.Bridge
+	RAG              *rag.Service
+	Decisions        *decision.Service
+	DecisionProfiles *decisions.Loader
+	Memory           *memory.Service
+	PackIndex        *packs.Index
+	Questions        *question.Service
+	Hooks            *hooks.Runner
 }
 
 // New builds runtime services from config.
@@ -158,6 +159,7 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		builtin.EnableGraphTools(toolReg, cfg.Root)
 	}
 	builtin.EnableCreateChatTool(toolReg)
+	permissions.Bind(toolReg, permissionRules(cfg))
 
 	bridge := mcp.NewBridge()
 
@@ -174,13 +176,13 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 	}
 
 	rt := &Runtime{
-		Config:    cfg,
-		Providers: reg,
-		Tools:     toolReg,
-		Skills:        skillsLoader,
-		SkillsCatalog: skillsCatalog,
-		MCP:           bridge,
-		RAG:       ragSvc,
+		Config:           cfg,
+		Providers:        reg,
+		Tools:            toolReg,
+		Skills:           skillsLoader,
+		SkillsCatalog:    skillsCatalog,
+		MCP:              bridge,
+		RAG:              ragSvc,
 		Decisions:        decSvc,
 		DecisionProfiles: profileLoader,
 		Memory:           memSvc,
@@ -235,4 +237,19 @@ func (r *Runtime) Close() error {
 	}
 	builtin.DefaultJobManager().KillAll()
 	return err
+}
+
+func permissionRules(cfg *taijicfg.Config) []permissions.Rule {
+	if cfg == nil {
+		return nil
+	}
+	out := make([]permissions.Rule, 0, len(cfg.Permissions))
+	for _, rule := range cfg.Permissions {
+		out = append(out, permissions.Rule{
+			Action:   rule.Action,
+			Resource: rule.Resource,
+			Effect:   permissions.Effect(rule.Effect),
+		})
+	}
+	return out
 }

@@ -381,6 +381,20 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     out.packs_available = json_extract_string_array(json, "packs_available");
     out.packs_node_counts = json_extract_int_array(json, "packs_node_counts");
     out.packs_allow = json_extract_string_array(json, "packs_allow");
+    {
+        const std::vector<std::string> actions = json_extract_string_array(json, "permissions_action");
+        const std::vector<std::string> resources = json_extract_string_array(json, "permissions_resource");
+        const std::vector<std::string> effects = json_extract_string_array(json, "permissions_effect");
+        const std::size_t n = std::min(actions.size(), std::min(resources.size(), effects.size()));
+        out.permissions.clear();
+        for (std::size_t i = 0; i < n; ++i) {
+            SettingsModal::Draft::PermissionRule rule;
+            rule.action = actions[i];
+            rule.resource = resources[i];
+            rule.effect = effects[i].empty() ? "ask" : effects[i];
+            out.permissions.push_back(rule);
+        }
+    }
     out.skills_deny = json_extract_string_array(json, "skills_deny");
     out.builtin_tools_available = json_extract_string_array(json, "builtin_tools_available");
     out.builtin_tools_deny = json_extract_string_array(json, "builtin_tools_deny");
@@ -743,6 +757,27 @@ std::string SettingsModal::build_apply_json() const {
             body += ",";
         }
         json_escape_append(body, draft_.builtin_tools_deny[i]);
+    }
+    body += "],\"permissions_action\":[";
+    for (std::size_t i = 0; i < draft_.permissions.size(); ++i) {
+        if (i > 0) {
+            body += ",";
+        }
+        json_escape_append(body, draft_.permissions[i].action);
+    }
+    body += "],\"permissions_resource\":[";
+    for (std::size_t i = 0; i < draft_.permissions.size(); ++i) {
+        if (i > 0) {
+            body += ",";
+        }
+        json_escape_append(body, draft_.permissions[i].resource);
+    }
+    body += "],\"permissions_effect\":[";
+    for (std::size_t i = 0; i < draft_.permissions.size(); ++i) {
+        if (i > 0) {
+            body += ",";
+        }
+        json_escape_append(body, draft_.permissions[i].effect);
     }
     body += "],\"stream_pacing\":";
     json_escape_append(body, draft_.stream_pacing);

@@ -7,6 +7,13 @@ import (
 	"github.com/coditary/taiji/internal/hooks"
 )
 
+// PermissionRule is one allow, deny, or ask entry. The last match wins.
+type PermissionRule struct {
+	Action   string `yaml:"action"`
+	Resource string `yaml:"resource"`
+	Effect   string `yaml:"effect"`
+}
+
 // HooksConfig controls lifecycle hook loading.
 type HooksConfig struct {
 	Enabled *bool    `yaml:"enabled,omitempty"`

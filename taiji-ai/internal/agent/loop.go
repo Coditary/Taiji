@@ -13,8 +13,9 @@ import (
 	"github.com/coditary/taiji/internal/hooks"
 	"github.com/coditary/taiji/internal/memory"
 	"github.com/coditary/taiji/internal/packs"
-	"github.com/coditary/taiji/internal/question"
+	"github.com/coditary/taiji/internal/permissions"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/rag"
 	"github.com/coditary/taiji/internal/router"
 	"github.com/coditary/taiji/internal/session"
@@ -27,7 +28,7 @@ import (
 
 // RunRequest configures a single agent run.
 type RunRequest struct {
-	Goal               string
+	Goal string
 	// DisplayGoal is the raw composer text (may include @-mentions); persisted for the TUI.
 	DisplayGoal        string
 	ProviderID         string
@@ -205,6 +206,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	ctx = builtin.WithToolSessionID(ctx, sessionID)
 
 	if req.Questions != nil {
+		ctx = permissions.WithQuestionDecider(ctx, req.Questions)
 		ctx = question.AttachRun(ctx, question.RunConfig{
 			SessionID: sessionID,
 			OnAsk: func(r question.Request) {

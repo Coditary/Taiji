@@ -15,6 +15,14 @@
     "appearance_short": "Regarde"
   },
   "rows": {
+    "permission_add": {
+      "label": "Add rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "permission_rule": {
+      "label": "Rule",
+      "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
     "ui_locale": {
       "label": "Langue de l'interface",
       "hint": "Langue utilisée pour les libellés des paramètres et les textes courants de l'interface utilisateur."
@@ -243,6 +251,7 @@
     "thinking": "Réflexion",
     "prompt": "Invite",
     "mcp_servers": "Serveurs MCP",
+    "permissions": "Permissions",
     "skills": "Compétences",
     "speech_to_text": "Reconnaissance vocale (Wuji)",
     "theme": "Thème",
@@ -255,6 +264,7 @@
   },
   "empty": {
     "mcp_none": "(aucun connecté)",
+    "permissions_none": "(no extra rules)",
     "skills_none": "(aucun élément chargé)"
   },
   "options": {
