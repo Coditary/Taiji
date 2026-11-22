@@ -32,17 +32,32 @@ type ToolDef struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
+// LoRARef attaches an adapter to a base model.
+type LoRARef struct {
+	Path   string
+	Weight float32
+}
+
 // CompletionRequest is a provider-agnostic chat completion request.
 type CompletionRequest struct {
-	Messages      []Message
-	Tools         []ToolDef
-	Model         string
-	MaxTokens     int
-	Temperature   float64
-	ContextWindow int
-	ToolChoice    string // "auto", "required", or "none"
-	OnDelta       func(delta string) error
-	OnThinkDelta  func(delta string) error
+	Messages          []Message
+	Tools             []ToolDef
+	Model             string
+	MaxTokens         int
+	Temperature       float64
+	TopP              float64
+	TopK              int
+	MinP              float64
+	FrequencyPenalty  float64
+	PresencePenalty   float64
+	RepetitionPenalty float64
+	Stop              []string
+	Seed              *int
+	LoRAs             []LoRARef
+	ContextWindow     int
+	ToolChoice        string // "auto", "required", or "none"
+	OnDelta           func(delta string) error
+	OnThinkDelta      func(delta string) error
 }
 
 // ToolCall is a model-requested tool invocation.

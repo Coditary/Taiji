@@ -99,12 +99,16 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 	}
 	model := firstNonEmpty(req.Model, p.model)
 	model = modelref.Expand(model, modelref.Candidates(p.cfg, p.id, p.model, model))
+	temperature := firstPositiveFloat(req.Temperature, p.temperature)
+	if temperature == 0 {
+		temperature = 0.7
+	}
 	reqBody := map[string]any{
 		"messages":    messages,
 		"tools":       req.Tools,
 		"model":       model,
 		"max_tokens":  firstPositive(req.MaxTokens, p.maxTokens),
-		"temperature": firstPositiveFloat(req.Temperature, p.temperature),
+		"temperature": temperature,
 		"stream":      req.OnDelta != nil,
 	}
 	if req.ContextWindow > 0 {
@@ -112,6 +116,37 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 	}
 	if tc := strings.TrimSpace(req.ToolChoice); tc != "" {
 		reqBody["tool_choice"] = tc
+	}
+	if req.TopP != 0 {
+		reqBody["top_p"] = req.TopP
+	}
+	if req.TopK != 0 {
+		reqBody["top_k"] = req.TopK
+	}
+	if req.MinP != 0 {
+		reqBody["min_p"] = req.MinP
+	}
+	if req.FrequencyPenalty != 0 {
+		reqBody["frequency_penalty"] = req.FrequencyPenalty
+	}
+	if req.PresencePenalty != 0 {
+		reqBody["presence_penalty"] = req.PresencePenalty
+	}
+	if req.RepetitionPenalty != 0 {
+		reqBody["repetition_penalty"] = req.RepetitionPenalty
+	}
+	if len(req.Stop) > 0 {
+		reqBody["stop_sequences"] = req.Stop
+	}
+	if req.Seed != nil {
+		reqBody["seed"] = *req.Seed
+	}
+	if len(req.LoRAs) > 0 {
+		loras := make([]map[string]any, 0, len(req.LoRAs))
+		for _, lora := range req.LoRAs {
+			loras = append(loras, map[string]any{"Path": lora.Path, "Weight": lora.Weight})
+		}
+		reqBody["loras"] = loras
 	}
 	payload := map[string]any{
 		"driver_id": p.driverID,

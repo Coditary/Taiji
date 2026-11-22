@@ -9,14 +9,17 @@ import (
 	"google.golang.org/grpc"
 
 	wujiv1 "github.com/coditary/wuji-core/api/proto/v1"
+	wujidriver "github.com/coditary/wuji-core/pkg/driver"
 )
 
 type stubWujiCoreClient struct {
 	callResp *wujiv1.CallResponse
 	callErr  error
+	last     *wujiv1.CallRequest
 }
 
 func (s *stubWujiCoreClient) Call(ctx context.Context, in *wujiv1.CallRequest, opts ...grpc.CallOption) (*wujiv1.CallResponse, error) {
+	s.last = in
 	return s.callResp, s.callErr
 }
 
@@ -70,6 +73,84 @@ func TestWujiProviderComplete(t *testing.T) {
 	}
 	if p.ID() != "wuji-test" || p.Type() != "wuji" {
 		t.Fatalf("id/type mismatch")
+	}
+}
+
+func TestWujiProviderForwardsSamplingAndLoRA(t *testing.T) {
+	seed := 7
+	stub := &stubWujiCoreClient{callResp: &wujiv1.CallResponse{PayloadJson: []byte(`{"text":"ok","finish_reason":"stop"}`)}}
+	p := &wujiProvider{
+		id:       "llama",
+		driverID: "llama",
+		model:    "gemma4:e2b",
+		client:   &WujiCoreClient{client: stub},
+	}
+	_, err := p.Complete(context.Background(), CompletionRequest{
+		Messages:          []Message{{Role: RoleUser, Content: "hi"}},
+		Temperature:       0,
+		TopP:              0.9,
+		TopK:              40,
+		MinP:              0.05,
+		FrequencyPenalty:  0.2,
+		PresencePenalty:   -0.1,
+		RepetitionPenalty: 1.1,
+		Stop:              []string{"END"},
+		Seed:              &seed,
+		LoRAs:             []LoRARef{{Path: "/models/style.gguf", Weight: 0.5}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Request wujidriver.TextRequest `json:"request"`
+	}
+	if err := json.Unmarshal(stub.last.GetPayloadJson(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	req := payload.Request
+	if req.Temperature != 0.7 {
+		t.Fatalf("temperature = %v", req.Temperature)
+	}
+	if req.TopP != 0.9 || req.TopK != 40 || req.MinP != 0.05 {
+		t.Fatalf("sampling = %+v", req)
+	}
+	if req.FrequencyPenalty != 0.2 || req.PresencePenalty != -0.1 || req.RepetitionPenalty != 1.1 {
+		t.Fatalf("penalties = %+v", req)
+	}
+	if len(req.StopSequences) != 1 || req.StopSequences[0] != "END" {
+		t.Fatalf("stop = %#v", req.StopSequences)
+	}
+	if req.Seed == nil || *req.Seed != 7 {
+		t.Fatalf("seed = %#v", req.Seed)
+	}
+	if len(req.LoRAs) != 1 || req.LoRAs[0].Path != "/models/style.gguf" || req.LoRAs[0].Weight != 0.5 {
+		t.Fatalf("loras = %#v", req.LoRAs)
+	}
+}
+
+func TestWujiProviderKeepsExplicitTemperature(t *testing.T) {
+	stub := &stubWujiCoreClient{callResp: &wujiv1.CallResponse{PayloadJson: []byte(`{"text":"ok"}`)}}
+	p := &wujiProvider{
+		driverID:    "llama",
+		temperature: 0.2,
+		client:      &WujiCoreClient{client: stub},
+	}
+	if _, err := p.Complete(context.Background(), CompletionRequest{
+		Messages:    []Message{{Role: RoleUser, Content: "hi"}},
+		Temperature: 0.15,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Request struct {
+			Temperature float64 `json:"temperature"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal(stub.last.GetPayloadJson(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Request.Temperature != 0.15 {
+		t.Fatalf("temperature = %v", payload.Request.Temperature)
 	}
 }
 
