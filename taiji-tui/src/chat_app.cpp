@@ -1334,6 +1334,7 @@ void ChatApp::set_root() {
     refresh_skills_sidebar();
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "Actor state");
+    actor_row->set_test_id(taiji::ui::test_id::kSidebarActorState);
     actor_state_row_ = actor_row.get();
     actor_state_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
     actor_state_row_->set_collapse_when_empty(true);
@@ -5125,6 +5126,22 @@ bool ChatApp::apply_pending_updates() {
             actor_chrome_refresh = true;
         }
     }
+    bool has_actor_summary = false;
+    std::string actor_summary;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (has_pending_actor_state_summary_) {
+            has_actor_summary = true;
+            actor_summary = pending_actor_state_summary_;
+            has_pending_actor_state_summary_ = false;
+            pending_actor_state_summary_.clear();
+        }
+    }
+    if (has_actor_summary && actor_state_row_ != nullptr) {
+        changed = true;
+        actor_state_row_->set_detail(actor_summary);
+    }
+
     if (actor_chrome_refresh) {
         changed = true;
         refresh_appearance_prefs();
@@ -5341,6 +5358,10 @@ bool ChatApp::tick_natural_stream_pacing(int interval_ms) {
     return true;
 }
 
+void ChatApp::apply_agent_event_for_test(const char* event_json) {
+    on_event(event_json, this);
+}
+
 void ChatApp::on_delta(const char* delta, void* user_data) {
     if (delta == nullptr || user_data == nullptr || delta[0] == '\0') {
         return;
@@ -5396,6 +5417,16 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
             }
         }
         return;
+    }
+    if (json_extract_string(json, "type") == "observation" &&
+        json_extract_string(json, "tool_name") == "update_actor_state") {
+        const std::string data_json = json_extract_value(json, "data");
+        const bool has_summary = data_json.find("\"actor_state_summary\"") != std::string::npos;
+        if (has_summary) {
+            std::lock_guard<std::mutex> lock(self->state_mu_);
+            self->pending_actor_state_summary_ = json_extract_string(data_json, "actor_state_summary");
+            self->has_pending_actor_state_summary_ = true;
+        }
     }
     if (json_extract_string(json, "type") == "stt_partial") {
         const std::string partial = json_extract_string(json, "text");

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/coditary/taiji/internal/session"
+	"github.com/coditary/taiji/internal/tools"
 )
 
 // UpdateActorState mutates session actor_state for the active chat.
@@ -28,22 +29,31 @@ func (UpdateActorState) Parameters() map[string]any {
 	}
 }
 
-func (UpdateActorState) Run(ctx context.Context, args map[string]any) (string, error) {
+func (t UpdateActorState) Run(ctx context.Context, args map[string]any) (string, error) {
+	res, err := t.RunWithMetadata(ctx, args)
+	return res.Text, err
+}
+
+func (UpdateActorState) RunWithMetadata(ctx context.Context, args map[string]any) (tools.RunResult, error) {
 	sess, ok := session.ActiveSessionFrom(ctx)
 	if !ok {
-		return "", fmt.Errorf("no active session")
+		return tools.RunResult{}, fmt.Errorf("no active session")
 	}
 	key := strings.TrimSpace(stringArg(args, "key"))
 	value := strings.TrimSpace(stringArg(args, "value"))
 	if key == "" {
-		return "", fmt.Errorf("key is required")
+		return tools.RunResult{}, fmt.Errorf("key is required")
 	}
 	if sess.State.Settings.ActorState == nil {
 		sess.State.Settings.ActorState = map[string]string{}
 	}
 	sess.State.Settings.ActorState[key] = value
 	if err := sess.Save(); err != nil {
-		return "", err
+		return tools.RunResult{}, err
 	}
-	return fmt.Sprintf("state[%s]=%s", key, value), nil
+	summary := session.FormatActorState(sess.State.Settings.ActorState)
+	return tools.RunResult{
+		Text: fmt.Sprintf("state[%s]=%s", key, value),
+		Data: map[string]any{"actor_state_summary": summary},
+	}, nil
 }

@@ -11,6 +11,7 @@ class SidebarKvRow : public tuinator::Widget {
     void set_title(std::string title);
     void set_empty_value(std::string text);
     void set_detail(std::string detail);
+    const std::string& detail() const { return detail_; }
     void set_collapse_when_empty(bool collapse);
 
     std::string_view widget_type_name() const override { return "SidebarKvRow"; }

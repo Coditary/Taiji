@@ -56,6 +56,7 @@ class ChatApp {
 
     void set_root();
     void poll_updates();
+    void apply_agent_event_for_test(const char* event_json);
 
   private:
     enum class TurnStatus { Queued, Running, Done, Cancelled };
@@ -373,6 +374,8 @@ class ChatApp {
     bool stream_natural_typing_ = false;
     bool reduce_motion_pref_ = false;
     bool pending_actor_chrome_refresh_ = false;
+    bool has_pending_actor_state_summary_ = false;
+    std::string pending_actor_state_summary_;
     bool has_pending_stream_reset_ = false;
     std::size_t pending_stream_reset_turn_ = 0;
     std::string pending_stream_reset_text_;

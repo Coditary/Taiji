@@ -100,6 +100,14 @@ func TestUpdateActorStateRun(t *testing.T) {
 	if err != nil || !strings.Contains(out, "state[mood]=calm") {
 		t.Fatalf("err=%v out=%q", err, out)
 	}
+	res, err := (UpdateActorState{}).RunWithMetadata(ctx, map[string]any{"key": "mood", "value": "tense"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, _ := res.Data["actor_state_summary"].(string)
+	if summary != "mood: tense" {
+		t.Fatalf("actor_state_summary = %q, want the sidebar text", summary)
+	}
 }
 
 func mustSession(t *testing.T) *session.Session {
