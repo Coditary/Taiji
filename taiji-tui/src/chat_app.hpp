@@ -57,6 +57,10 @@ class ChatApp {
     void poll_updates();
     void apply_agent_event_for_test(const char* event_json);
     void apply_switched_session_settings_for_test(const std::string& settings_json);
+    void set_agent_transcript_for_test(std::string id, std::string text);
+    bool agent_transcript_open() const;
+    std::string agent_transcript_title() const;
+    std::string agent_transcript_body() const;
 
   private:
     enum class TurnStatus { Queued, Running, Done, Cancelled };
@@ -187,6 +191,10 @@ class ChatApp {
     void refresh_actor_state_sidebar(const std::string& settings_json);
     void publish_agent_state(const std::string& settings_json);
     void select_sidebar_agent(int index);
+    void show_agent_transcript(int index);
+    std::string transcript_for_agent(const std::string& id) const;
+    std::string visible_chat_transcript(const std::string& id) const;
+    void note_subagent(const std::string& id, const std::string& status);
     void show_actor_state_for_settings(const std::string& settings_json);
     void refresh_actor_state_from_backend();
     void refresh_session_nav();
@@ -384,6 +392,14 @@ class ChatApp {
     bool pending_actor_chrome_refresh_ = false;
     bool has_pending_actor_state_summary_ = false;
     std::string pending_actor_state_summary_;
+    struct SubAgentNote {
+        std::string id;
+        std::string status;
+    };
+    std::vector<SubAgentNote> pending_subagent_notes_;
+    std::vector<std::string> live_subagent_ids_;
+    std::unordered_map<std::string, std::string> agent_transcripts_for_test_;
+    class AgentTranscriptView* agent_transcript_ = nullptr;
     bool has_pending_stream_reset_ = false;
     std::size_t pending_stream_reset_turn_ = 0;
     std::string pending_stream_reset_text_;

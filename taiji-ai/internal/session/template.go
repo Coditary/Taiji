@@ -160,6 +160,15 @@ func LoadChatTemplate(projectRoot, templateID string) (*templateDocument, error)
 	return found, nil
 }
 
+// PersonaPrompt is the instruction text of an agent file. An unknown name has none.
+func PersonaPrompt(projectRoot, agentID string) string {
+	doc, err := LoadChatTemplate(projectRoot, agentID)
+	if err != nil || doc == nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Settings.SystemPromptExtra)
+}
+
 // ApplyChatTemplate copies template settings onto the session (replace lists and scalar overrides).
 func ApplyChatTemplate(s *Session, projectRoot, templateID string) error {
 	if s == nil {

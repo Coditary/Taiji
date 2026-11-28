@@ -66,6 +66,8 @@ type Settings struct {
 	PrimaryAgentID      string                       `json:"primary_agent_id,omitempty" yaml:"primary_agent_id,omitempty"`
 	AgentStates         map[string]map[string]string `json:"agent_states,omitempty" yaml:"agent_states,omitempty"`
 	AgentPolicies       map[string]AgentStatePolicy  `json:"agent_state_policies,omitempty" yaml:"agent_state_policies,omitempty"`
+	SubAgents           []SubAgent                   `json:"subagents,omitempty" yaml:"subagents,omitempty"`
+	SubAgentSeq         map[string]int               `json:"subagent_seq,omitempty" yaml:"subagent_seq,omitempty"`
 	StreamPacing        string                       `json:"stream_pacing,omitempty" yaml:"stream_pacing,omitempty"`
 	CouncilEnabled      bool                         `json:"council_enabled,omitempty" yaml:"council_enabled,omitempty"`
 	CouncilActors       []string                     `json:"council_actors,omitempty" yaml:"council_actors,omitempty"`
@@ -279,6 +281,9 @@ func (rt AgentRuntime) BuiltinToolAllowed(name string) bool {
 		if strings.EqualFold(strings.TrimSpace(deny), name) {
 			return false
 		}
+	}
+	if strings.EqualFold(name, "delegate_task") {
+		return true
 	}
 	if len(rt.BuiltinToolsAllow) == 0 {
 		return true

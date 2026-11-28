@@ -1896,6 +1896,20 @@ func taiji_question_reject(handle C.uint64_t, requestID *C.char) C.int {
 	return 1
 }
 
+//export taiji_agent_transcript
+func taiji_agent_transcript(handle C.uint64_t, agentID *C.char) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString("")
+	}
+	h.mu.Lock()
+	text := session.FormatAgentTranscript(h.session.State.Settings, h.session.State.Messages, C.GoString(agentID))
+	h.mu.Unlock()
+	return C.CString(text)
+}
+
 //export taiji_settings_get
 func taiji_settings_get(handle C.uint64_t, scope *C.char) *C.char {
 	handlesMu.Lock()

@@ -6,6 +6,7 @@
 
 #include <tuinator/render/text.hpp>
 
+#include <chrono>
 #include <variant>
 
 namespace {
@@ -70,6 +71,10 @@ void SidebarSectionList::set_selected_index(int index) {
 
 void SidebarSectionList::set_on_item_selected(std::function<void(int)> callback) {
     on_item_selected_ = std::move(callback);
+}
+
+void SidebarSectionList::set_on_item_double_clicked(std::function<void(int)> callback) {
+    on_item_double_clicked_ = std::move(callback);
 }
 
 std::string SidebarSectionList::heading() const {
@@ -170,17 +175,33 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
     if (items_.empty()) {
         return true;
     }
-    if (mouse->action == tuinator::MouseAction::Release && local_y == 0) {
+    const bool activation = mouse->action == tuinator::MouseAction::Release || mouse->action == tuinator::MouseAction::Click;
+    if (activation && local_y == 0) {
+        const auto now = std::chrono::steady_clock::now();
+        const bool twice = last_click_index_ == -1 && now - last_click_at_ < std::chrono::milliseconds(600);
+        last_click_index_ = -1;
+        last_click_at_ = now;
         collapsed_ = !collapsed_;
         mark_dirty();
         mark_layout_dirty();
+        if (twice && on_item_double_clicked_ && !items_.empty()) {
+            const int index = selected_ >= 0 ? selected_ : 0;
+            on_item_double_clicked_(index);
+        }
         return true;
     }
-    if (mouse->action == tuinator::MouseAction::Release && !collapsed_ && local_y >= 1 &&
-        local_y <= static_cast<int>(items_.size())) {
-        set_selected_index(local_y - 1);
+    if (activation && !collapsed_ && local_y >= 1 && local_y <= static_cast<int>(items_.size())) {
+        const int index = local_y - 1;
+        const auto now = std::chrono::steady_clock::now();
+        const bool twice = index == last_click_index_ && now - last_click_at_ < std::chrono::milliseconds(600);
+        last_click_index_ = index;
+        last_click_at_ = now;
+        set_selected_index(index);
         if (on_item_selected_) {
             on_item_selected_(selected_);
+        }
+        if (twice && on_item_double_clicked_) {
+            on_item_double_clicked_(index);
         }
     }
     return true;

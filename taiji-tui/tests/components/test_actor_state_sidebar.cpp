@@ -4,6 +4,7 @@
 #include <tuinator/testing/widget_query.hpp>
 
 #include "chat_app.hpp"
+#include "chat_input.hpp"
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_list.hpp"
 #include "support/test_harness.hpp"
@@ -11,6 +12,7 @@
 #include "ui_test_ids.hpp"
 
 #include <cstdlib>
+#include <string>
 
 namespace {
 
@@ -129,4 +131,158 @@ TAIJI_TUI_TEST(agent_state_shows_only_the_agent_chosen_in_the_list) {
 
     TAIJI_TUI_CHECK(agents->selected_index() == 1);
     TAIJI_TUI_CHECK(state->detail() == "mood: calm");
+}
+
+/// A persistent sub-agent stays in the agents list. A finished temporary one leaves it.
+TAIJI_TUI_TEST(subagents_appear_under_agents_until_a_temporary_one_is_gone) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Taiji:1"]})");
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(agents->items().size() == 2);
+    if (agents->items().size() == 2) {
+        TAIJI_TUI_CHECK(agents->items()[0] == "Taiji");
+        TAIJI_TUI_CHECK(agents->items()[1] == "Taiji:1");
+    }
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"laya:1","data":{"status":"running"}})");
+    chat.poll_updates();
+    TAIJI_TUI_CHECK(agents->items().size() == 3);
+    if (agents->items().size() == 3) {
+        TAIJI_TUI_CHECK(agents->items()[2] == "laya:1");
+    }
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"laya:1","data":{"status":"gone"}})");
+    chat.poll_updates();
+    TAIJI_TUI_CHECK(agents->items().size() == 2);
+    if (agents->items().size() == 2) {
+        TAIJI_TUI_CHECK(agents->items()[1] == "Taiji:1");
+    }
+}
+
+/// A double click shows that agent's text and does not accept typing.
+TAIJI_TUI_TEST(double_clicking_an_agent_shows_its_text_read_only) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.set_agent_transcript_for_test("Taiji:1", "only look");
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Taiji:1"]})");
+    app.present();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(agents->items().size() == 2);
+
+    auto click_row = [&](int local_y) {
+        tuinator::MouseEvent press;
+        press.position = {agents->bounds().x + 2, agents->bounds().y + local_y};
+        press.button = tuinator::MouseButton::Left;
+        press.action = tuinator::MouseAction::Press;
+        press.left_pressed = true;
+        app.dispatch_event(press);
+        tuinator::MouseEvent release = press;
+        release.action = tuinator::MouseAction::Release;
+        release.left_pressed = false;
+        app.dispatch_event(release);
+    };
+
+    click_row(2);
+    app.present();
+    TAIJI_TUI_CHECK(!chat.agent_transcript_open());
+
+    click_row(2);
+    app.present();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.agent_transcript_title() == "Taiji:1");
+    TAIJI_TUI_CHECK(chat.agent_transcript_body() == "only look");
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string shown = memory.snapshot();
+    TAIJI_TUI_CHECK(shown.find("only look") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find('z') == std::string::npos);
+
+    tuinator::KeyPress typed;
+    typed.character = 'z';
+    typed.text = "z";
+    app.dispatch_event(typed);
+    app.present();
+    const std::string after_type = memory.snapshot();
+    TAIJI_TUI_CHECK(after_type.find('z') == std::string::npos);
+    TAIJI_TUI_CHECK(chat.agent_transcript_body() == "only look");
+
+    tuinator::KeyPress escape;
+    escape.key = tuinator::Key::Escape;
+    app.dispatch_event(escape);
+    app.present();
+    TAIJI_TUI_CHECK(!chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(memory.snapshot().find("only look") == std::string::npos);
+}
+
+/// A terminal double click arrives as Click, and the composer must not take keys afterwards.
+TAIJI_TUI_TEST(agent_click_opens_a_read_only_view_and_typing_stays_out) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.set_agent_transcript_for_test("laya", "laya wrote this");
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji · status: here\nlaya · mood: calm"})");
+    app.present();
+
+    auto* prompt = dynamic_cast<ChatTextInput*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kComposerPromptInput));
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(prompt != nullptr);
+    TAIJI_TUI_CHECK(agents != nullptr);
+    app.focus_widget(prompt);
+
+    tuinator::KeyPress letter;
+    letter.character = 'z';
+    letter.text = "z";
+    app.dispatch_event(letter);
+    TAIJI_TUI_CHECK(prompt->value() == "z");
+
+    auto click_row = [&](int local_y) {
+        tuinator::MouseEvent click;
+        click.position = {agents->bounds().x + 2, agents->bounds().y + local_y};
+        click.button = tuinator::MouseButton::Left;
+        click.action = tuinator::MouseAction::Click;
+        app.dispatch_event(click);
+    };
+    click_row(2);
+    click_row(2);
+    app.present();
+
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.agent_transcript_title() == "laya");
+    TAIJI_TUI_CHECK(chat.agent_transcript_body() == "laya wrote this");
+
+    tuinator::KeyPress extra;
+    extra.character = 'q';
+    extra.text = "q";
+    app.dispatch_event(extra);
+    app.present();
+    TAIJI_TUI_CHECK(prompt->value() == "z");
+    TAIJI_TUI_CHECK(chat.agent_transcript_body() == "laya wrote this");
 }

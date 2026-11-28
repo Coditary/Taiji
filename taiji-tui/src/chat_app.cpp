@@ -8,6 +8,7 @@
 #include "model_display.hpp"
 #include "settings_modal.hpp"
 #include "composer_image_modal.hpp"
+#include "agent_transcript_view.hpp"
 #include "chat_input_bar.hpp"
 #include "speech_mic_button.hpp"
 #include "sidebar_divider.hpp"
@@ -59,11 +60,20 @@ class AppShell : public tuinator::Widget {
         context_menu_ = std::make_unique<SessionContextMenu>(theme);
         settings_modal_ = std::make_unique<SettingsModal>(theme);
         image_modal_ = std::make_unique<ComposerImageModal>(theme);
+        agent_transcript_owned_ = std::make_unique<AgentTranscriptView>(theme);
+        agent_transcript_ = agent_transcript_owned_.get();
     }
 
     SessionContextMenu* context_menu() { return context_menu_.get(); }
     SettingsModal* settings_modal() { return settings_modal_.get(); }
     ComposerImageModal* image_modal() { return image_modal_.get(); }
+    AgentTranscriptView* agent_transcript() { return agent_transcript_; }
+
+    void install_transcript_overlay() {
+        if (agent_transcript_owned_ != nullptr) {
+            add_child(std::move(agent_transcript_owned_));
+        }
+    }
 
     void set_preprocess_event(std::function<bool(const tuinator::Event&)> handler) {
         preprocess_event_ = std::move(handler);
@@ -95,6 +105,9 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr) {
             image_modal_->layout(bounds_);
         }
+        if (agent_transcript_ != nullptr) {
+            agent_transcript_->layout(bounds_);
+        }
     }
 
     void set_on_dirty(std::function<void(tuinator::Rect)> callback) override {
@@ -108,11 +121,19 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr) {
             image_modal_->set_on_dirty(on_dirty_);
         }
+        if (agent_transcript_ != nullptr) {
+            agent_transcript_->set_on_dirty(on_dirty_);
+        }
     }
 
     tuinator::Widget* hit_test(tuinator::Point point) override {
         if (!bounds_.contains(point)) {
             return nullptr;
+        }
+        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
+            if (tuinator::Widget* hit = agent_transcript_->hit_test(point)) {
+                return hit;
+            }
         }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             if (tuinator::Widget* hit = image_modal_->hit_test(point)) {
@@ -136,6 +157,9 @@ class AppShell : public tuinator::Widget {
     }
 
     bool captures_keyboard() const override {
+        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
+            return true;
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return true;
         }
@@ -156,6 +180,9 @@ class AppShell : public tuinator::Widget {
             ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
             settings_modal_->paint(ctx);
         }
+        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
+            agent_transcript_->paint(ctx);
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             image_modal_->paint(ctx);
         }
@@ -168,6 +195,12 @@ class AppShell : public tuinator::Widget {
         if (preprocess_event_ && preprocess_event_(event)) {
             mark_dirty();
             return true;
+        }
+        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
+            if (agent_transcript_->handle_event(event)) {
+                mark_dirty();
+                return true;
+            }
         }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             if (image_modal_->handle_event(event)) {
@@ -204,6 +237,9 @@ class AppShell : public tuinator::Widget {
         if (!bounds_.contains(point)) {
             return nullptr;
         }
+        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
+            return agent_transcript_->hit_test_focusable(point);
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return image_modal_->hit_test_focusable(point);
         }
@@ -225,6 +261,8 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<SessionContextMenu> context_menu_;
     std::unique_ptr<SettingsModal> settings_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
+    AgentTranscriptView* agent_transcript_ = nullptr;
+    std::unique_ptr<AgentTranscriptView> agent_transcript_owned_;
     std::function<bool(const tuinator::Event&)> preprocess_event_;
 };
 
@@ -903,6 +941,7 @@ void ChatApp::set_root() {
     session_context_menu_ = shell->context_menu();
     settings_modal_ = shell->settings_modal();
     image_preview_modal_ = shell->image_modal();
+    agent_transcript_ = shell->agent_transcript();
     settings_modal_->set_handle(taiji_handle_);
     settings_modal_->set_on_preview([this](const SettingsModal::Draft& draft) {
         apply_ui_theme(draft.ui_theme);
@@ -1184,7 +1223,8 @@ void ChatApp::set_root() {
             return false;
         }
         const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
-        if (settings_open) {
+        const bool transcript_open = agent_transcript_ != nullptr && agent_transcript_->is_open();
+        if (settings_open || transcript_open) {
             return false;
         }
         if (ui_key_ctrl_char(*key, 's')) {
@@ -1329,6 +1369,7 @@ void ChatApp::set_root() {
     auto agents = std::make_unique<SidebarSectionList>(theme_);
     agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
     agents->set_on_item_selected([this](int index) { select_sidebar_agent(index); });
+    agents->set_on_item_double_clicked([this](int index) { show_agent_transcript(index); });
     agents_section_ = agents.get();
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "AGENT STATE");
@@ -1392,6 +1433,7 @@ void ChatApp::set_root() {
     workspace_root->add_child(std::move(outer_split));
 
     shell->add_child(std::move(workspace_root));
+    shell->install_transcript_overlay();
     refresh_appearance_prefs();
     app_.set_root(std::move(shell));
     app_.set_pointer_hover_tracking(true);
@@ -4164,6 +4206,9 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
             add_unique_name(names, actor);
         }
     }
+    for (const std::string& id : live_subagent_ids_) {
+        add_unique_name(names, id);
+    }
     if (agents_section_ != nullptr && (!names.empty() || !settings_json.empty())) {
         agents_section_->set_items(names);
         int selected = 0;
@@ -4204,6 +4249,28 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
     }
 }
 
+void ChatApp::note_subagent(const std::string& id, const std::string& status) {
+    if (id.empty()) {
+        return;
+    }
+    if (status == "gone") {
+        std::vector<std::string> kept;
+        for (const std::string& existing : live_subagent_ids_) {
+            if (existing != id) {
+                kept.push_back(existing);
+            }
+        }
+        live_subagent_ids_ = std::move(kept);
+        return;
+    }
+    for (const std::string& existing : live_subagent_ids_) {
+        if (existing == id) {
+            return;
+        }
+    }
+    live_subagent_ids_.push_back(id);
+}
+
 void ChatApp::select_sidebar_agent(int index) {
     if (agents_section_ == nullptr || index < 0 || index >= static_cast<int>(agents_section_->items().size())) {
         return;
@@ -4224,6 +4291,77 @@ void ChatApp::select_sidebar_agent(int index) {
     if (actor_state_row_ != nullptr) {
         actor_state_row_->set_detail(detail);
     }
+}
+
+void ChatApp::set_agent_transcript_for_test(std::string id, std::string text) {
+    agent_transcripts_for_test_[std::move(id)] = std::move(text);
+}
+
+bool ChatApp::agent_transcript_open() const {
+    return agent_transcript_ != nullptr && agent_transcript_->is_open();
+}
+
+std::string ChatApp::agent_transcript_title() const {
+    return agent_transcript_ == nullptr ? std::string{} : agent_transcript_->title();
+}
+
+std::string ChatApp::agent_transcript_body() const {
+    return agent_transcript_ == nullptr ? std::string{} : agent_transcript_->body();
+}
+
+std::string ChatApp::visible_chat_transcript(const std::string& id) const {
+    std::ostringstream out;
+    for (const ChatTurn& turn : turns_) {
+        if (!turn.user.empty()) {
+            if (out.tellp() > 0) {
+                out << "\n\n";
+            }
+            out << "You\n" << turn.user;
+        }
+        const std::string answer = !turn.assistant.empty() ? turn.assistant : turn.assistant_preamble;
+        if (!answer.empty()) {
+            if (out.tellp() > 0) {
+                out << "\n\n";
+            }
+            out << id << '\n' << answer;
+        }
+    }
+    return out.str();
+}
+
+std::string ChatApp::transcript_for_agent(const std::string& id) const {
+    const auto stored = agent_transcripts_for_test_.find(id);
+    if (stored != agent_transcripts_for_test_.end()) {
+        return stored->second;
+    }
+    if (taiji_handle_ == 0) {
+        return {};
+    }
+    char* raw = taiji_agent_transcript(taiji_handle_, const_cast<char*>(id.c_str()));
+    if (raw == nullptr) {
+        return {};
+    }
+    std::string text(raw);
+    std::free(raw);
+    return text;
+}
+
+void ChatApp::show_agent_transcript(int index) {
+    if (agents_section_ == nullptr || agent_transcript_ == nullptr || index < 0 ||
+        index >= static_cast<int>(agents_section_->items().size())) {
+        return;
+    }
+    const std::string id = agents_section_->items()[static_cast<std::size_t>(index)];
+    std::string text = transcript_for_agent(id);
+    if (text.empty() && id.find(':') == std::string::npos) {
+        text = visible_chat_transcript(id);
+    }
+    tuinator::Rect viewport{};
+    if (main_column_ != nullptr) {
+        viewport = main_column_->bounds();
+    }
+    agent_transcript_->open(id, text, viewport);
+    app_.repaint_all();
 }
 
 void ChatApp::refresh_chat_header() {
@@ -5266,6 +5404,18 @@ bool ChatApp::apply_pending_updates() {
         agent_state_summary_ = actor_summary;
         publish_agent_state("");
     }
+    std::vector<ChatApp::SubAgentNote> subagent_notes;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        subagent_notes.swap(pending_subagent_notes_);
+    }
+    if (!subagent_notes.empty()) {
+        changed = true;
+        for (const SubAgentNote& note : subagent_notes) {
+            note_subagent(note.id, note.status);
+        }
+        publish_agent_state("");
+    }
 
     if (actor_chrome_refresh) {
         changed = true;
@@ -5496,6 +5646,11 @@ void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
         std::lock_guard<std::mutex> lock(state_mu_);
         has_pending_actor_state_summary_ = false;
         pending_actor_state_summary_.clear();
+        pending_subagent_notes_.clear();
+    }
+    live_subagent_ids_.clear();
+    for (const std::string& id : json_string_array(json_extract_value(settings_json, "subagent_ids"))) {
+        note_subagent(id, "idle");
     }
     refresh_actor_state_sidebar(settings_json);
     refresh_agents_sidebar(settings_json);
@@ -5582,6 +5737,13 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
             self->pending_actor_state_summary_ = json_extract_string(data_json, "actor_state_summary");
             self->has_pending_actor_state_summary_ = true;
         }
+    }
+    if (json_extract_string(json, "type") == "subagent") {
+        const std::string id = json_extract_string(json, "text");
+        const std::string status = json_extract_string(json, "status");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_subagent_notes_.push_back({id, status.empty() ? "running" : status});
+        return;
     }
     if (json_extract_string(json, "type") == "stt_partial") {
         const std::string partial = json_extract_string(json, "text");

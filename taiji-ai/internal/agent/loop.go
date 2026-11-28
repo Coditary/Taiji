@@ -31,6 +31,10 @@ type RunRequest struct {
 	Goal string
 	// Think is the user-selected thinking level for this run. Empty keeps the driver default.
 	Think string
+	// Model overrides the provider default when the run has no session, as with a sub-agent.
+	Model string
+	// History is a copied transcript placed after the system prompt. The goal is appended after it.
+	History []provider.Message
 	// DisplayGoal is the raw composer text (may include @-mentions); persisted for the TUI.
 	DisplayGoal        string
 	ProviderID         string
@@ -143,6 +147,13 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			}
 		}
 		systemPrompt += "\n\n" + router.SystemPromptAppendix()
+		if req.Tools != nil {
+			if _, ok := req.Tools.Get(delegateTaskToolName); ok && agentRT.BuiltinToolAllowed(delegateTaskToolName) {
+				if note := delegateControlAppendix(); note != "" {
+					systemPrompt += "\n\n" + note
+				}
+			}
+		}
 		if appendix := mcp.SystemPromptAppendix(req.MCP); appendix != "" {
 			systemPrompt += "\n\n" + appendix
 		}
@@ -175,7 +186,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	goal := strings.TrimSpace(req.Goal)
 
 	messages := []provider.Message{{Role: provider.RoleSystem, Content: systemPrompt}}
-	if req.Session != nil && len(req.Session.State.Messages) > 0 {
+	if len(req.History) > 0 {
+		messages = append(messages, req.History...)
+	} else if req.Session != nil && len(req.Session.State.Messages) > 0 {
 		messages = append(messages, req.Session.State.Messages...)
 	}
 
@@ -267,20 +280,22 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		emit(events.Event{Type: events.TypeTurnMetrics, Data: turnMetricsEventData(runMetrics)})
 		return &RunResult{Answer: answer, Steps: 1, Messages: messages, Metrics: runMetrics}, nil
 	}
-	planAppendix := router.PlanAppendix(routed.plan)
-	skillAppendix := skillPrefetchAppendix(routed.skillMatches)
-	if planAppendix != "" {
-		systemPrompt += "\n\n" + planAppendix
-	}
-	if skillAppendix != "" {
-		systemPrompt += "\n\n" + skillAppendix
-	}
 	if !req.SubRun.Enabled {
+		planAppendix := router.PlanAppendix(routed.plan)
+		skillAppendix := skillPrefetchAppendix(routed.skillMatches)
+		if planAppendix != "" {
+			systemPrompt += "\n\n" + planAppendix
+		}
+		if skillAppendix != "" {
+			systemPrompt += "\n\n" + skillAppendix
+		}
 		if todoAppendix := todoPlanAppendix(sessionID); todoAppendix != "" {
 			systemPrompt += "\n\n" + todoAppendix
 		}
 	}
 	messages[0].Content = systemPrompt
+	ctx = withSystemPrefix(ctx, messages[0].Content)
+	ctx = WithEventEmitter(ctx, emit)
 	messages = injectFewShotExamples(messages, req.Session)
 	if routed.prefetch.stored {
 		memTracker.rememberCalls++
@@ -306,7 +321,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 	}
 
-	if shouldRunPlanPass(req.Goal, cotMode) {
+	if !req.SubRun.Enabled && shouldRunPlanPass(req.Goal, cotMode) {
 		plan, err := runPlanPass(ctx, p, messages, req, 1, emit, metrics)
 		if err != nil {
 			emit(events.Event{Type: events.TypeError, Step: 1, Text: err.Error()})

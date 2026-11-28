@@ -41,6 +41,13 @@ func TestBuiltinToolAllowed(t *testing.T) {
 	if !rt.BuiltinToolAllowed("read_file") || rt.BuiltinToolAllowed("bash") || rt.BuiltinToolAllowed("write_file") {
 		t.Fatalf("builtin allow/deny mismatch")
 	}
+	if !rt.BuiltinToolAllowed("delegate_task") {
+		t.Fatal("a tool allow list must still offer delegate_task")
+	}
+	denied := AgentRuntime{BuiltinToolsDeny: []string{"delegate_task"}}
+	if denied.BuiltinToolAllowed("delegate_task") {
+		t.Fatal("an explicit deny must hide delegate_task")
+	}
 }
 
 func TestSkillAllowed(t *testing.T) {

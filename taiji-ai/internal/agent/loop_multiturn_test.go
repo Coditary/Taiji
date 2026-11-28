@@ -55,12 +55,12 @@ func TestRunMultiTurnEmbeddedReadFile(t *testing.T) {
 	providers := provider.NewStaticRegistry("seq", map[string]provider.Provider{"seq": seq})
 
 	result, err := Run(context.Background(), RunRequest{
-		Goal:       "read the note",
-		Providers:  providers,
-		Tools:      reg,
-		Config:     &taijicfg.Config{},
-		WorkDir:    dir,
-		SubRun:     SubRunConfig{SkipTurnRouter: true},
+		Goal:      "read the note",
+		Providers: providers,
+		Tools:     reg,
+		Config:    &taijicfg.Config{},
+		WorkDir:   dir,
+		SubRun:    SubRunConfig{SkipTurnRouter: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,12 +209,12 @@ func TestRunProviderCompleteErrorEmitsError(t *testing.T) {
 
 	var sawError bool
 	_, err := Run(context.Background(), RunRequest{
-		Goal:      "hello",
+		Goal:       "hello",
 		ProviderID: "fail",
-		Providers: providers,
-		Tools:     tools.NewRegistry(),
-		Config:    &taijicfg.Config{},
-		SubRun:    SubRunConfig{SkipTurnRouter: true},
+		Providers:  providers,
+		Tools:      tools.NewRegistry(),
+		Config:     &taijicfg.Config{},
+		SubRun:     SubRunConfig{SkipTurnRouter: true},
 		EventHandler: func(ev events.Event) {
 			if ev.Type == events.TypeError {
 				sawError = true
@@ -259,7 +259,7 @@ func TestRunContextBeforeHookError(t *testing.T) {
 	}})
 
 	seq := &sequenceProvider{
-		id: "seq",
+		id:        "seq",
 		responses: []provider.CompletionResponse{{Content: "ok"}},
 	}
 	providers := provider.NewStaticRegistry("seq", map[string]provider.Provider{"seq": seq})
@@ -284,19 +284,19 @@ func TestRunPersistsSessionMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq := &sequenceProvider{
-		id: "seq",
+		id:        "seq",
 		responses: []provider.CompletionResponse{{Content: "saved answer"}},
 	}
 	providers := provider.NewStaticRegistry("seq", map[string]provider.Provider{"seq": seq})
 
 	_, err = Run(context.Background(), RunRequest{
-		Goal:       "remember this",
+		Goal:        "remember this",
 		DisplayGoal: "remember this",
-		Providers:  providers,
-		Tools:      tools.NewRegistry(),
-		Config:     &taijicfg.Config{},
-		Session:    s,
-		SubRun:     SubRunConfig{SkipTurnRouter: true},
+		Providers:   providers,
+		Tools:       tools.NewRegistry(),
+		Config:      &taijicfg.Config{},
+		Session:     s,
+		SubRun:      SubRunConfig{SkipTurnRouter: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +329,7 @@ func TestDelegateTaskRunWithDummyProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "Pong" {
+	if out != "Taiji:1\nPong" {
 		t.Fatalf("out=%q", out)
 	}
 }
@@ -358,7 +358,279 @@ func TestDelegateTaskRunCustomToolsAllow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "Pong" {
+	if out != "Taiji:1\nPong" {
 		t.Fatalf("out=%q", out)
+	}
+}
+
+type chatModelProvider struct {
+	id string
+}
+
+func (p chatModelProvider) ID() string   { return p.id }
+func (p chatModelProvider) Type() string { return "dummy" }
+func (p chatModelProvider) Complete(_ context.Context, req provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	if p.id != "chatprov" || req.Model != "chat-model" {
+		return nil, fmt.Errorf("sub-agent used provider %s model %q", p.id, req.Model)
+	}
+	return &provider.CompletionResponse{Content: "Pong", FinishReason: "stop"}, nil
+}
+
+func TestDelegateTaskStartsOnTheChatProviderAndModel(t *testing.T) {
+	root := t.TempDir()
+	sess, err := session.New(root, "chat", "other", "goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.State.Settings.Provider = "chatprov"
+	sess.State.Settings.Model = "chat-model"
+	ctx := session.WithActiveSession(context.Background(), sess)
+
+	reg := tools.NewRegistry()
+	main := tools.NewRegistry()
+	providers := provider.NewStaticRegistry("other", map[string]provider.Provider{
+		"other":    chatModelProvider{id: "other"},
+		"chatprov": chatModelProvider{id: "chatprov"},
+	})
+	EnableDelegateTask(reg, DelegateTaskConfig{
+		Providers: providers,
+		MainTools: main,
+		Config:    &taijicfg.Config{},
+		WorkDir:   root,
+	})
+	tool, ok := reg.Get("delegate_task")
+	if !ok {
+		t.Fatal("missing delegate_task")
+	}
+	out, err := tool.Run(ctx, map[string]any{"prompt": "Ping"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "Taiji:1\nPong" {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+type recordingProvider struct {
+	id   string
+	seen [][]provider.Message
+}
+
+func (p *recordingProvider) ID() string   { return p.id }
+func (p *recordingProvider) Type() string { return "dummy" }
+func (p *recordingProvider) Complete(_ context.Context, req provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	p.seen = append(p.seen, append([]provider.Message(nil), req.Messages...))
+	return &provider.CompletionResponse{Content: "done", FinishReason: "stop"}, nil
+}
+
+func messageText(messages []provider.Message, role provider.Role, text string) bool {
+	for _, msg := range messages {
+		if msg.Role == role && strings.Contains(msg.Content, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDelegateCopiesTheChatAndKeepsOrDropsTheFollowUp(t *testing.T) {
+	root := t.TempDir()
+	sess, err := session.New(root, "chat", "chatprov", "goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.State.Messages = []provider.Message{{Role: provider.RoleUser, Content: "earlier fact"}}
+	sess.State.Settings.Model = "chat-model"
+	ctx := withSystemPrefix(session.WithActiveSession(context.Background(), sess), "parent system")
+	var notes []string
+	ctx = WithEventEmitter(ctx, func(ev events.Event) {
+		if ev.Type != events.TypeSubAgent {
+			return
+		}
+		status, _ := ev.Data["status"].(string)
+		notes = append(notes, ev.Text+":"+status)
+	})
+	rec := &recordingProvider{id: "chatprov"}
+	reg := tools.NewRegistry()
+	EnableDelegateTask(reg, DelegateTaskConfig{
+		Providers: provider.NewStaticRegistry("chatprov", map[string]provider.Provider{"chatprov": rec}),
+		MainTools: tools.NewRegistry(),
+		Config:    &taijicfg.Config{},
+		WorkDir:   root,
+	})
+	tool, _ := reg.Get("delegate_task")
+
+	out, err := tool.Run(ctx, map[string]any{"prompt": "look here", "persistent": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "Taiji:1\ndone" {
+		t.Fatalf("out=%q", out)
+	}
+	if len(rec.seen) != 1 || rec.seen[0][0].Content != "parent system" {
+		t.Fatalf("prefix=%q", rec.seen[0][0].Content)
+	}
+	if !messageText(rec.seen[0], provider.RoleUser, "earlier fact") || !messageText(rec.seen[0], provider.RoleUser, "look here") {
+		t.Fatalf("copied chat=%+v", rec.seen[0])
+	}
+	if len(sess.State.Messages) != 1 || sess.State.Messages[0].Content != "earlier fact" {
+		t.Fatalf("parent chat changed: %+v", sess.State.Messages)
+	}
+	kept, ok := sess.State.Settings.FindSubAgent("Taiji:1")
+	if !ok || !kept.Persistent || !messageText(kept.Messages, provider.RoleAssistant, "done") {
+		t.Fatalf("kept=%+v ok=%v", kept, ok)
+	}
+
+	out, err = tool.Run(ctx, map[string]any{"prompt": "temp task", "agent": "laya"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "laya:1\ndone" {
+		t.Fatalf("tmp out=%q", out)
+	}
+	if _, ok := sess.State.Settings.FindSubAgent("laya:1"); ok {
+		t.Fatal("temporary sub-agent stayed in the list")
+	}
+	if !messageText(rec.seen[len(rec.seen)-1], provider.RoleUser, "[Agent laya]") {
+		t.Fatalf("named agent prompt=%+v", rec.seen[len(rec.seen)-1])
+	}
+
+	out, err = tool.Run(ctx, map[string]any{"prompt": "again", "continue_id": "Taiji:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "Taiji:1\n") {
+		t.Fatalf("continue out=%q", out)
+	}
+	last := rec.seen[len(rec.seen)-1]
+	if !messageText(last, provider.RoleAssistant, "done") || !messageText(last, provider.RoleUser, "again") {
+		t.Fatalf("continued transcript=%+v", last)
+	}
+	if len(sess.State.Settings.PersistentSubAgentIDs()) != 1 {
+		t.Fatalf("ids=%v", sess.State.Settings.PersistentSubAgentIDs())
+	}
+	joined := strings.Join(notes, ",")
+	for _, want := range []string{"Taiji:1:running", "Taiji:1:idle", "laya:1:running", "laya:1:gone"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("notes %q missing %s", joined, want)
+		}
+	}
+}
+
+func systemText(p *recordingProvider) string {
+	if p == nil || len(p.seen) == 0 || len(p.seen[0]) == 0 {
+		return ""
+	}
+	return p.seen[0][0].Content
+}
+
+func TestParentPromptExplainsTemporaryAndPersistentSubAgents(t *testing.T) {
+	rec := &recordingProvider{id: "p"}
+	providers := provider.NewStaticRegistry("p", map[string]provider.Provider{"p": rec})
+	reg := tools.NewRegistry()
+	EnableDelegateTask(reg, DelegateTaskConfig{
+		Providers: providers,
+		MainTools: tools.NewRegistry(),
+		Config:    &taijicfg.Config{},
+		WorkDir:   t.TempDir(),
+	})
+	_, err := Run(context.Background(), RunRequest{
+		Goal:       "split this off",
+		ProviderID: "p",
+		Providers:  providers,
+		Tools:      reg,
+		Config:     &taijicfg.Config{},
+		SubRun:     SubRunConfig{SkipTurnRouter: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := systemText(rec)
+	if !strings.Contains(text, "persistent") || !strings.Contains(text, "continue_id") {
+		t.Fatalf("system prompt missing sub-agent controls:\n%s", text)
+	}
+	if !strings.Contains(text, "follow id") {
+		t.Fatalf("system prompt missing follow id:\n%s", text)
+	}
+}
+
+func TestParentPromptExplainsWhichAgentASubAgentStartsAs(t *testing.T) {
+	rec := &recordingProvider{id: "p"}
+	providers := provider.NewStaticRegistry("p", map[string]provider.Provider{"p": rec})
+	reg := tools.NewRegistry()
+	EnableDelegateTask(reg, DelegateTaskConfig{
+		Providers: providers,
+		MainTools: tools.NewRegistry(),
+		Config:    &taijicfg.Config{},
+		WorkDir:   t.TempDir(),
+	})
+	_, err := Run(context.Background(), RunRequest{
+		Goal:       "use the session agent",
+		ProviderID: "p",
+		Providers:  providers,
+		Tools:      reg,
+		Config:     &taijicfg.Config{},
+		SubRun:     SubRunConfig{SkipTurnRouter: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := systemText(rec)
+	if !strings.Contains(text, "agent") || !strings.Contains(text, "Taiji") {
+		t.Fatalf("system prompt missing agent selection:\n%s", text)
+	}
+	note := delegateControlAppendix()
+	if !strings.Contains(note, "omit agent") && !strings.Contains(strings.ToLower(note), "omit agent") {
+		t.Fatalf("appendix=%q", note)
+	}
+}
+
+func TestParentPromptOmitsSubAgentControlsWhenDelegateIsDenied(t *testing.T) {
+	root := t.TempDir()
+	sess, err := session.New(root, "chat", "p", "goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.State.Settings.BuiltinToolsDeny = []string{"delegate_task"}
+	rec := &recordingProvider{id: "p"}
+	providers := provider.NewStaticRegistry("p", map[string]provider.Provider{"p": rec})
+	reg := tools.NewRegistry()
+	EnableDelegateTask(reg, DelegateTaskConfig{
+		Providers: providers,
+		MainTools: tools.NewRegistry(),
+		Config:    &taijicfg.Config{},
+		WorkDir:   root,
+	})
+	_, err = Run(context.Background(), RunRequest{
+		Goal:       "stay here",
+		ProviderID: "p",
+		Providers:  providers,
+		Tools:      reg,
+		Config:     &taijicfg.Config{},
+		Session:    sess,
+		SubRun:     SubRunConfig{SkipTurnRouter: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(systemText(rec), "continue_id") {
+		t.Fatal("denied delegate_task still documented continue_id")
+	}
+	_, err = Run(context.Background(), RunRequest{
+		Goal:       "child",
+		ProviderID: "p",
+		Providers:  providers,
+		Tools:      reg,
+		Config:     &taijicfg.Config{},
+		SubRun: SubRunConfig{
+			Enabled:        true,
+			SkipTurnRouter: true,
+			SystemPrompt:   "only this",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if systemText(rec) != "only this" && strings.Contains(rec.seen[len(rec.seen)-1][0].Content, "continue_id") {
+		t.Fatalf("sub-run prompt=%q", rec.seen[len(rec.seen)-1][0].Content)
 	}
 }

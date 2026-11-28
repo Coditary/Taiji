@@ -123,6 +123,7 @@ type settingsPayload struct {
 	StreamPacing        string            `json:"stream_pacing,omitempty"`
 	CouncilEnabled      bool              `json:"council_enabled,omitempty"`
 	CouncilActors       []string          `json:"council_actors,omitempty"`
+	SubAgentIDs         []string          `json:"subagent_ids,omitempty"`
 
 	BuiltinToolsAvailable []string `json:"builtin_tools_available,omitempty"`
 	BuiltinToolsAllow     []string `json:"builtin_tools_allow,omitempty"`
@@ -245,6 +246,7 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		out.StreamPacing = strings.TrimSpace(st.StreamPacing)
 		out.CouncilEnabled = st.CouncilEnabled
 		out.CouncilActors = append([]string(nil), st.CouncilActors...)
+		out.SubAgentIDs = st.PersistentSubAgentIDs()
 		out.BuiltinToolsAllow = append([]string(nil), st.BuiltinToolsAllow...)
 		out.BuiltinToolsDeny = append([]string(nil), st.BuiltinToolsDeny...)
 		appendDenyRulesForHiddenTools(&out)
@@ -833,6 +835,8 @@ func saveGlobalChatSettings(st session.Settings) error {
 	st.AgentStates = nil
 	st.AgentPolicies = nil
 	st.PrimaryAgentID = ""
+	st.SubAgents = nil
+	st.SubAgentSeq = nil
 	st.FollowUpActor = ""
 	st.ChatTools = nil
 	st.InteractionMode = ""
@@ -875,6 +879,8 @@ func applyGlobalChatSettings(cfg *taijicfg.Config, sess *session.Session) {
 	st.AgentStates = prev.AgentStates
 	st.AgentPolicies = prev.AgentPolicies
 	st.PrimaryAgentID = prev.PrimaryAgentID
+	st.SubAgents = prev.SubAgents
+	st.SubAgentSeq = prev.SubAgentSeq
 	st.FollowUpActor = prev.FollowUpActor
 	st.ChatTools = prev.ChatTools
 	st.InteractionMode = prev.InteractionMode

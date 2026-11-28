@@ -227,5 +227,8 @@ func buildCompletionRequest(
 			comp.Temperature = rt.Temperature
 		}
 	}
+	if strings.TrimSpace(comp.Model) == "" {
+		comp.Model = strings.TrimSpace(req.Model)
+	}
 	return comp
 }

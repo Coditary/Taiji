@@ -2,6 +2,7 @@
 
 #include <tuinator/tuinator.hpp>
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@ class SidebarSectionList : public tuinator::Widget {
     int selected_index() const { return selected_; }
     void set_selected_index(int index);
     void set_on_item_selected(std::function<void(int)> callback);
+    void set_on_item_double_clicked(std::function<void(int)> callback);
 
     std::string_view widget_type_name() const override { return "SidebarSectionList"; }
 
@@ -39,5 +41,8 @@ class SidebarSectionList : public tuinator::Widget {
     std::vector<std::string> items_;
     bool collapsed_ = false;
     int selected_ = -1;
+    int last_click_index_ = -1;
+    std::chrono::steady_clock::time_point last_click_at_{};
     std::function<void(int)> on_item_selected_;
+    std::function<void(int)> on_item_double_clicked_;
 };

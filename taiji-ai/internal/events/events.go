@@ -12,15 +12,15 @@ import (
 type Type string
 
 const (
-	TypeStep         Type = "step"
-	TypeThought      Type = "thought"
-	TypeThoughtStart Type = "thought_start"
-	TypeThinkDelta   Type = "think_delta"
-	TypeContinue     Type = "continue"
-	TypeMessage      Type = "message"
-	TypeToolCall     Type = "tool_call"
-	TypeObservation  Type = "observation"
-	TypeStreamReset  Type = "stream_reset"
+	TypeStep           Type = "step"
+	TypeThought        Type = "thought"
+	TypeThoughtStart   Type = "thought_start"
+	TypeThinkDelta     Type = "think_delta"
+	TypeContinue       Type = "continue"
+	TypeMessage        Type = "message"
+	TypeToolCall       Type = "tool_call"
+	TypeObservation    Type = "observation"
+	TypeStreamReset    Type = "stream_reset"
 	TypeError          Type = "error"
 	TypeMemoryRecalled Type = "memory_recalled"
 	TypeMemoryStored   Type = "memory_stored"
@@ -29,6 +29,7 @@ const (
 	TypeDone           Type = "done"
 	TypeTurnMetrics    Type = "turn_metrics"
 	TypeActorSwitch    Type = "actor_switch"
+	TypeSubAgent       Type = "subagent"
 )
 
 // Event is a single agent loop event.

@@ -109,3 +109,10 @@ func TestCheckDeciderAllowsOneResource(t *testing.T) {
 		t.Fatalf("got %#v", err)
 	}
 }
+
+func TestBaselineAllowsStartingASubagent(t *testing.T) {
+	err := Check(context.Background(), Engine{Rules: Baseline()}, "delegate_task", []string{"research the parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

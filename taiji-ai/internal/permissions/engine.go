@@ -204,7 +204,7 @@ func Baseline() []Rule {
 	for _, name := range []string{
 		"list_dir", "glob_search", "workspace_find", "grep", "read_file",
 		"go_symbol_intel", "file_outline", "git_inspect", "read_lints",
-		"search_conversations", "await", "todo_plan",
+		"search_conversations", "await", "todo_plan", "delegate_task",
 	} {
 		rules = append(rules, Rule{Action: name, Resource: "*", Effect: Allow})
 	}
