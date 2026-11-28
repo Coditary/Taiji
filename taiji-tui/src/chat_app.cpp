@@ -22,6 +22,7 @@
 #include "activity_diff_layout.hpp"
 #include "ui_chat_spacing.hpp"
 #include "activity_trace.hpp"
+#include "turn_author_label.hpp"
 
 #include <tuinator/widgets/menu/menu_bar.hpp>
 
@@ -1069,7 +1070,7 @@ void ChatApp::set_root() {
         refresh_input_model_info();
         const std::string picked = format_model_display_label(model_id);
         if (!picked.empty()) {
-            chat_model_label_ = picked;
+            note_chat_model_label(picked);
             if (input_ != nullptr) {
                 input_->set_model_info(chat_model_label_, input_->provider_label());
             }
@@ -1918,10 +1919,22 @@ std::string ChatApp::assistant_author_label() const {
 }
 
 std::string ChatApp::assistant_author_label_for_turn(const ChatTurn& turn) const {
-    if (!turn.assistant_author_label.empty()) {
-        return turn.assistant_author_label;
+    return turn_author_label(turn.assistant_author_label, assistant_author_label());
+}
+
+void ChatApp::note_chat_model_label(const std::string& next) {
+    if (next == chat_model_label_) {
+        return;
     }
-    return assistant_author_label();
+    if (!chat_model_label_.empty()) {
+        const std::string previous = assistant_author_label();
+        std::lock_guard<std::mutex> lock(state_mu_);
+        for (ChatTurn& turn : turns_) {
+            const bool finished = turn.status == TurnStatus::Done || turn.status == TurnStatus::Cancelled;
+            keep_finished_turn_author(turn.assistant_author_label, finished, previous);
+        }
+    }
+    chat_model_label_ = next;
 }
 
 void ChatApp::apply_assistant_author_labels(TurnView& view, const ChatTurn& turn) const {
@@ -2690,7 +2703,7 @@ void ChatApp::refresh_input_model_info() {
     char* provider = taiji_provider_label(taiji_handle_);
     const std::string model_text = model != nullptr ? model : "";
     const std::string provider_text = provider != nullptr ? provider : "";
-    chat_model_label_ = format_model_display_label(model_text);
+    note_chat_model_label(format_model_display_label(model_text));
     std::string fetched_thinking;
     if (!model_text.empty()) {
         char* mode = taiji_model_thinking_mode(const_cast<char*>(model_text.c_str()));
@@ -3725,11 +3738,9 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
 
     if (view.activity != nullptr) {
         if (tools_started || activity_running) {
-            std::string title = std::string(kNfModel) + " Taiji";
-            if (!chat_model_label_.empty()) {
-                title += " (";
-                title += chat_model_label_;
-                title += ")";
+            std::string title = assistant_author_label_for_turn(turn);
+            if (title.empty()) {
+                title = std::string(kNfModel) + " Taiji";
             }
             view.activity->set_pipeline_title(title);
         } else {

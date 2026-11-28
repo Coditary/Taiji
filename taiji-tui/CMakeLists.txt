@@ -316,6 +316,7 @@ if(TAIJI_TUI_BUILD_TESTS)
     set(TAIJI_TUI_TEST_SOURCES
         tests/main_test_runner.cpp
         tests/components/test_message_composer.cpp
+        tests/components/test_turn_author_label.cpp
         tests/components/test_image_path_from_paste.cpp
         tests/components/test_model_picker.cpp
         tests/components/test_thinking_picker.cpp

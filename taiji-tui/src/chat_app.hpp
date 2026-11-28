@@ -252,6 +252,7 @@ class ChatApp {
 
     std::string assistant_author_label() const;
     std::string assistant_author_label_for_turn(const ChatTurn& turn) const;
+    void note_chat_model_label(const std::string& next);
     void apply_assistant_author_labels(TurnView& view, const ChatTurn& turn) const;
     void refresh_user_time_labels_on_screen();
     void refresh_user_message_chrome();
