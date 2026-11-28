@@ -13,6 +13,7 @@
     "decisions_section_count": "DECISIONS ({count})",
     "agents_section": "AGENTS",
     "agents_section_count": "AGENTS ({count})",
+    "agent_state": "AGENT STATE",
     "lsp_section": "LSP",
     "todos": "Todos",
     "todos_section": "TODOS",

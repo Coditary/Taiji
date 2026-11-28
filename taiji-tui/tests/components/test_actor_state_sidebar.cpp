@@ -5,7 +5,10 @@
 #include "chat_app.hpp"
 #include "sidebar_kv_row.hpp"
 #include "support/test_harness.hpp"
+#include "ui_locale.hpp"
 #include "ui_test_ids.hpp"
+
+#include <cstdlib>
 
 namespace {
 
@@ -57,4 +60,29 @@ TAIJI_TUI_TEST(actor_state_sidebar_follows_the_chat_that_is_open) {
 
     chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"place: harbor"})");
     TAIJI_TUI_CHECK(row->detail() == "place: harbor");
+}
+
+/// The sidebar heading names this block after the agent, in the active language.
+TAIJI_TUI_TEST(sidebar_names_the_state_section_agent_state) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+
+    ui_set_locale("en");
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    SidebarKvRow* row = actor_state_row(app);
+    TAIJI_TUI_CHECK(row != nullptr);
+    TAIJI_TUI_CHECK(row->title() == "AGENT STATE");
+    TAIJI_TUI_CHECK(row->title() != "Actor state");
+    TAIJI_TUI_CHECK(row->title() != "AGENTS");
+
+    ui_set_locale("de");
+    tuinator::Application app_de(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat_de(app_de);
+    chat_de.set_root();
+    SidebarKvRow* row_de = actor_state_row(app_de);
+    TAIJI_TUI_CHECK(row_de != nullptr);
+    TAIJI_TUI_CHECK(row_de->title() == "AGENTENSTATUS");
+    TAIJI_TUI_CHECK(row_de->title() != "Actor state");
 }

@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 440,
+  "key_count": 441,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -343,6 +343,7 @@
       "session_menu.delete",
       "session_menu.open",
       "sidebar.agent_laya",
+      "sidebar.agent_state",
       "sidebar.agents_section",
       "sidebar.agents_section_count",
       "sidebar.connected",
@@ -2035,6 +2036,11 @@
       "module": "shell",
       "key": "sidebar.agent_laya",
       "en": "AGENT & LAYA"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.agent_state",
+      "en": "AGENT STATE"
     },
     {
       "module": "shell",

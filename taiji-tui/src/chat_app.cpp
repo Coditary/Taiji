@@ -1330,7 +1330,7 @@ void ChatApp::set_root() {
     agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
     agents_section_ = agents.get();
 
-    auto actor_row = std::make_unique<SidebarKvRow>(theme_, "Actor state");
+    auto actor_row = std::make_unique<SidebarKvRow>(theme_, "AGENT STATE");
     actor_row->set_test_id(taiji::ui::test_id::kSidebarActorState);
     actor_state_row_ = actor_row.get();
     actor_state_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
@@ -2732,6 +2732,9 @@ void ChatApp::apply_sidebar_section_labels() {
         agents_section_->set_title(text("sidebar.agents_section", "AGENTS"));
         agents_section_->set_count_pattern(text("sidebar.agents_section_count", "AGENTS ({count})"));
         agents_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
+    if (actor_state_row_ != nullptr) {
+        actor_state_row_->set_title(text("sidebar.agent_state", "AGENT STATE"));
     }
 }
 

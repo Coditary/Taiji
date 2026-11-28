@@ -9,6 +9,7 @@ class SidebarKvRow : public tuinator::Widget {
     explicit SidebarKvRow(tuinator::Theme theme, std::string title);
 
     void set_title(std::string title);
+    const std::string& title() const { return title_; }
     void set_empty_value(std::string text);
     void set_detail(std::string detail);
     const std::string& detail() const { return detail_; }
