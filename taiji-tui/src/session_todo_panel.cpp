@@ -7,6 +7,7 @@
 #include <tuinator/render/text.hpp>
 
 #include <cctype>
+#include <variant>
 
 namespace {
 
@@ -118,8 +119,8 @@ void SessionTodoPanel::set_items(std::vector<SessionTodoItem> items) {
 }
 
 tuinator::Size SessionTodoPanel::preferred_size() const {
-    if (items_.empty()) {
-        return {12, 2};
+    if (items_.empty() || collapsed_) {
+        return {12, 1};
     }
     return {12, 1 + static_cast<int>(items_.size())};
 }
@@ -147,28 +148,33 @@ void SessionTodoPanel::paint(tuinator::PaintContext& ctx) const {
     if (title.empty()) {
         title = "TODOS";
     }
-    if (!items_.empty()) {
+    if (!collapsed_ && !items_.empty()) {
         const std::string pattern = ui_shell("sidebar.todos_section_count");
         title = ui_format(pattern.empty() ? "TODOS ({count})" : pattern, "count", std::to_string(items_.size()));
     }
     ctx.canvas.fill_rect({0, 0, bounds_.width, 1}, ' ', todo_row_fill_style());
-    ctx.canvas.draw_text({pad, 0}, title, heading);
-
-    int y = 1;
     if (items_.empty()) {
-        const std::string empty = ui_shell("sidebar.todos_empty");
-        const std::string state = empty.empty() ? "none" : empty;
-        if (y < bounds_.height) {
-            ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', todo_row_fill_style());
-            tuinator::Style dot = muted;
-            dot.foreground_rgb = ui_status_idle();
-            ctx.canvas.draw_text({pad, y}, "○", dot);
-            const int dot_w = tuinator::text_display_width("○");
-            ctx.canvas.draw_text({pad + dot_w + 1, y}, state, muted);
+        ctx.canvas.draw_text({pad, 0}, title, heading);
+        if (bounds_.height > 1) {
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', todo_row_fill_style());
+        }
+        return;
+    }
+    const char* chevron = collapsed_ ? "▸" : "▾";
+    ctx.canvas.draw_text({pad, 0}, chevron, muted);
+    const int title_x = pad + tuinator::text_display_width(chevron) + 1;
+    ctx.canvas.draw_text({title_x, 0}, title, heading);
+    if (collapsed_) {
+        const std::string count = std::to_string(items_.size());
+        const int count_w = tuinator::text_display_width(count);
+        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count, muted);
+        if (bounds_.height > 1) {
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', todo_row_fill_style());
         }
         return;
     }
 
+    int y = 1;
     for (const SessionTodoItem& item : items_) {
         if (y >= bounds_.height) {
             break;
@@ -199,4 +205,21 @@ void SessionTodoPanel::paint(tuinator::PaintContext& ctx) const {
     if (y < bounds_.height) {
         ctx.canvas.fill_rect({0, y, bounds_.width, bounds_.height - y}, ' ', todo_row_fill_style());
     }
+}
+
+bool SessionTodoPanel::handle_event(const tuinator::Event& event) {
+    const auto* mouse = std::get_if<tuinator::MouseEvent>(&event);
+    if (mouse == nullptr || mouse->button != tuinator::MouseButton::Left || !bounds_.contains(mouse->position)) {
+        return false;
+    }
+    const int local_y = mouse->position.y - bounds_.y;
+    if (items_.empty()) {
+        return true;
+    }
+    if (mouse->action == tuinator::MouseAction::Release && local_y == 0) {
+        collapsed_ = !collapsed_;
+        mark_dirty();
+        mark_layout_dirty();
+    }
+    return true;
 }

@@ -5,6 +5,8 @@
 
 #include <tuinator/render/text.hpp>
 
+#include <variant>
+
 SidebarKvRow::SidebarKvRow(tuinator::Theme theme, std::string title)
     : theme_(std::move(theme)), title_(std::move(title)) {}
 
@@ -44,12 +46,43 @@ void SidebarKvRow::set_collapse_when_empty(bool collapse) {
     mark_layout_dirty();
 }
 
-bool SidebarKvRow::is_collapsed() const {
+bool SidebarKvRow::is_folded() const {
+    if (user_collapsed_) {
+        return true;
+    }
+    if (opened_while_empty_) {
+        return false;
+    }
     return collapse_when_empty_ && detail_.empty();
 }
 
+int SidebarKvRow::entry_count() const {
+    if (detail_.empty()) {
+        return 0;
+    }
+    int count = 0;
+    std::size_t start = 0;
+    while (start <= detail_.size()) {
+        const std::size_t end = detail_.find('\n', start);
+        const std::size_t line_end = end == std::string::npos ? detail_.size() : end;
+        if (line_end > start) {
+            int pieces = 1;
+            for (std::size_t pos = start; (pos = detail_.find(" · ", pos)) != std::string::npos && pos < line_end;) {
+                ++pieces;
+                pos += 3;
+            }
+            count += pieces;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return count;
+}
+
 tuinator::Size SidebarKvRow::preferred_size() const {
-    if (is_collapsed()) {
+    if (entry_count() == 0 || is_folded()) {
         return {12, 1};
     }
     int detail_lines = 0;
@@ -88,23 +121,29 @@ void SidebarKvRow::paint(tuinator::PaintContext& ctx) const {
     label.foreground_rgb = ui_text();
     label = ui_resolve_sidebar_text(ctx, *this, label);
 
-    if (is_collapsed()) {
+    if (entry_count() == 0) {
         ctx.canvas.draw_text({pad, 0}, title_, title_style);
-        const std::string value = empty_value_.empty() ? "—" : empty_value_;
-        tuinator::Style dot_style = muted;
-        const bool inactive = value == "none" || value == "inactive" || value == "—";
-        dot_style.foreground_rgb = inactive ? ui_status_idle() : ui_status_ok();
-        dot_style = ui_resolve_sidebar_text(ctx, *this, dot_style);
-        const std::string dot = inactive ? "○" : "●";
-        const int dot_w = tuinator::text_display_width(dot);
-        const int value_w = dot_w + 1 + tuinator::text_display_width(value);
-        const int x = std::max(pad, bounds_.width - pad - value_w);
-        ctx.canvas.draw_text({x, 0}, dot, dot_style);
-        ctx.canvas.draw_text({x + dot_w + 1, 0}, value, muted);
+        if (bounds_.height > 1) {
+            tuinator::Style fill = ui_sidebar_panel_style();
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', fill);
+        }
+        return;
+    }
+    const char* chevron = is_folded() ? "▸" : "▾";
+    ctx.canvas.draw_text({pad, 0}, chevron, muted);
+    const int title_x = pad + tuinator::text_display_width(chevron) + 1;
+    ctx.canvas.draw_text({title_x, 0}, title_, title_style);
+    if (is_folded()) {
+        const std::string count = std::to_string(entry_count());
+        const int count_w = tuinator::text_display_width(count);
+        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count, muted);
+        if (bounds_.height > 1) {
+            tuinator::Style fill = ui_sidebar_panel_style();
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', fill);
+        }
         return;
     }
 
-    ctx.canvas.draw_text({pad, 0}, title_, title_style);
     int y = 1;
     std::size_t start = 0;
     while (start <= detail_.size() && y < bounds_.height) {
@@ -124,4 +163,27 @@ void SidebarKvRow::paint(tuinator::PaintContext& ctx) const {
         ++y;
         start = end + 1;
     }
+}
+
+bool SidebarKvRow::handle_event(const tuinator::Event& event) {
+    const auto* mouse = std::get_if<tuinator::MouseEvent>(&event);
+    if (mouse == nullptr || mouse->button != tuinator::MouseButton::Left || !bounds_.contains(mouse->position)) {
+        return false;
+    }
+    const int local_y = mouse->position.y - bounds_.y;
+    if (entry_count() == 0) {
+        return true;
+    }
+    if (mouse->action == tuinator::MouseAction::Release && local_y == 0) {
+        if (is_folded()) {
+            user_collapsed_ = false;
+            opened_while_empty_ = true;
+        } else {
+            user_collapsed_ = true;
+            opened_while_empty_ = false;
+        }
+        mark_dirty();
+        mark_layout_dirty();
+    }
+    return true;
 }

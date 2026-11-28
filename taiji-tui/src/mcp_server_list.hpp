@@ -15,6 +15,7 @@ class McpServerList : public tuinator::Widget {
     void clear_active_server();
     void tick(int dt_ms);
     bool has_active_animation() const { return !active_server_.empty(); }
+    bool collapsed() const { return collapsed_; }
 
     std::string_view widget_type_name() const override { return "McpServerList"; }
 
@@ -33,4 +34,5 @@ class McpServerList : public tuinator::Widget {
     int selected_row_ = -1;
     std::string active_server_;
     int active_pulse_ms_ = 0;
+    bool collapsed_ = false;
 };

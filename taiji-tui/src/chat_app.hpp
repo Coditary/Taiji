@@ -23,6 +23,7 @@
 #include "settings_modal.hpp"
 #include "sidebar_footer.hpp"
 #include "sidebar_kv_row.hpp"
+#include "sidebar_section_list.hpp"
 #include "status_footer.hpp"
 #include "thinking_indicator.hpp"
 #include "turn_metrics_note.hpp"
@@ -46,8 +47,6 @@
 
 class SpeechMicButton;
 class ComposerImageModal;
-
-class LeftLabel;
 
 class ChatApp {
   public:
@@ -225,6 +224,8 @@ class ChatApp {
     void refresh_mcp_sidebar();
     void refresh_skills_sidebar();
     void refresh_decisions_sidebar();
+    void refresh_agents_sidebar(const std::string& settings_json);
+    void apply_sidebar_section_labels();
     void refresh_todos_sidebar();
     void sync_activity_handles();
     void open_settings_modal();
@@ -320,13 +321,13 @@ class ChatApp {
     ContextPanel* context_panel_ = nullptr;
     GraphPanel* graph_panel_ = nullptr;
     McpServerList* mcp_list_ = nullptr;
-    SidebarKvRow* skills_row_ = nullptr;
+    SidebarSectionList* skills_section_ = nullptr;
+    SidebarSectionList* decisions_section_ = nullptr;
+    SidebarSectionList* lsp_section_ = nullptr;
+    SidebarSectionList* agents_section_ = nullptr;
     SidebarKvRow* actor_state_row_ = nullptr;
-    SidebarKvRow* decisions_row_ = nullptr;
     SessionTodoPanel* todos_panel_ = nullptr;
-    SidebarKvRow* lsp_row_ = nullptr;
     SidebarFooter* sidebar_footer_ = nullptr;
-    LeftLabel* sidebar_agent_heading_ = nullptr;
     bool context_show_cost_ = true;
     double last_gen_tok_per_sec_ = 0.0;
     QueueStatusBar* queue_bar_ = nullptr;

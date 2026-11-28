@@ -22,6 +22,10 @@ inline constexpr const char* kSessionSidebarAddFolder = "session.sidebar.add-fol
 
 inline constexpr const char* kContextPanel = "context.panel";
 inline constexpr const char* kSidebarActorState = "sidebar.actor-state";
+inline constexpr const char* kSidebarSkills = "sidebar.skills";
+inline constexpr const char* kSidebarDecisions = "sidebar.decisions";
+inline constexpr const char* kSidebarLsp = "sidebar.lsp";
+inline constexpr const char* kSidebarAgents = "sidebar.agents";
 inline constexpr const char* kStatusFooter = "status.footer";
 inline constexpr const char* kChatSessionHeader = "chat.session-header";
 inline constexpr const char* kChatMiddlePane = "chat.middle-pane";

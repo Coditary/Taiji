@@ -74,8 +74,8 @@ void McpServerList::set_status_line(std::string text) {
 }
 
 tuinator::Size McpServerList::preferred_size() const {
-    if (servers_.empty()) {
-        return {12, 2};
+    if (servers_.empty() || collapsed_) {
+        return {12, 1};
     }
     return {12, 1 + static_cast<int>(servers_.size())};
 }
@@ -114,29 +114,33 @@ void McpServerList::paint(tuinator::PaintContext& ctx) const {
     if (title.empty()) {
         title = "MCP";
     }
-    if (!servers_.empty()) {
+    if (!collapsed_ && !servers_.empty()) {
         const std::string pattern = ui_shell("sidebar.mcp_title_count");
         title = ui_format(pattern.empty() ? "MCP ({count})" : pattern, "count", std::to_string(servers_.size()));
     }
     ctx.canvas.fill_rect({0, 0, bounds_.width, 1}, ' ', mcp_row_fill_style());
-    ctx.canvas.draw_text({pad, 0}, title, heading);
-
-    int y = 1;
     if (servers_.empty()) {
-        const std::string disconnected = ui_shell("sidebar.mcp_not_connected");
-        const std::string state = status_line_.empty() ? (disconnected.empty() ? "not connected" : disconnected)
-                                                        : status_line_;
-        if (y < bounds_.height) {
-            ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', mcp_row_fill_style());
-            tuinator::Style dot = mcp_dot_style(false);
-            dot = ui_resolve_sidebar_text(ctx, *this, dot);
-            ctx.canvas.draw_text({pad, y}, "○", dot);
-            const int dot_w = tuinator::text_display_width("○");
-            ctx.canvas.draw_text({pad + dot_w + 1, y}, state, muted);
+        ctx.canvas.draw_text({pad, 0}, title, heading);
+        if (bounds_.height > 1) {
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', mcp_row_fill_style());
+        }
+        return;
+    }
+    const char* chevron = collapsed_ ? "▸" : "▾";
+    ctx.canvas.draw_text({pad, 0}, chevron, muted);
+    const int title_x = pad + tuinator::text_display_width(chevron) + 1;
+    ctx.canvas.draw_text({title_x, 0}, title, heading);
+    if (collapsed_) {
+        const std::string count = std::to_string(servers_.size());
+        const int count_w = tuinator::text_display_width(count);
+        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count, muted);
+        if (bounds_.height > 1) {
+            ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', mcp_row_fill_style());
         }
         return;
     }
 
+    int y = 1;
     for (int row = 0; row < static_cast<int>(servers_.size()); ++row) {
         if (y >= bounds_.height) {
             break;
@@ -191,6 +195,14 @@ bool McpServerList::handle_event(const tuinator::Event& event) {
             mark_dirty();
         }
         return bounds_.contains(mouse->position);
+    }
+
+    if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release && local.y == 0 &&
+        !servers_.empty()) {
+        collapsed_ = !collapsed_;
+        mark_dirty();
+        mark_layout_dirty();
+        return true;
     }
 
     if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release && row >= 0) {

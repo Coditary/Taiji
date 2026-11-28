@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 433,
+  "key_count": 440,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -343,12 +343,17 @@
       "session_menu.delete",
       "session_menu.open",
       "sidebar.agent_laya",
+      "sidebar.agents_section",
+      "sidebar.agents_section_count",
       "sidebar.connected",
       "sidebar.decisions",
+      "sidebar.decisions_section",
+      "sidebar.decisions_section_count",
       "sidebar.empty_inactive",
       "sidebar.empty_none",
       "sidebar.folders",
       "sidebar.lsp",
+      "sidebar.lsp_section",
       "sidebar.mcp_not_connected",
       "sidebar.mcp_title",
       "sidebar.mcp_title_count",
@@ -357,6 +362,8 @@
       "sidebar.projects",
       "sidebar.projects_menu_hint",
       "sidebar.skills",
+      "sidebar.skills_section",
+      "sidebar.skills_section_count",
       "sidebar.todos",
       "sidebar.todos_empty",
       "sidebar.todos_section",
@@ -2031,6 +2038,16 @@
     },
     {
       "module": "shell",
+      "key": "sidebar.agents_section",
+      "en": "AGENTS"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.agents_section_count",
+      "en": "AGENTS ({count})"
+    },
+    {
+      "module": "shell",
       "key": "sidebar.connected",
       "en": "Connected"
     },
@@ -2038,6 +2055,16 @@
       "module": "shell",
       "key": "sidebar.decisions",
       "en": "Decisions"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.decisions_section",
+      "en": "DECISIONS"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.decisions_section_count",
+      "en": "DECISIONS ({count})"
     },
     {
       "module": "shell",
@@ -2057,6 +2084,11 @@
     {
       "module": "shell",
       "key": "sidebar.lsp",
+      "en": "LSP"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.lsp_section",
       "en": "LSP"
     },
     {
@@ -2098,6 +2130,16 @@
       "module": "shell",
       "key": "sidebar.skills",
       "en": "Skills"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.skills_section",
+      "en": "SKILLS"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.skills_section_count",
+      "en": "SKILLS ({count})"
     },
     {
       "module": "shell",

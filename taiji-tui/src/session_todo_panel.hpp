@@ -20,14 +20,17 @@ class SessionTodoPanel : public tuinator::Widget {
     explicit SessionTodoPanel(tuinator::Theme theme);
 
     void set_items(std::vector<SessionTodoItem> items);
+    bool collapsed() const { return collapsed_; }
 
     std::string_view widget_type_name() const override { return "SessionTodoPanel"; }
 
     tuinator::Size preferred_size() const override;
     void layout(tuinator::Rect bounds) override;
     void paint(tuinator::PaintContext& ctx) const override;
+    bool handle_event(const tuinator::Event& event) override;
 
   private:
     tuinator::Theme theme_;
     std::vector<SessionTodoItem> items_;
+    bool collapsed_ = false;
 };

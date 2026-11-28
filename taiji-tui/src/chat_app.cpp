@@ -227,13 +227,6 @@ class AppShell : public tuinator::Widget {
     std::function<bool(const tuinator::Event&)> preprocess_event_;
 };
 
-std::unique_ptr<LeftLabel> make_sidebar_heading(const std::string& title, const tuinator::Theme& theme) {
-    tuinator::Style style = theme.heading;
-    style.bold = true;
-    style.background_rgb.reset();
-    return std::make_unique<LeftLabel>(title, style);
-}
-
 std::unique_ptr<LeftLabel> make_sidebar_label(const std::string& text, const tuinator::Style& style) {
     return std::make_unique<LeftLabel>(text, style);
 }
@@ -1319,19 +1312,34 @@ void ChatApp::set_root() {
     refresh_context_sidebar();
 
     sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
-    {
-        const std::string agent_title = ui_shell("sidebar.agent_laya");
-        auto agent_heading =
-            make_sidebar_heading(agent_title.empty() ? "AGENT & LAYA" : agent_title, theme_);
-        sidebar_agent_heading_ = agent_heading.get();
-        sidebar_body->add_child(std::move(agent_heading));
-    }
 
-    auto skills_row = std::make_unique<SidebarKvRow>(theme_, ui_shell("sidebar.skills").empty() ? "Skills" : ui_shell("sidebar.skills"));
-    skills_row_ = skills_row.get();
-    skills_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
-    sidebar_body->add_child(std::move(skills_row));
-    refresh_skills_sidebar();
+    auto skills = std::make_unique<SidebarSectionList>(theme_);
+    skills->set_test_id(taiji::ui::test_id::kSidebarSkills);
+    skills_section_ = skills.get();
+    sidebar_body->add_child(std::move(skills));
+
+    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
+
+    auto decisions = std::make_unique<SidebarSectionList>(theme_);
+    decisions->set_test_id(taiji::ui::test_id::kSidebarDecisions);
+    decisions_section_ = decisions.get();
+    sidebar_body->add_child(std::move(decisions));
+
+    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
+
+    auto lsp = std::make_unique<SidebarSectionList>(theme_);
+    lsp->set_test_id(taiji::ui::test_id::kSidebarLsp);
+    lsp_section_ = lsp.get();
+    sidebar_body->add_child(std::move(lsp));
+
+    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
+
+    auto agents = std::make_unique<SidebarSectionList>(theme_);
+    agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
+    agents_section_ = agents.get();
+    sidebar_body->add_child(std::move(agents));
+
+    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "Actor state");
     actor_row->set_test_id(taiji::ui::test_id::kSidebarActorState);
@@ -1340,16 +1348,9 @@ void ChatApp::set_root() {
     actor_state_row_->set_collapse_when_empty(true);
     sidebar_body->add_child(std::move(actor_row));
 
-    auto decisions_row = std::make_unique<SidebarKvRow>(theme_, ui_shell("sidebar.decisions").empty() ? "Decisions" : ui_shell("sidebar.decisions"));
-    decisions_row_ = decisions_row.get();
-    decisions_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
-    sidebar_body->add_child(std::move(decisions_row));
+    apply_sidebar_section_labels();
+    refresh_skills_sidebar();
     refresh_decisions_sidebar();
-
-    auto lsp_row = std::make_unique<SidebarKvRow>(theme_, ui_shell("sidebar.lsp").empty() ? "LSP" : ui_shell("sidebar.lsp"));
-    lsp_row_ = lsp_row.get();
-    lsp_row_->set_empty_value(ui_shell("sidebar.empty_inactive").empty() ? "inactive" : ui_shell("sidebar.empty_inactive"));
-    sidebar_body->add_child(std::move(lsp_row));
 
     sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
@@ -1971,24 +1972,7 @@ void ChatApp::refresh_shell_strings() {
         const std::string text = ui_shell(key);
         return text.empty() ? std::string(fallback) : text;
     };
-    if (sidebar_agent_heading_ != nullptr) {
-        sidebar_agent_heading_->set_text(tr("sidebar.agent_laya", "AGENT & LAYA"));
-    }
-    if (skills_row_ != nullptr) {
-        skills_row_->set_title(tr("sidebar.skills", "Skills"));
-        skills_row_->set_empty_value(tr("sidebar.empty_none", "none"));
-        skills_row_->mark_dirty();
-    }
-    if (decisions_row_ != nullptr) {
-        decisions_row_->set_title(tr("sidebar.decisions", "Decisions"));
-        decisions_row_->set_empty_value(tr("sidebar.empty_none", "none"));
-        decisions_row_->mark_dirty();
-    }
-    if (lsp_row_ != nullptr) {
-        lsp_row_->set_title(tr("sidebar.lsp", "LSP"));
-        lsp_row_->set_empty_value(tr("sidebar.empty_inactive", "inactive"));
-        lsp_row_->mark_dirty();
-    }
+    apply_sidebar_section_labels();
     if (session_nav_ != nullptr) {
         session_nav_->mark_dirty();
     }
@@ -2731,25 +2715,37 @@ void ChatApp::refresh_input_model_info() {
     }
 }
 
+void ChatApp::apply_sidebar_section_labels() {
+    const auto text = [](const char* key, const char* fallback) {
+        const std::string value = ui_shell(key);
+        return value.empty() ? std::string(fallback) : value;
+    };
+    if (skills_section_ != nullptr) {
+        skills_section_->set_title(text("sidebar.skills_section", "SKILLS"));
+        skills_section_->set_count_pattern(text("sidebar.skills_section_count", "SKILLS ({count})"));
+        skills_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
+    if (decisions_section_ != nullptr) {
+        decisions_section_->set_title(text("sidebar.decisions_section", "DECISIONS"));
+        decisions_section_->set_count_pattern(text("sidebar.decisions_section_count", "DECISIONS ({count})"));
+        decisions_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
+    if (lsp_section_ != nullptr) {
+        lsp_section_->set_title(text("sidebar.lsp_section", "LSP"));
+        lsp_section_->set_empty_text(text("sidebar.empty_inactive", "inactive"));
+    }
+    if (agents_section_ != nullptr) {
+        agents_section_->set_title(text("sidebar.agents_section", "AGENTS"));
+        agents_section_->set_count_pattern(text("sidebar.agents_section_count", "AGENTS ({count})"));
+        agents_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
+}
+
 void ChatApp::refresh_skills_sidebar() {
-    if (skills_row_ == nullptr) {
+    if (skills_section_ == nullptr) {
         return;
     }
-
-    const std::vector<std::string> names = fetch_active_skill_names(taiji_handle_);
-    if (names.empty()) {
-        skills_row_->set_detail("");
-        return;
-    }
-
-    std::string text;
-    for (const std::string& name : names) {
-        if (!text.empty()) {
-            text.push_back('\n');
-        }
-        text += name;
-    }
-    skills_row_->set_detail(text);
+    skills_section_->set_items(fetch_active_skill_names(taiji_handle_));
 }
 
 void ChatApp::refresh_todos_sidebar() {
@@ -2772,45 +2768,61 @@ void ChatApp::refresh_todos_sidebar() {
 }
 
 void ChatApp::refresh_decisions_sidebar() {
-    if (decisions_row_ == nullptr) {
+    if (decisions_section_ == nullptr) {
         return;
     }
-    if (taiji_handle_ == 0) {
-        decisions_row_->set_detail("");
-        return;
+    std::vector<std::string> names;
+    if (taiji_handle_ != 0) {
+        char* raw = taiji_decisions_list(taiji_handle_);
+        if (raw != nullptr) {
+            const std::string text = raw;
+            std::free(raw);
+            std::size_t pos = 0;
+            while (pos < text.size()) {
+                const std::size_t line_end = text.find('\n', pos);
+                const std::string line =
+                    text.substr(pos, line_end == std::string::npos ? std::string::npos : line_end - pos);
+                pos = line_end == std::string::npos ? text.size() : line_end + 1;
+                if (line.rfind("- ", 0) != 0) {
+                    continue;
+                }
+                const std::string name =
+                    line.substr(2, line.find(':') == std::string::npos ? std::string::npos : line.find(':') - 2);
+                if (!name.empty()) {
+                    names.push_back(name);
+                }
+            }
+        }
     }
-    char* raw = taiji_decisions_list(taiji_handle_);
-    if (raw == nullptr) {
-        decisions_row_->set_detail("");
-        return;
-    }
-    const std::string text = raw;
-    std::free(raw);
+    decisions_section_->set_items(std::move(names));
+}
 
-    std::string preview;
-    std::size_t pos = 0;
-    while (pos < text.size()) {
-        const std::size_t line_end = text.find('\n', pos);
-        const std::string line = text.substr(pos, line_end == std::string::npos ? std::string::npos : line_end - pos);
-        pos = line_end == std::string::npos ? text.size() : line_end + 1;
-        if (line.rfind("- ", 0) != 0) {
-            continue;
-        }
-        const std::string name = line.substr(2, line.find(':') == std::string::npos ? std::string::npos : line.find(':') - 2);
-        if (name.empty()) {
-            continue;
-        }
-        if (!preview.empty()) {
-            preview.push_back('\n');
-        }
-        preview += "○ ";
-        preview += name;
-    }
-    if (preview.empty()) {
-        decisions_row_->set_detail("");
+void ChatApp::refresh_agents_sidebar(const std::string& settings_json) {
+    if (agents_section_ == nullptr) {
         return;
     }
-    decisions_row_->set_detail(preview);
+    std::vector<std::string> names;
+    const auto add_unique = [&names](const std::string& name) {
+        if (name.empty()) {
+            return;
+        }
+        for (const std::string& existing : names) {
+            if (existing == name) {
+                return;
+            }
+        }
+        names.push_back(name);
+    };
+    const std::string display = json_extract_string(settings_json, "template_display_name");
+    if (!display.empty()) {
+        add_unique(display);
+    } else {
+        add_unique(json_extract_string(settings_json, "template_id"));
+    }
+    for (const std::string& actor : json_string_array(json_extract_value(settings_json, "council_actors"))) {
+        add_unique(actor);
+    }
+    agents_section_->set_items(std::move(names));
 }
 
 void ChatApp::sync_activity_handles() {
@@ -4099,6 +4111,7 @@ void ChatApp::refresh_template_chrome_from_settings(const std::string& json) {
     template_theme_color_ = json_extract_string(json, "theme_color");
     ui_set_template_accent_color(template_theme_color_);
     refresh_actor_state_sidebar(json);
+    refresh_agents_sidebar(json);
     refresh_chat_header();
     for (std::size_t i = 0; i < turn_views_.size(); ++i) {
         refresh_turn_view(i);
@@ -5017,8 +5030,19 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
         if (update.is_mcp && mcp_list_ != nullptr) {
             mcp_list_->set_active_server(update.mcp_server.empty() ? update.tool_name : update.mcp_server);
         }
-        if (!update.skill_name.empty() && skills_row_ != nullptr) {
-            skills_row_->set_detail(update.skill_name);
+        if (!update.skill_name.empty() && skills_section_ != nullptr) {
+            std::vector<std::string> names = skills_section_->items();
+            bool listed = false;
+            for (const std::string& name : names) {
+                if (name == update.skill_name) {
+                    listed = true;
+                    break;
+                }
+            }
+            if (!listed) {
+                names.push_back(update.skill_name);
+                skills_section_->set_items(std::move(names));
+            }
         }
         if (update.is_skill || update.tool_name == "skill_search") {
             refresh_skills_sidebar();
@@ -5378,6 +5402,7 @@ void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
         pending_actor_state_summary_.clear();
     }
     refresh_actor_state_sidebar(settings_json);
+    refresh_agents_sidebar(settings_json);
 }
 
 void ChatApp::refresh_actor_state_from_backend() {

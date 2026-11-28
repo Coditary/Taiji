@@ -246,6 +246,7 @@ set(TAIJI_TUI_SOURCES
     src/context_panel.cpp
     src/graph_panel.cpp
     src/sidebar_kv_row.cpp
+    src/sidebar_section_list.cpp
     src/mcp_server_list.cpp
     src/session_todo_panel.cpp
     src/chat_session_header.cpp
@@ -329,6 +330,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_activity_log_failed_tool_background.cpp
         tests/components/test_status_footer.cpp
         tests/components/test_actor_state_sidebar.cpp
+        tests/components/test_sidebar_sections.cpp
         tests/integration/test_sidebar_column.cpp
         tests/integration/test_theme_picker_ctrl_t_prompt_layout.cpp
         tests/integration/test_theme_picker_chat_app.cpp
