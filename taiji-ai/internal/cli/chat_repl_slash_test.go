@@ -40,8 +40,10 @@ func TestRunChatREPLSlashCompactAndTools(t *testing.T) {
 	defer func() { os.Stderr = oldErr }()
 
 	var errBuf bytes.Buffer
+	errCopied := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(&errBuf, errR)
+		close(errCopied)
 	}()
 
 	script := "/tools\n/help\n/exit\n"
@@ -56,6 +58,7 @@ func TestRunChatREPLSlashCompactAndTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = errW.Close()
+	<-errCopied
 	text := errBuf.String()
 	if !strings.Contains(text, "list_dir") && !strings.Contains(text, "(no tools") {
 		t.Fatalf("tools output missing: %q", text)

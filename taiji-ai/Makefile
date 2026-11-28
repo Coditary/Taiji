@@ -1,4 +1,4 @@
-.PHONY: build proto tidy test test-cover mutate mutate-dry mutate-module mutate-diff taiji-tools globwalk
+.PHONY: build proto tidy test test-cover vet ci mutate mutate-dry mutate-module mutate-diff taiji-tools globwalk
 
 TAIJI_TOOLS_BIN := taiji-tools/target/release/taiji-tools
 GLOBWALK_BIN := globwalk/target/release/taiji-globwalk
@@ -21,6 +21,27 @@ tidy:
 
 test:
 	go test ./...
+
+# Unit tests are everything except the integration package and TestIntegration*.
+test-unit:
+	go test $$(go list ./... | grep -v '/internal/integration$$') -count=1 -skip 'TestIntegration'
+
+# Integration tests use the in-process runtime. The dummy provider is the mock.
+test-integration:
+	go test ./internal/integration/ -count=1
+	go test ./internal/memory/ -count=1 -run 'TestIntegration'
+
+# The dummy provider is the mock used by tests. Run its own cases explicitly.
+test-mocks:
+	go test ./internal/provider/ -count=1 -run 'Dummy'
+
+vet:
+	go vet ./...
+
+# fmt and the 80% coverage gate stay separate: gofmt still reports existing
+# files, and internal/... is below COVER_MIN. make test-cover checks that gate.
+# No Go fuzz targets exist in this module.
+ci: vet test-unit test-integration test-mocks
 
 COVER_MIN ?= 80
 COVER_PKGS ?= ./internal/...

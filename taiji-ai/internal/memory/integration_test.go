@@ -10,6 +10,7 @@ import (
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/memory"
+	"github.com/coditary/taiji/internal/permissions"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/tools"
 )
@@ -111,7 +112,9 @@ func TestIntegrationMemoryToolsViaRuntime(t *testing.T) {
 	}
 
 	reg := rt.Tools
-	ctx := context.Background()
+	ctx := permissions.WithDecider(context.Background(), func(context.Context, string, string) (bool, error) {
+		return true, nil
+	})
 
 	rememberArgs, _ := json.Marshal(map[string]any{
 		"kind":         "pattern",

@@ -39,7 +39,7 @@ INSTALL_CLI_BETA := $(INSTALL_BETA_DIR)/taiji
 INSTALL_TUI_BETA := $(INSTALL_BETA_DIR)/taiji-tui
 
 .PHONY: all build rebuild build-taiji build-tui build-tui-tests ensure-wuji-driver clean run tui
-.PHONY: test-tui test-tui-system test-mutate-go test-cover-go test-docker-build-no-wuji install uninstall help
+.PHONY: test-tui test-tui-system test-mutate-go test-cover-go test-docker-build-no-wuji ci install uninstall help
 .PHONY: install-wuji uninstall-wuji
 
 all: build
@@ -62,6 +62,7 @@ help:
 	@echo "  make test-docker-build-no-wuji  Docker: build/install without Wuji CLI on PATH"
 	@echo "  make test-mutate-go             Go mutation tests (gremlins, default: taiji-ai/internal/provider)"
 	@echo "  make test-cover-go              Go statement coverage gate (default: internal/... >= 80%%)"
+	@echo "  make ci                         taiji-ai and taiji-tui: unit, integration, system, mocks, fuzzy"
 	@echo ""
 	@echo "Wuji: install wuji/wuji-core to PATH. Taiji auto-starts wuji-core + llama driver."
 
@@ -99,6 +100,11 @@ test-mutate-go:
 
 test-cover-go:
 	$(MAKE) -C $(TAIJI_DIR) test-cover COVER_MIN="$(COVER_MIN)"
+
+# Local quality gate. Go fuzz targets are not present; the fuzzy matcher tests are.
+ci:
+	$(MAKE) -C $(TAIJI_DIR) ci
+	$(MAKE) -C $(TUI_DIR) ci
 
 clean:
 	$(MAKE) -C $(TUI_DIR) clean

@@ -26,6 +26,7 @@ inline void check(bool condition, const char* expr, const char* file, int line) 
 
 struct TestCase {
     const char* name;
+    const char* file;
     void (*run)();
 };
 
@@ -35,17 +36,45 @@ inline std::vector<TestCase>& registry() {
 }
 
 struct Registrar {
-    Registrar(const char* name, void (*run)()) { registry().push_back({name, run}); }
+    Registrar(const char* name, const char* file, void (*run)()) { registry().push_back({name, file, run}); }
 };
 
 #define TAIJI_TUI_TEST(name)                                                                                           \
     void taiji_tui_test_##name();                                                                                      \
-    static ::tuinator::test::Registrar taiji_tui_registrar_##name(#name, taiji_tui_test_##name);                      \
+    static ::tuinator::test::Registrar taiji_tui_registrar_##name(#name, __FILE__, taiji_tui_test_##name);            \
     void taiji_tui_test_##name()
+
+// TAIJI_TUI_TEST_LAYER selects unit (components, i18n), integration, or system
+// (full ChatApp). Unset runs every registered test.
+inline bool layer_selected(const char* file) {
+    const char* layer = std::getenv("TAIJI_TUI_TEST_LAYER");
+    if (layer == nullptr || layer[0] == '\0' || std::string(layer) == "all") {
+        return true;
+    }
+    const std::string path = file != nullptr ? file : "";
+    const bool in_integration = path.find("tests/integration/") != std::string::npos;
+    const bool system = path.find("test_theme_picker_chat_app.cpp") != std::string::npos;
+    const std::string want = layer;
+    if (want == "unit") {
+        return !in_integration;
+    }
+    if (want == "integration") {
+        return in_integration && !system;
+    }
+    if (want == "system") {
+        return system;
+    }
+    return true;
+}
 
 inline int run_all() {
     int ran = 0;
+    int skipped = 0;
     for (const TestCase& test : registry()) {
+        if (!layer_selected(test.file)) {
+            ++skipped;
+            continue;
+        }
         std::cout << "[....] " << test.name << ' ';
         failures().clear();
         test.run();
@@ -60,7 +89,16 @@ inline int run_all() {
             return 1;
         }
     }
-    std::cout << "\nResult: " << ran << " passed, 0 failed\n";
+    const char* layer = std::getenv("TAIJI_TUI_TEST_LAYER");
+    if (ran == 0 && layer != nullptr && layer[0] != '\0' && std::string(layer) != "all") {
+        std::cerr << "no tests matched TAIJI_TUI_TEST_LAYER=" << layer << '\n';
+        return 1;
+    }
+    std::cout << "\nResult: " << ran << " passed, 0 failed";
+    if (skipped > 0) {
+        std::cout << ", " << skipped << " skipped";
+    }
+    std::cout << '\n';
     return 0;
 }
 
