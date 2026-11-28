@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 429,
+  "key_count": 433,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -59,7 +59,11 @@
       "theme_picker.filter_placeholder",
       "theme_picker.filter_placeholder_draft",
       "theme_picker.no_matches",
-      "theme_picker.title"
+      "theme_picker.title",
+      "thinking_picker.filter_placeholder",
+      "thinking_picker.no_matches",
+      "thinking_picker.title",
+      "thinking_picker.unavailable"
     ],
     "settings": [
       "categories.agent",
@@ -629,6 +633,26 @@
       "module": "common",
       "key": "theme_picker.title",
       "en": "Color themes"
+    },
+    {
+      "module": "common",
+      "key": "thinking_picker.filter_placeholder",
+      "en": "Filter thinking levels..."
+    },
+    {
+      "module": "common",
+      "key": "thinking_picker.no_matches",
+      "en": "(no thinking levels for this model)"
+    },
+    {
+      "module": "common",
+      "key": "thinking_picker.title",
+      "en": "Thinking"
+    },
+    {
+      "module": "common",
+      "key": "thinking_picker.unavailable",
+      "en": "This model has no thinking levels"
     },
     {
       "module": "settings",

@@ -11,6 +11,7 @@ class ContextPanel : public tuinator::Widget {
 
     void set_stats(int tokens, int context_window, double used_pct, double cost_usd);
     void set_model_label(std::string model);
+    void set_thinking_mode(std::string mode);
     void set_show_cost(bool show);
     void set_use_speed_metric(bool use_speed);
     void set_speed_tok_per_sec(double tps);
@@ -32,6 +33,7 @@ class ContextPanel : public tuinator::Widget {
     double used_pct_ = 0.0;
     double cost_usd_ = 0.0;
     std::string model_label_;
+    std::string thinking_mode_;
     bool show_cost_ = true;
     bool use_speed_metric_ = false;
     double speed_tok_per_sec_ = 0.0;

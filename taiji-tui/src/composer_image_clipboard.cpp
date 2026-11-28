@@ -259,17 +259,39 @@ std::optional<tuinator::TerminalImage> load_image_file(const std::string& path) 
     return std::nullopt;
 }
 
+bool path_component_too_long(const std::filesystem::path& path) {
+    for (const std::filesystem::path& part : path) {
+        // Linux NAME_MAX. A chat line with no slash is one component and throws
+        // "File name too long" if the filesystem is asked about it.
+        if (part.native().size() > 255) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<std::string> image_path_from_pasted_text(std::string_view pasted) {
     std::string text = strip_wrapping_quotes(trim_copy(pasted));
     if (text.empty() || text.find('\n') != std::string::npos) {
         return std::nullopt;
     }
+    // Only a single image path is a file. Chat text is left in the composer.
+    if (!path_looks_like_image(std::filesystem::path(text))) {
+        return std::nullopt;
+    }
 
     std::filesystem::path path(text);
-    if (!path.is_absolute()) {
-        path = std::filesystem::absolute(path);
+    if (path_component_too_long(path)) {
+        return std::nullopt;
     }
-    if (!std::filesystem::is_regular_file(path) || !path_looks_like_image(path)) {
+    std::error_code ec;
+    if (!path.is_absolute()) {
+        path = std::filesystem::absolute(path, ec);
+        if (ec || path_component_too_long(path)) {
+            return std::nullopt;
+        }
+    }
+    if (!std::filesystem::is_regular_file(path, ec) || ec || !path_looks_like_image(path)) {
         return std::nullopt;
     }
     return path.string();

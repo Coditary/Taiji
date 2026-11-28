@@ -56,6 +56,7 @@ type CompletionRequest struct {
 	LoRAs             []LoRARef
 	ContextWindow     int
 	ToolChoice        string // "auto", "required", or "none"
+	Think             string // selected level; empty keeps the driver default
 	OnDelta           func(delta string) error
 	OnThinkDelta      func(delta string) error
 }

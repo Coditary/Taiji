@@ -13,8 +13,10 @@ class ChatTextInput : public tuinator::TextInput {
     ChatTextInput(tuinator::TextInputOptions options, tuinator::Style style, tuinator::Style focused_style);
 
     void set_model_info(std::string model, std::string provider);
+    void set_thinking_mode(std::string mode);
     const std::string& model_label() const { return model_label_; }
     const std::string& provider_label() const { return provider_label_; }
+    const std::string& thinking_mode() const { return thinking_label_; }
     void sync_frame_border_style();
     void sync_field_styles(tuinator::Style normal, tuinator::Style focused);
     void apply_stylesheet(const tuinator::StyleResolver& styles) override;
@@ -49,6 +51,7 @@ class ChatTextInput : public tuinator::TextInput {
     mutable int caret_blink_ms_ = 0;
     mutable int caret_solid_ms_ = 0;
     std::string model_label_;
+    std::string thinking_label_;
     std::string provider_label_;
     QuickKeyHandler quick_key_handler_;
     PasteInterceptHandler paste_intercept_;

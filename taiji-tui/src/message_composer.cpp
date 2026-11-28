@@ -33,7 +33,8 @@ void replace_agent_mode_chip(std::vector<ComposerChip>& chips, ComposerChip chip
 
 MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuinator::Style style,
                                  tuinator::Style focused_style, tuinator::Theme theme)
-    : palette_(theme), theme_picker_(theme), actor_picker_(theme), model_picker_(theme), theme_(std::move(theme)) {
+    : palette_(theme), theme_picker_(theme), actor_picker_(theme), model_picker_(theme), thinking_picker_(theme),
+      theme_(std::move(theme)) {
     set_test_id(taiji::ui::test_id::kComposerRoot);
     palette_.set_test_id(taiji::ui::test_id::kComposerPalette);
     default_input_placeholder_ = input_options.placeholder;
@@ -52,6 +53,10 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
         }
         if (model_picker_.is_open()) {
             confirm_model_picker_selection();
+            return;
+        }
+        if (thinking_picker_.is_open()) {
+            confirm_thinking_picker_selection();
             return;
         }
         if (palette_.is_open()) {
@@ -141,6 +146,12 @@ void MessageComposer::notify_input_changed(const std::string& value) {
         mark_dirty();
         return;
     }
+    if (thinking_picker_.is_open()) {
+        thinking_picker_.set_filter(value);
+        mark_layout_dirty();
+        mark_dirty();
+        return;
+    }
     if (actor_picker_.is_open()) {
         if (palette_.is_open()) {
             palette_.close();
@@ -166,7 +177,7 @@ void MessageComposer::notify_input_changed(const std::string& value) {
 }
 
 void MessageComposer::refresh_locale_strings() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     const std::string ph = ui_tr("common", "composer.placeholder");
@@ -208,6 +219,8 @@ tuinator::Size MessageComposer::preferred_size() const {
         h += std::min(theme_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (model_picker_.is_open()) {
         h += std::min(model_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
+    } else if (thinking_picker_.is_open()) {
+        h += std::min(thinking_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (actor_picker_.is_open()) {
         h += std::min(actor_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (palette_.is_open()) {
@@ -236,6 +249,8 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         overlay_h = theme_picker_.preferred_size(stream.width).height;
     } else if (model_picker_.is_open()) {
         overlay_h = model_picker_.preferred_size(stream.width).height;
+    } else if (thinking_picker_.is_open()) {
+        overlay_h = thinking_picker_.preferred_size(stream.width).height;
     } else if (actor_picker_.is_open()) {
         overlay_h = actor_picker_.preferred_size(stream.width).height;
     } else if (palette_.is_open()) {
@@ -254,6 +269,7 @@ void MessageComposer::layout(tuinator::Rect bounds) {
     theme_picker_bounds_ = {};
     actor_picker_bounds_ = {};
     model_picker_bounds_ = {};
+    thinking_picker_bounds_ = {};
     if (theme_picker_.is_open() && overlay_slot_h > 0) {
         theme_picker_bounds_ = {stream.x, overlay_y, stream.width, overlay_slot_h};
         theme_picker_.layout(theme_picker_bounds_);
@@ -271,6 +287,12 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         model_picker_.layout(model_picker_bounds_);
     } else {
         model_picker_.layout({0, 0, 0, 0});
+    }
+    if (thinking_picker_.is_open() && overlay_slot_h > 0) {
+        thinking_picker_bounds_ = {stream.x, overlay_y, stream.width, overlay_slot_h};
+        thinking_picker_.layout(thinking_picker_bounds_);
+    } else {
+        thinking_picker_.layout({0, 0, 0, 0});
     }
     if (palette_.is_open() && !actor_picker_.is_open() && overlay_slot_h > 0) {
         palette_.layout({stream.x, overlay_y, stream.width, overlay_slot_h});
@@ -371,6 +393,10 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
         paint_in_bounds(model_picker_bounds_,
                         [&](tuinator::PaintContext& child_ctx) { model_picker_.paint(child_ctx); });
     }
+    if (thinking_picker_.is_open()) {
+        paint_in_bounds(thinking_picker_bounds_,
+                        [&](tuinator::PaintContext& child_ctx) { thinking_picker_.paint(child_ctx); });
+    }
     if (actor_picker_.is_open()) {
         paint_in_bounds(actor_picker_bounds_,
                         [&](tuinator::PaintContext& child_ctx) { actor_picker_.paint(child_ctx); });
@@ -422,7 +448,7 @@ bool MessageComposer::route_theme_picker_key(const tuinator::KeyPress& key) {
     if (!theme_picker_.is_open()) {
         return false;
     }
-    if (key.key == tuinator::Key::Escape) {
+    if (key.key == tuinator::Key::Escape || ui_keybinding_matches(theme_picker_shortcut_, key)) {
         close_theme_picker(false);
         return true;
     }
@@ -494,7 +520,7 @@ void MessageComposer::set_vim_key_intercept(VimKeyIntercept handler) {
 }
 
 void MessageComposer::sync_palette_key_intercept() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     if (palette_.is_open()) {
@@ -555,6 +581,26 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
                 if (model_picker_.hit_test_row(picker_local, visible_row)) {
                     model_picker_.select_visible_row(visible_row);
                     confirm_model_picker_selection();
+                    return true;
+                }
+            }
+        }
+    }
+    if (thinking_picker_.is_open()) {
+        if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+            if (route_thinking_picker_key(*key)) {
+                mark_dirty();
+                return true;
+            }
+        }
+        if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+            if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release) {
+                int visible_row = -1;
+                const tuinator::Point picker_local{mouse->position.x - thinking_picker_bounds_.x,
+                                                   mouse->position.y - thinking_picker_bounds_.y};
+                if (thinking_picker_.hit_test_row(picker_local, visible_row)) {
+                    thinking_picker_.select_visible_row(visible_row);
+                    confirm_thinking_picker_selection();
                     return true;
                 }
             }
@@ -663,7 +709,7 @@ tuinator::Widget* MessageComposer::hit_test_focusable(tuinator::Point point) {
     if (palette_.is_open()) {
         return this;
     }
-    if ((theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open()) && input_ != nullptr) {
+    if ((theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) && input_ != nullptr) {
         return input_->hit_test_focusable(point);
     }
     if (input_ != nullptr) {
@@ -850,7 +896,7 @@ bool MessageComposer::route_actor_picker_key(const tuinator::KeyPress& key) {
 }
 
 void MessageComposer::sync_actor_mention_from_input() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     const std::string& value = input_->value();
@@ -918,11 +964,12 @@ void MessageComposer::sync_trigger_from_input() {
     }
     if (value[0] == '/') {
         close_actor_picker();
-        std::string filter = value.substr(1);
-        if (!palette_.is_open()) {
-            open_palette_with_trigger(filter);
-        } else {
-            palette_.set_filter(filter);
+        if (palette_.is_open()) {
+            palette_.close();
+            if (on_palette_open_changed_) {
+                on_palette_open_changed_(false);
+            }
+            mark_layout_dirty();
         }
         return;
     }
@@ -937,7 +984,7 @@ void MessageComposer::sync_trigger_from_input() {
 }
 
 void MessageComposer::open_palette_with_trigger(const std::string& filter) {
-    if (theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open()) {
+    if (theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     close_actor_picker();
@@ -1227,7 +1274,8 @@ void MessageComposer::remove_chip_at(std::size_t index) {
 
 void MessageComposer::open_model_picker(std::vector<ComposerFuzzyPickerItem> items,
                                         const std::string& active_model_id) {
-    if (model_picker_.is_open() || theme_picker_.is_open() || palette_.is_open() || input_ == nullptr) {
+    if (model_picker_.is_open() || theme_picker_.is_open() || thinking_picker_.is_open() || palette_.is_open() ||
+        input_ == nullptr) {
         return;
     }
     close_actor_picker();
@@ -1268,7 +1316,7 @@ bool MessageComposer::route_model_picker_key(const tuinator::KeyPress& key) {
     if (!model_picker_.is_open()) {
         return false;
     }
-    if (key.key == tuinator::Key::Escape) {
+    if (key.key == tuinator::Key::Escape || ui_keybinding_matches("Ctrl+M", key)) {
         close_model_picker(false);
         return true;
     }
@@ -1304,7 +1352,8 @@ bool MessageComposer::route_model_picker_key(const tuinator::KeyPress& key) {
 }
 
 bool MessageComposer::insert_picker_query_key(const tuinator::KeyPress& key) {
-    if (input_ == nullptr || (!model_picker_.is_open() && !theme_picker_.is_open())) {
+    if (input_ == nullptr ||
+        (!model_picker_.is_open() && !theme_picker_.is_open() && !thinking_picker_.is_open())) {
         return false;
     }
     if (key.ctrl || key.alt || key.character == '\0') {
@@ -1346,8 +1395,113 @@ void MessageComposer::confirm_model_picker_selection() {
     }
 }
 
+void MessageComposer::set_on_thinking_picked(std::function<void(const std::string& level)> handler) {
+    on_thinking_picked_ = std::move(handler);
+}
+
+void MessageComposer::open_thinking_picker(std::vector<ComposerFuzzyPickerItem> items, const std::string& active_level) {
+    if (thinking_picker_.is_open() || theme_picker_.is_open() || model_picker_.is_open() || palette_.is_open() ||
+        input_ == nullptr) {
+        return;
+    }
+    close_actor_picker();
+    stashed_input_ = input_->value();
+    stashed_model_label_ = input_->model_label();
+    stashed_provider_label_ = input_->provider_label();
+    input_->set_composer_intercept_key(
+        [this](const tuinator::KeyPress& key) { return route_thinking_picker_key(key); });
+    thinking_picker_.open(std::move(items), active_level);
+    input_->set_value("");
+    input_bounds_ = {};
+    if (on_palette_open_changed_) {
+        on_palette_open_changed_(true);
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void MessageComposer::close_thinking_picker(bool commit) {
+    if (!thinking_picker_.is_open()) {
+        return;
+    }
+    thinking_picker_.close();
+    restore_stashed_input(!commit);
+    if (input_ != nullptr) {
+        layout_input_height_ = std::max(3, input_->preferred_size().height);
+        input_->sync_frame_border_style();
+    }
+    if (on_palette_open_changed_) {
+        on_palette_open_changed_(false);
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+bool MessageComposer::route_thinking_picker_key(const tuinator::KeyPress& key) {
+    if (!thinking_picker_.is_open()) {
+        return false;
+    }
+    if (key.key == tuinator::Key::Escape || ui_keybinding_matches("Ctrl+R", key)) {
+        close_thinking_picker(false);
+        return true;
+    }
+    if (ui_key_theme_picker_list_prev(key)) {
+        thinking_picker_.move_selection(-1);
+        return true;
+    }
+    if (ui_key_theme_picker_list_next(key)) {
+        thinking_picker_.move_selection(1);
+        return true;
+    }
+    if (key.key == tuinator::Key::PageUp) {
+        thinking_picker_.move_page(-5);
+        return true;
+    }
+    if (key.key == tuinator::Key::PageDown) {
+        thinking_picker_.move_page(5);
+        return true;
+    }
+    if (key.key == tuinator::Key::Home) {
+        thinking_picker_.jump_selection(false);
+        return true;
+    }
+    if (key.key == tuinator::Key::End) {
+        thinking_picker_.jump_selection(true);
+        return true;
+    }
+    if (key.key == tuinator::Key::Enter) {
+        confirm_thinking_picker_selection();
+        return true;
+    }
+    return false;
+}
+
+void MessageComposer::confirm_thinking_picker_selection() {
+    if (!thinking_picker_.is_open()) {
+        return;
+    }
+    const std::string id = thinking_picker_.selected_id();
+    const std::string label = thinking_picker_.selected_label();
+    thinking_picker_.commit_selection();
+    close_thinking_picker(true);
+    if (on_thinking_picked_ && !id.empty()) {
+        on_thinking_picked_(id);
+    }
+    if (input_ != nullptr && !label.empty()) {
+        input_->set_thinking_mode(label);
+    }
+}
+
+void MessageComposer::set_theme_picker_shortcut(std::string shortcut) {
+    if (shortcut.empty()) {
+        shortcut = ui_keybinding_default_open_theme_picker();
+    }
+    theme_picker_shortcut_ = std::move(shortcut);
+}
+
 void MessageComposer::open_theme_picker(const std::string& active_theme_id) {
-    if (theme_picker_.is_open() || palette_.is_open() || model_picker_.is_open() || input_ == nullptr) {
+    if (theme_picker_.is_open() || palette_.is_open() || model_picker_.is_open() || thinking_picker_.is_open() ||
+        input_ == nullptr) {
         return;
     }
     close_actor_picker();

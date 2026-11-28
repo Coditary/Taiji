@@ -23,36 +23,56 @@ func Display(ref string) string {
 	return ref
 }
 
+func isLlamaStorageRef(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	return strings.HasPrefix(ref, "ollama/") || strings.HasSuffix(strings.ToLower(ref), ".gguf")
+}
+
 // Expand maps a user-facing model name back to a Wuji llama model ref when possible.
+// A bare picker label is not a file name. When the same label also exists as
+// ollama/<name>.gguf, that storage ref wins so the llama driver can resolve it.
 func Expand(input string, candidates []string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return ""
 	}
+	var exact, byDisplay string
 	for _, c := range candidates {
 		c = strings.TrimSpace(c)
 		if c == "" {
 			continue
 		}
 		if c == input {
-			return c
+			if exact == "" || (isLlamaStorageRef(c) && !isLlamaStorageRef(exact)) {
+				exact = c
+			}
+			continue
 		}
-		if Display(c) == input {
-			return c
+		if Display(c) == input && (byDisplay == "" || (isLlamaStorageRef(c) && !isLlamaStorageRef(byDisplay))) {
+			byDisplay = c
 		}
+	}
+	if isLlamaStorageRef(byDisplay) {
+		return byDisplay
+	}
+	if exact != "" {
+		return exact
+	}
+	if byDisplay != "" {
+		return byDisplay
 	}
 	if !strings.Contains(input, "/") && !strings.HasSuffix(strings.ToLower(input), ".gguf") {
 		try := "ollama/" + input + ".gguf"
 		for _, c := range candidates {
-			if c == try {
-				return c
+			if strings.TrimSpace(c) == try {
+				return try
 			}
 		}
 		if len(candidates) == 0 {
 			return try
 		}
 		for _, c := range candidates {
-			if strings.HasPrefix(c, "ollama/") {
+			if strings.HasPrefix(strings.TrimSpace(c), "ollama/") {
 				return try
 			}
 		}

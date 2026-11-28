@@ -215,7 +215,9 @@ class ChatApp {
     void trigger_empty_quick_action(int index);
     void refresh_status_footer();
     void refresh_input_model_info();
+    void sync_thinking_level();
     void open_model_picker();
+    void open_thinking_picker();
     void refresh_mcp_sidebar();
     void refresh_skills_sidebar();
     void refresh_decisions_sidebar();
@@ -290,6 +292,9 @@ class ChatApp {
 
     tuinator::VBox* chat_log_ = nullptr;
     std::string chat_model_label_;
+    std::string chat_thinking_mode_;
+    std::string thinking_choice_;
+    std::string thinking_choice_model_;
     tuinator::ScrollView* chat_scroll_ = nullptr;
     tuinator::Widget* main_column_ = nullptr;
     SessionSidebar* session_nav_ = nullptr;

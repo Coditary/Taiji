@@ -46,6 +46,15 @@ void ChatTextInput::sync_frame_border_style() {
     mark_dirty();
 }
 
+void ChatTextInput::set_thinking_mode(std::string mode) {
+    if (thinking_label_ == mode) {
+        return;
+    }
+    thinking_label_ = std::move(mode);
+    mark_layout_dirty();
+    mark_dirty();
+}
+
 void ChatTextInput::set_model_info(std::string model, std::string provider) {
     if (model_label_ == model && provider_label_ == provider) {
         return;
@@ -67,6 +76,10 @@ tuinator::Size ChatTextInput::preferred_size() const {
         return size;
     }
     std::string border = std::string(kNfModel) + " " + model_label_;
+    if (!thinking_label_.empty()) {
+        border += "  ";
+        border += thinking_label_;
+    }
     if (!provider_label_.empty()) {
         border += "  ";
         border += provider_label_;
@@ -201,9 +214,12 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
     tuinator::Style provider_style = border_style;
     provider_style.bold = false;
     provider_style.foreground_rgb = ui_secondary_text();
+    tuinator::Style thinking_style = provider_style;
+    thinking_style.foreground_rgb = ui_accent();
 
     const std::string icon_text = std::string(kNfModel) + " ";
     const std::string model_text = model_label_;
+    const std::string thinking_text = thinking_label_;
     const std::string provider_text = provider_label_;
     const std::string rule = ui_corners_framed() ? ui_frame_border_glyphs().horizontal : std::string(1, '-');
     const int rule_w = std::max(1, tuinator::text_display_width(rule));
@@ -214,10 +230,12 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
         label_budget = std::min(label_budget, erase_reserve);
     }
 
-    const std::string provider_gap = provider_text.empty() ? "" : "  ";
+    const std::string meta_gap = "  ";
+    const int thinking_w =
+        thinking_text.empty() ? 0 : tuinator::text_display_width(meta_gap + thinking_text);
     const int provider_w =
-        provider_text.empty() ? 0 : tuinator::text_display_width(provider_gap + provider_text);
-    int model_budget = std::max(0, label_budget - provider_w);
+        provider_text.empty() ? 0 : tuinator::text_display_width(meta_gap + provider_text);
+    int model_budget = std::max(0, label_budget - thinking_w - provider_w);
 
     if (label_budget > 0) {
         tuinator::Style erase = border_style;
@@ -243,16 +261,24 @@ void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
         remaining -= model_w;
     }
 
-    const int tail = std::max(0, label_start + label_budget - x);
-    if (provider_w > 0 && tail >= provider_w) {
-        ctx.canvas.draw_text({x, 0}, provider_gap, provider_style);
-        x += tuinator::text_display_width(provider_gap);
-        const int provider_room = std::max(0, label_start + label_budget - x);
-        const std::size_t provider_bytes = tuinator::text_byte_length_for_width(provider_text, provider_room);
-        const std::string provider_draw = provider_text.substr(0, provider_bytes);
-        ctx.canvas.draw_text({x, 0}, provider_draw, provider_style);
-        x += tuinator::text_display_width(provider_draw);
-    }
+    auto draw_meta = [&](const std::string& text, int reserved, const tuinator::Style& style) {
+        if (text.empty() || reserved <= 0) {
+            return;
+        }
+        const int tail = std::max(0, label_start + label_budget - x);
+        if (tail < reserved) {
+            return;
+        }
+        ctx.canvas.draw_text({x, 0}, meta_gap, style);
+        x += tuinator::text_display_width(meta_gap);
+        const int room = std::max(0, label_start + label_budget - x);
+        const std::size_t bytes = tuinator::text_byte_length_for_width(text, room);
+        const std::string draw = text.substr(0, bytes);
+        ctx.canvas.draw_text({x, 0}, draw, style);
+        x += tuinator::text_display_width(draw);
+    };
+    draw_meta(thinking_text, thinking_w, thinking_style);
+    draw_meta(provider_text, provider_w, provider_style);
     const int rule_end = label_start + label_budget;
     while (x + rule_w <= rule_end) {
         ctx.canvas.draw_text({x, 0}, rule, border_style);

@@ -92,7 +92,7 @@ func isTransientWujiErr(err error) bool {
 		strings.Contains(msg, "transport:")
 }
 
-func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*CompletionResponse, error) {
+func (p *wujiProvider) textRequestBody(req CompletionRequest) map[string]any {
 	messages := req.Messages
 	if len(req.Tools) > 0 {
 		messages = fromChatformatMessages(chatformat.SanitizeMessages(toChatformatMessages(messages)))
@@ -110,6 +110,9 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 		"max_tokens":  firstPositive(req.MaxTokens, p.maxTokens),
 		"temperature": temperature,
 		"stream":      req.OnDelta != nil,
+	}
+	if think := strings.TrimSpace(req.Think); think != "" {
+		reqBody["think"] = think
 	}
 	if req.ContextWindow > 0 {
 		reqBody["context_window"] = req.ContextWindow
@@ -148,6 +151,11 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 		}
 		reqBody["loras"] = loras
 	}
+	return reqBody
+}
+
+func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*CompletionResponse, error) {
+	reqBody := p.textRequestBody(req)
 	payload := map[string]any{
 		"driver_id": p.driverID,
 		"request":   reqBody,

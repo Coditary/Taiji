@@ -211,6 +211,7 @@ func buildCompletionRequest(
 		Tools:         tools,
 		ContextWindow: contextWindow,
 		ToolChoice:    toolChoice,
+		Think:         strings.TrimSpace(req.Think),
 		OnDelta:       onDelta,
 		OnThinkDelta:  onThinkDelta,
 	}

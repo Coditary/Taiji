@@ -40,6 +40,7 @@ INSTALL_TUI_BETA := $(INSTALL_BETA_DIR)/taiji-tui
 
 .PHONY: all build rebuild build-taiji build-tui build-tui-tests ensure-wuji-driver clean run tui
 .PHONY: test-tui test-tui-system test-mutate-go test-cover-go test-docker-build-no-wuji install uninstall help
+.PHONY: install-wuji uninstall-wuji
 
 all: build
 
@@ -49,6 +50,8 @@ help:
 	@echo "  make run      Build and start taiji-tui"
 	@echo "  make install    Install taiji + taiji-tui to ~/.local/opt/taiji, ~/.local/opt/beta-bin, ~/.local/bin"
 	@echo "  make uninstall  Remove install from ~/.local/opt/taiji"
+	@echo "  make install-wuji    Install wuji-core and its drivers to ~/.local/opt/wuji, ~/.local/opt/beta-bin, ~/.local/bin"
+	@echo "  make uninstall-wuji  Remove that wuji install"
 	@echo "  make build            Build Taiji CLI + TUI"
 	@echo "  make rebuild          clean + build"
 	@echo "  make clean            Remove build artifacts"
@@ -131,3 +134,9 @@ uninstall:
 	@rmdir "$(INSTALL_DIR)" 2>/dev/null || true
 	@rmdir "$(INSTALL_BETA_DIR)" 2>/dev/null || true
 	@echo "Removed install from $(INSTALL_DIR), $(INSTALL_BIN_DIR), and $(INSTALL_BETA_DIR)"
+
+install-wuji:
+	$(MAKE) -C $(ROOT)/wuji-core install
+
+uninstall-wuji:
+	$(MAKE) -C $(ROOT)/wuji-core uninstall

@@ -19,6 +19,12 @@
     "filter_placeholder": "Modelle filtern...",
     "no_matches": "(keine Modelle für diesen Provider)"
   },
+  "thinking_picker": {
+    "title": "Thinking",
+    "filter_placeholder": "Thinking-Stufen filtern...",
+    "no_matches": "(keine Thinking-Stufen für dieses Modell)",
+    "unavailable": "Dieses Modell hat keine Thinking-Stufen"
+  },
   "theme_picker": {
     "title": "Farbthemen",
     "filter_placeholder": "Farbthemen filtern...",

@@ -158,6 +158,7 @@ func runPlanPass(
 	var streamed strings.Builder
 	resp, err := p.Complete(ctx, provider.CompletionRequest{
 		Messages: planMessages,
+		Think:    strings.TrimSpace(req.Think),
 		OnDelta: func(delta string) error {
 			streamed.WriteString(delta)
 			if metrics != nil && strings.TrimSpace(delta) != "" {

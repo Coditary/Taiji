@@ -339,6 +339,7 @@ class SettingsModal : public tuinator::Widget {
     bool model_context_limit_fixed() const;
     void sync_context_from_catalog();
     std::string stt_driver_display() const;
+    std::string model_value_with_thinking(const std::string& model) const;
     void open_model_detail(const std::string& model_id);
     void paint_model_detail_overlay(tuinator::Canvas& clipped, const PanelRect& panel) const;
     bool handle_model_detail_event(const tuinator::Event& event);
@@ -352,6 +353,8 @@ class SettingsModal : public tuinator::Widget {
     std::string fuzzy_query_;
     int fuzzy_cursor_ = 0;
     int fuzzy_list_scroll_ = 0;
+    mutable std::string cached_thinking_model_;
+    mutable std::string cached_thinking_mode_;
     bool model_detail_open_ = false;
     std::vector<std::string> model_detail_lines_;
     int model_detail_scroll_ = 0;

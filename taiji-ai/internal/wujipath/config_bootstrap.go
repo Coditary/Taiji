@@ -18,12 +18,12 @@ type wujiDriversConfig struct {
 }
 
 type wujiLlamaConfig struct {
-	UseOllamaAPI  *bool  `yaml:"use_ollama_api,omitempty"`
-	OllamaThink   *bool  `yaml:"ollama_think,omitempty"`
-	OllamaAPI     string `yaml:"ollama_api,omitempty"`
-	ModelsDir     string `yaml:"models_dir,omitempty"`
-	DriverBin     string `yaml:"driver_bin,omitempty"`
-	AutoStartDriver *bool `yaml:"auto_start_driver,omitempty"`
+	UseOllamaAPI    *bool  `yaml:"use_ollama_api,omitempty"`
+	OllamaThink     *bool  `yaml:"ollama_think,omitempty"`
+	OllamaAPI       string `yaml:"ollama_api,omitempty"`
+	ModelsDir       string `yaml:"models_dir,omitempty"`
+	DriverBin       string `yaml:"driver_bin,omitempty"`
+	AutoStartDriver *bool  `yaml:"auto_start_driver,omitempty"`
 }
 
 // EnsureWujiConfig creates ~/.wuji/config.yaml with Ollama-friendly llama driver defaults.
@@ -98,6 +98,31 @@ func EnsureWujiConfig(root string) error {
 		return err
 	}
 	return nil
+}
+
+// LlamaOllamaAPI is the local model endpoint from ~/.wuji/config.yaml.
+// An empty result means the llama driver is not using that endpoint.
+func LlamaOllamaAPI() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".wuji", "config.yaml"))
+	if err != nil {
+		return ""
+	}
+	var cfg wujiFileConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil || cfg.Drivers.Llama == nil {
+		return ""
+	}
+	llama := cfg.Drivers.Llama
+	if llama.UseOllamaAPI != nil && !*llama.UseOllamaAPI {
+		return ""
+	}
+	if strings.TrimSpace(llama.OllamaAPI) == "" {
+		return "http://127.0.0.1:11434"
+	}
+	return strings.TrimSpace(llama.OllamaAPI)
 }
 
 func discoverLlamaModelsDir() string {

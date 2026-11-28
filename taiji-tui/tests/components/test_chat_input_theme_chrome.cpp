@@ -6,8 +6,26 @@
 #include "support/test_harness.hpp"
 #include "ui_theme.hpp"
 
+#include <optional>
 #include <sstream>
 #include <string>
+
+std::optional<tuinator::Rgb> foreground_of(const tuinator::MemoryTerminalBackend& backend, const std::string& word) {
+    const auto& rows = backend.cells();
+    for (const auto& row : rows) {
+        std::string text;
+        text.reserve(row.size());
+        for (const auto& cell : row) {
+            text.push_back(cell.ch);
+        }
+        const auto at = text.find(word);
+        if (at == std::string::npos || at >= row.size()) {
+            continue;
+        }
+        return row[at].style.foreground_rgb;
+    }
+    return std::nullopt;
+}
 
 namespace {
 
@@ -154,6 +172,121 @@ TAIJI_TUI_TEST(provider_sits_beside_model_and_rule_fills_the_rest) {
         }
     }
     TAIJI_TUI_CHECK(rules >= 8);
+}
+
+/// The model's thinking mode is painted on the frame, after the name and before the provider.
+TAIJI_TUI_TEST(thinking_mode_sits_beside_model_name) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    tuinator::TextInputOptions options = framed_prompt_options();
+    options.min_width = 80;
+    tuinator::Style field = ui_composer_input_style();
+    auto owned = std::make_unique<ChatTextInput>(options, field, field);
+    ChatTextInput* input = owned.get();
+    input->set_model_info("gemma4_e2b", "Llama Local");
+    input->set_thinking_mode("off");
+    input->sync_frame_border_style();
+
+    tuinator::testing::AppDriver driver({90, 8}, std::move(owned));
+    driver.present();
+    const std::string screen = driver.snapshot_text();
+    restore_process_theme();
+
+    const auto row_end = screen.find('\n');
+    const std::string top = screen.substr(0, row_end == std::string::npos ? screen.size() : row_end);
+    const auto model_at = top.find("gemma4_e2b");
+    const auto mode_at = top.find("off");
+    const auto provider_at = top.find("Llama Local");
+    TAIJI_TUI_CHECK(model_at != std::string::npos);
+    TAIJI_TUI_CHECK(mode_at != std::string::npos);
+    TAIJI_TUI_CHECK(provider_at != std::string::npos);
+    TAIJI_TUI_CHECK(mode_at > model_at);
+    TAIJI_TUI_CHECK(provider_at > mode_at);
+}
+
+/// The thinking level uses the theme accent, distinct from the model name and the provider.
+TAIJI_TUI_TEST(thinking_mode_medium_uses_accent_color) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    tuinator::TextInputOptions options = framed_prompt_options();
+    options.min_width = 80;
+    tuinator::Style field = ui_composer_input_style();
+    auto owned = std::make_unique<ChatTextInput>(options, field, field);
+    ChatTextInput* input = owned.get();
+    input->set_model_info("qwen3.8_27b", "Llama Local");
+    input->set_thinking_mode("medium");
+    input->sync_frame_border_style();
+
+    tuinator::testing::AppDriver driver({90, 8}, std::move(owned));
+    driver.present();
+    const std::optional<tuinator::Rgb> mode = foreground_of(driver.backend(), "medium");
+    const std::optional<tuinator::Rgb> provider = foreground_of(driver.backend(), "Llama");
+    const tuinator::Rgb accent = ui_accent();
+    const tuinator::Rgb secondary = ui_secondary_text();
+    restore_process_theme();
+
+    TAIJI_TUI_CHECK(mode.has_value());
+    TAIJI_TUI_CHECK(provider.has_value());
+    TAIJI_TUI_CHECK(*mode == accent);
+    TAIJI_TUI_CHECK(*provider == secondary);
+    TAIJI_TUI_CHECK(*mode != *provider);
+}
+
+/// A second level keeps the same accent, so the color is not tied to the word medium.
+TAIJI_TUI_TEST(thinking_mode_off_uses_the_same_accent) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    tuinator::TextInputOptions options = framed_prompt_options();
+    options.min_width = 80;
+    tuinator::Style field = ui_composer_input_style();
+    auto owned = std::make_unique<ChatTextInput>(options, field, field);
+    ChatTextInput* input = owned.get();
+    input->set_model_info("gemma4_e2b", "Llama Local");
+    input->set_thinking_mode("off");
+    input->sync_frame_border_style();
+
+    tuinator::testing::AppDriver driver({90, 8}, std::move(owned));
+    driver.present();
+    const std::optional<tuinator::Rgb> mode = foreground_of(driver.backend(), "off");
+    const tuinator::Rgb accent = ui_accent();
+    const tuinator::Rgb text = ui_text();
+    restore_process_theme();
+
+    TAIJI_TUI_CHECK(mode.has_value());
+    TAIJI_TUI_CHECK(*mode == accent);
+    TAIJI_TUI_CHECK(*mode != text);
+}
+
+/// A different mode is shown as given, not a fixed label.
+TAIJI_TUI_TEST(thinking_mode_on_sits_beside_a_different_model) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    tuinator::TextInputOptions options = framed_prompt_options();
+    options.min_width = 80;
+    tuinator::Style field = ui_composer_input_style();
+    auto owned = std::make_unique<ChatTextInput>(options, field, field);
+    ChatTextInput* input = owned.get();
+    input->set_model_info("qwen3.8_27b", "Llama Local");
+    input->set_thinking_mode("on");
+    input->sync_frame_border_style();
+
+    tuinator::testing::AppDriver driver({90, 8}, std::move(owned));
+    driver.present();
+    const std::string screen = driver.snapshot_text();
+    restore_process_theme();
+
+    const auto row_end = screen.find('\n');
+    const std::string top = screen.substr(0, row_end == std::string::npos ? screen.size() : row_end);
+    const auto model_at = top.find("qwen3.8_27b");
+    const auto mode_at = top.find("on");
+    TAIJI_TUI_CHECK(model_at != std::string::npos);
+    TAIJI_TUI_CHECK(mode_at != std::string::npos);
+    TAIJI_TUI_CHECK(mode_at > model_at);
+    TAIJI_TUI_CHECK(top.find("off") == std::string::npos);
 }
 
 /// Empty model chrome still stays a framed prompt; theme apply must not collapse it to [brackets].

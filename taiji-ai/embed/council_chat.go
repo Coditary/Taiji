@@ -67,6 +67,7 @@ func (h *runtimeHandle) runCouncilChat(
 		}
 		result, err := agent.Run(ctx, agent.RunRequest{
 			Goal:             runGoal,
+			Think:            h.thinkingLevel(),
 			ProviderID:       providerID,
 			Session:          h.session,
 			Providers:        rt.Providers,

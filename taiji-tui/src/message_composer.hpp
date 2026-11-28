@@ -6,6 +6,7 @@
 #include "composer_palette.hpp"
 #include "composer_actor_picker.hpp"
 #include "composer_model_picker.hpp"
+#include "composer_thinking_picker.hpp"
 #include "composer_theme_picker.hpp"
 #include "composer_workspace.hpp"
 #include "ui_theme.hpp"
@@ -51,23 +52,31 @@ class MessageComposer : public tuinator::Widget {
     void set_on_theme_preview(std::function<void(const std::string& theme_id)> handler);
     void set_on_theme_picked(std::function<void(const std::string& theme_id)> handler);
     void set_on_model_picked(std::function<void(const std::string& model_id)> handler);
+    void set_on_thinking_picked(std::function<void(const std::string& level)> handler);
+    /// Shortcut that opens the theme picker. Pressing it again closes the picker.
+    void set_theme_picker_shortcut(std::string shortcut);
     void set_on_image_preview(std::function<void(const tuinator::TerminalImage&, const std::string& caption)> handler);
 
     void open_theme_picker(const std::string& active_theme_id);
     void close_theme_picker(bool commit);
     void open_model_picker(std::vector<ComposerFuzzyPickerItem> items, const std::string& active_model_id);
     void close_model_picker(bool commit);
+    void open_thinking_picker(std::vector<ComposerFuzzyPickerItem> items, const std::string& active_level);
+    void close_thinking_picker(bool commit);
     bool is_theme_picker_open() const { return theme_picker_.is_open(); }
     bool is_model_picker_open() const { return model_picker_.is_open(); }
+    bool is_thinking_picker_open() const { return thinking_picker_.is_open(); }
     bool is_actor_picker_open() const { return actor_picker_.is_open(); }
     bool is_palette_open() const { return palette_.is_open(); }
     bool is_composer_overlay_open() const {
-        return palette_.is_open() || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open();
+        return palette_.is_open() || theme_picker_.is_open() || actor_picker_.is_open() ||
+               model_picker_.is_open() || thinking_picker_.is_open();
     }
     bool route_palette_key(const tuinator::KeyPress& key);
     /// Theme-picker list navigation (also used from global key preprocess while the overlay is open).
     bool route_theme_picker_key(const tuinator::KeyPress& key);
     bool route_model_picker_key(const tuinator::KeyPress& key);
+    bool route_thinking_picker_key(const tuinator::KeyPress& key);
     /// Letters and backspace edit the prompt query even when the text field is not focused yet.
     bool insert_picker_query_key(const tuinator::KeyPress& key);
     bool route_actor_picker_key(const tuinator::KeyPress& key);
@@ -99,7 +108,8 @@ class MessageComposer : public tuinator::Widget {
     bool has_focused_descendant() const override;
     bool wants_initial_focus() const override { return true; }
     bool captures_keyboard() const override {
-        return palette_.is_open() || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open();
+        return palette_.is_open() || theme_picker_.is_open() || actor_picker_.is_open() ||
+               model_picker_.is_open() || thinking_picker_.is_open();
     }
 
   private:
@@ -128,6 +138,7 @@ class MessageComposer : public tuinator::Widget {
     void close_actor_picker();
     void confirm_actor_picker_selection();
     void confirm_model_picker_selection();
+    void confirm_thinking_picker_selection();
     void confirm_theme_picker_selection();
     void restore_stashed_input(bool restore_model = true);
     std::string read_file_snippet(const std::string& rel_path) const;
@@ -138,6 +149,7 @@ class MessageComposer : public tuinator::Widget {
     ComposerThemePicker theme_picker_;
     ComposerActorPicker actor_picker_;
     ComposerModelPicker model_picker_;
+    ComposerThinkingPicker thinking_picker_;
     std::vector<ComposerChip> chips_;
     std::vector<ComposerImageAttachment> image_attachments_;
     int next_image_id_ = 1;
@@ -152,6 +164,7 @@ class MessageComposer : public tuinator::Widget {
     std::string stashed_provider_label_;
     std::string actor_stash_prefix_;
     std::string theme_revert_id_;
+    std::string theme_picker_shortcut_ = "Ctrl+T";
     std::string default_input_placeholder_;
     VimKeyIntercept vim_key_intercept_;
     MessageComposerHostContext ctx_cache_;
@@ -166,7 +179,9 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect theme_picker_bounds_{};
     tuinator::Rect actor_picker_bounds_{};
     tuinator::Rect model_picker_bounds_{};
+    tuinator::Rect thinking_picker_bounds_{};
     std::function<void(const std::string&)> on_model_picked_;
+    std::function<void(const std::string&)> on_thinking_picked_;
     std::size_t actor_mention_at_ = std::string::npos;
     int layout_input_height_ = 3;
 

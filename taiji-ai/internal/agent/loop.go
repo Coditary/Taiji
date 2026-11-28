@@ -29,6 +29,8 @@ import (
 // RunRequest configures a single agent run.
 type RunRequest struct {
 	Goal string
+	// Think is the user-selected thinking level for this run. Empty keeps the driver default.
+	Think string
 	// DisplayGoal is the raw composer text (may include @-mentions); persisted for the TUI.
 	DisplayGoal        string
 	ProviderID         string

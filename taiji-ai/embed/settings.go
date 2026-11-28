@@ -939,9 +939,13 @@ func setActiveSessionModel(h *runtimeHandle, model string) error {
 	if display == "" {
 		return fmt.Errorf("unknown model")
 	}
+	previous := strings.TrimSpace(h.session.State.Settings.Model)
 	st := h.session.State.Settings
 	st.Model = display
 	h.session.State.Settings = st
+	if previous != display {
+		h.setThinkingLevel("")
+	}
 	syncProviderModelFromSessionSettings(h.cfg, providerID, &h.session.State.Settings)
 	modelDefault := ""
 	if pc, ok := h.cfg.Providers[providerID]; ok {

@@ -80,20 +80,22 @@ import (
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/events"
 	"github.com/coditary/taiji/internal/modelref"
+	"github.com/coditary/taiji/internal/modelthink"
+	"github.com/coditary/taiji/internal/packs"
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
-	"github.com/coditary/taiji/internal/packs"
 	"github.com/coditary/taiji/internal/skills"
 	"github.com/coditary/taiji/internal/tools/builtin"
+	"github.com/coditary/taiji/internal/wujipath"
 )
 
 type runtimeHandle struct {
-	rt        *runtime.Runtime
-	rtMu      sync.RWMutex
-	rtReady   bool
-	rtInitErr error
+	rt         *runtime.Runtime
+	rtMu       sync.RWMutex
+	rtReady    bool
+	rtInitErr  error
 	rtInitDone chan struct{}
 
 	cfg       *taijicfg.Config
@@ -108,10 +110,30 @@ type runtimeHandle struct {
 	onEvent         C.taiji_event_cb
 	onEventUser     unsafe.Pointer
 
-	sttMu            sync.Mutex
-	sttStreamCancel  context.CancelFunc
-	sttStreamDone    chan struct{}
-	sttAccum         string
+	sttMu           sync.Mutex
+	sttStreamCancel context.CancelFunc
+	sttStreamDone   chan struct{}
+	sttAccum        string
+
+	thinkLevel string
+}
+
+func (h *runtimeHandle) thinkingLevel() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.thinkLevel
+}
+
+func (h *runtimeHandle) setThinkingLevel(level string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.thinkLevel = strings.TrimSpace(level)
+	h.mu.Unlock()
 }
 
 var (
@@ -492,6 +514,7 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	} else {
 		result, err = agent.Run(ctx, agent.RunRequest{
 			Goal:             runGoal,
+			Think:            h.thinkingLevel(),
 			DisplayGoal:      goalText,
 			ProviderID:       providerID,
 			Session:          h.session,
@@ -722,6 +745,43 @@ func taiji_session_set_model(handle C.uint64_t, model *C.char) C.int {
 		return 0
 	}
 	return 1
+}
+
+//export taiji_set_thinking_level
+func taiji_set_thinking_level(handle C.uint64_t, level *C.char) {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return
+	}
+	h.setThinkingLevel(C.GoString(level))
+}
+
+//export taiji_model_thinking_mode
+func taiji_model_thinking_mode(model *C.char) *C.char {
+	dir := wujipath.LlamaModelsDir()
+	name := C.GoString(model)
+	return C.CString(modelthink.ActiveMode(dir, name, func(tag string) string {
+		return modelthink.FetchThinkingLabel(wujipath.LlamaOllamaAPI(), tag)
+	}))
+}
+
+//export taiji_model_thinking_levels
+func taiji_model_thinking_levels(model *C.char) *C.char {
+	dir := wujipath.LlamaModelsDir()
+	name := C.GoString(model)
+	values := modelthink.ThinkingValues(dir, name, func(tag string) []string {
+		return modelthink.FetchThinkingValues(wujipath.LlamaOllamaAPI(), tag)
+	})
+	if values == nil {
+		values = []string{}
+	}
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(raw))
 }
 
 //export taiji_model_name

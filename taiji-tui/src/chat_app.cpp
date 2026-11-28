@@ -516,6 +516,32 @@ std::string json_unescape(const std::string& value) {
     return out;
 }
 
+std::vector<std::string> json_string_array(const std::string& json) {
+    std::vector<std::string> values;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        if (json[i] != '"') {
+            continue;
+        }
+        std::string raw;
+        ++i;
+        while (i < json.size()) {
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                raw.push_back('\\');
+                raw.push_back(json[++i]);
+                ++i;
+                continue;
+            }
+            if (json[i] == '"') {
+                break;
+            }
+            raw.push_back(json[i]);
+            ++i;
+        }
+        values.push_back(json_unescape(raw));
+    }
+    return values;
+}
+
 std::string json_extract_string(const std::string& json, const std::string& key) {
     const std::string needle = "\"" + key + "\":";
     const std::size_t pos = json.find(needle);
@@ -1007,6 +1033,7 @@ void ChatApp::set_root() {
     auto message_composer =
         std::make_unique<MessageComposer>(input_options, input_style_, input_focused_style_, theme_);
     message_composer_ = message_composer.get();
+    message_composer_->set_theme_picker_shortcut(key_open_theme_picker_);
     input_ = message_composer_->text_input();
     input_->set_on_change([this](const std::string& value) {
         if (message_composer_ != nullptr) {
@@ -1049,6 +1076,27 @@ void ChatApp::set_root() {
         }
         if (context_panel_ != nullptr) {
             context_panel_->set_model_label(chat_model_label_);
+            context_panel_->set_thinking_mode(chat_thinking_mode_);
+        }
+        app_.repaint_all();
+    });
+    message_composer_->set_on_thinking_picked([this](const std::string& level) {
+        if (level.empty() || taiji_handle_ == 0) {
+            return;
+        }
+        char* model = taiji_model_name(taiji_handle_);
+        thinking_choice_model_ = model != nullptr ? model : "";
+        if (model != nullptr) {
+            std::free(model);
+        }
+        thinking_choice_ = level;
+        chat_thinking_mode_ = level;
+        sync_thinking_level();
+        if (input_ != nullptr) {
+            input_->set_thinking_mode(level);
+        }
+        if (context_panel_ != nullptr) {
+            context_panel_->set_thinking_mode(level);
         }
         app_.repaint_all();
     });
@@ -1172,6 +1220,17 @@ void ChatApp::set_root() {
             }
             return false;
         }
+        const bool thinking_picker_open =
+            message_composer_ != nullptr && message_composer_->is_thinking_picker_open();
+        if (thinking_picker_open) {
+            if (message_composer_->route_thinking_picker_key(*key) ||
+                message_composer_->insert_picker_query_key(*key)) {
+                message_composer_->mark_dirty();
+                app_.repaint_all();
+                return true;
+            }
+            return false;
+        }
         const bool theme_picker_open =
             message_composer_ != nullptr && message_composer_->is_theme_picker_open();
         if (theme_picker_open) {
@@ -1235,6 +1294,10 @@ void ChatApp::set_root() {
         }
         if (ui_keybinding_matches("Ctrl+M", *key)) {
             open_model_picker();
+            return true;
+        }
+        if (ui_keybinding_matches("Ctrl+R", *key)) {
+            open_thinking_picker();
             return true;
         }
         if (ui_keybinding_matches(key_open_theme_picker_, *key)) {
@@ -2047,6 +2110,9 @@ void ChatApp::refresh_appearance_prefs() {
         theme_picker_key = ui_keybinding_default_open_theme_picker();
     }
     key_open_theme_picker_ = std::move(theme_picker_key);
+    if (message_composer_ != nullptr) {
+        message_composer_->set_theme_picker_shortcut(key_open_theme_picker_);
+    }
     apply_navigation_prefs(json_extract_string(json, "keybinding_style"), json_extract_string(json, "vim_escape_sequence"),
                            json_extract_string(json, "leader_key"));
     {
@@ -2566,6 +2632,55 @@ void ChatApp::open_model_picker() {
     focus_input();
 }
 
+void ChatApp::open_thinking_picker() {
+    if (message_composer_ == nullptr || taiji_handle_ == 0 || message_composer_->is_composer_overlay_open()) {
+        return;
+    }
+    char* model = taiji_model_name(taiji_handle_);
+    const std::string model_text = model != nullptr ? model : "";
+    if (model != nullptr) {
+        std::free(model);
+    }
+    std::vector<ComposerFuzzyPickerItem> items;
+    if (!model_text.empty()) {
+        char* raw = taiji_model_thinking_levels(const_cast<char*>(model_text.c_str()));
+        if (raw != nullptr) {
+            const std::vector<std::string> levels = json_string_array(raw);
+            std::free(raw);
+            items.reserve(levels.size());
+            for (const std::string& level : levels) {
+                if (level.empty()) {
+                    continue;
+                }
+                ComposerFuzzyPickerItem item;
+                item.id = level;
+                item.label = level;
+                item.line = level;
+                items.push_back(std::move(item));
+            }
+        }
+    }
+    if (items.empty()) {
+        const std::string note = ui_tr("common", "thinking_picker.unavailable");
+        set_footer_status(note.empty() ? "This model has no thinking levels" : note);
+        return;
+    }
+    message_composer_->open_thinking_picker(std::move(items), chat_thinking_mode_);
+    message_composer_->mark_layout_dirty();
+    if (main_column_ != nullptr) {
+        main_column_->mark_layout_dirty();
+    }
+    app_.repaint_all();
+    focus_input();
+}
+
+void ChatApp::sync_thinking_level() {
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    taiji_set_thinking_level(taiji_handle_, const_cast<char*>(thinking_choice_.c_str()));
+}
+
 void ChatApp::refresh_input_model_info() {
     if (input_ == nullptr || taiji_handle_ == 0) {
         return;
@@ -2576,7 +2691,24 @@ void ChatApp::refresh_input_model_info() {
     const std::string model_text = model != nullptr ? model : "";
     const std::string provider_text = provider != nullptr ? provider : "";
     chat_model_label_ = format_model_display_label(model_text);
+    std::string fetched_thinking;
+    if (!model_text.empty()) {
+        char* mode = taiji_model_thinking_mode(const_cast<char*>(model_text.c_str()));
+        if (mode != nullptr) {
+            fetched_thinking = mode;
+            std::free(mode);
+        }
+    }
+    if (!thinking_choice_.empty() && thinking_choice_model_ == model_text) {
+        chat_thinking_mode_ = thinking_choice_;
+    } else {
+        thinking_choice_.clear();
+        thinking_choice_model_.clear();
+        chat_thinking_mode_ = fetched_thinking;
+    }
+    sync_thinking_level();
     input_->set_model_info(chat_model_label_, provider_text);
+    input_->set_thinking_mode(chat_thinking_mode_);
     if (model != nullptr) {
         std::free(model);
     }
@@ -2873,10 +3005,6 @@ bool ChatApp::handle_vim_escape_sequence(const tuinator::KeyPress& key) {
 }
 
 bool ChatApp::handle_global_keypress(const tuinator::KeyPress& key) {
-    if (ui_key_ctrl_char(key, 'r')) {
-        toggle_speech_input();
-        return true;
-    }
     if (ui_key_ctrl_char(key, 'h')) {
         focus_pane(UiFocusPane::Projects);
         return true;
@@ -3923,6 +4051,7 @@ void ChatApp::refresh_context_sidebar() {
 
     context_panel_->set_show_cost(context_show_cost_);
     context_panel_->set_model_label(chat_model_label_);
+    context_panel_->set_thinking_mode(chat_thinking_mode_);
 
     if (taiji_handle_ == 0) {
         context_panel_->set_stats(0, 0, 0.0, 0.0);

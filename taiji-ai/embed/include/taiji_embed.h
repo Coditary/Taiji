@@ -61,6 +61,8 @@ char* taiji_session_name(uint64_t handle);
 char* taiji_session_id(uint64_t handle);
 char* taiji_work_dir(uint64_t handle);
 char* taiji_model_name(uint64_t handle);
+char* taiji_model_thinking_mode(char* model);
+void taiji_set_thinking_level(uint64_t handle, char* level);
 char* taiji_provider_label(uint64_t handle);
 char* taiji_mcp_status(uint64_t handle);
 char* taiji_mcp_servers(uint64_t handle);

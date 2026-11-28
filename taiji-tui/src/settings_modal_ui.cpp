@@ -9,6 +9,7 @@
 #include <libtaiji.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include <cmath>
 #include <iomanip>
@@ -1363,6 +1364,25 @@ bool SettingsModal::row_bool_toggle_on(const Row& row) const {
     return false;
 }
 
+std::string SettingsModal::model_value_with_thinking(const std::string& model) const {
+    const std::string label = model_display_text(model);
+    if (model != cached_thinking_model_) {
+        cached_thinking_model_ = model;
+        cached_thinking_mode_.clear();
+        if (handle_ != 0 && !model.empty()) {
+            char* mode = taiji_model_thinking_mode(const_cast<char*>(model.c_str()));
+            if (mode != nullptr) {
+                cached_thinking_mode_ = mode;
+                std::free(mode);
+            }
+        }
+    }
+    if (cached_thinking_mode_.empty()) {
+        return label;
+    }
+    return label + " · " + cached_thinking_mode_;
+}
+
 std::string SettingsModal::row_value_text(const Row& row) const {
     switch (row.kind) {
         case Row::Kind::Section:
@@ -1384,7 +1404,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             if (row.enum_key == "model") {
                 const std::string model = draft_.model.empty() ? draft_.model_default : draft_.model;
-                return model.empty() ? settings_value_label("empty", "(empty)") : model_display_text(model);
+                return model.empty() ? settings_value_label("empty", "(empty)") : model_value_with_thinking(model);
             }
             if (row.enum_key == "stt_model") {
                 return draft_.stt_model.empty() ? settings_value_label("driver_default", "(driver default)")

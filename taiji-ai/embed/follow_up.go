@@ -44,6 +44,7 @@ func (h *runtimeHandle) runFollowUpActor(
 	)
 	result, err := agent.Run(ctx, agent.RunRequest{
 		Goal:             goal,
+		Think:            h.thinkingLevel(),
 		ProviderID:       providerID,
 		Session:          h.session,
 		Providers:        rt.Providers,

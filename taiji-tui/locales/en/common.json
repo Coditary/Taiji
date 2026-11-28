@@ -19,6 +19,12 @@
     "filter_placeholder": "Filter models...",
     "no_matches": "(no models for this provider)"
   },
+  "thinking_picker": {
+    "title": "Thinking",
+    "filter_placeholder": "Filter thinking levels...",
+    "no_matches": "(no thinking levels for this model)",
+    "unavailable": "This model has no thinking levels"
+  },
   "theme_picker": {
     "title": "Color themes",
     "filter_placeholder": "Filter color themes...",

@@ -35,6 +35,48 @@ func TestBuildCompletionRequestAppliesSessionRuntime(t *testing.T) {
 	}
 }
 
+func TestBuildCompletionRequestCopiesThinkLevel(t *testing.T) {
+	medium := buildCompletionRequest(
+		RunRequest{Goal: "hi", Think: "medium"},
+		&retryStubProvider{},
+		nil,
+		nil,
+		1,
+		false,
+		nil,
+		nil,
+	)
+	if medium.Think != "medium" {
+		t.Fatalf("think=%q", medium.Think)
+	}
+	off := buildCompletionRequest(
+		RunRequest{Goal: "hi", Think: "off"},
+		&retryStubProvider{},
+		nil,
+		nil,
+		1,
+		false,
+		nil,
+		nil,
+	)
+	if off.Think != "off" {
+		t.Fatalf("off think=%q", off.Think)
+	}
+	unset := buildCompletionRequest(
+		RunRequest{Goal: "hi"},
+		&retryStubProvider{},
+		nil,
+		nil,
+		1,
+		false,
+		nil,
+		nil,
+	)
+	if unset.Think != "" {
+		t.Fatalf("unset think=%q", unset.Think)
+	}
+}
+
 func TestBuildCompletionRequestToolChoiceNoneClearsTools(t *testing.T) {
 	req := buildCompletionRequest(
 		RunRequest{Goal: "hello"},

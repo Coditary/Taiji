@@ -27,6 +27,14 @@ void ContextPanel::set_stats(int tokens, int context_window, double used_pct, do
     mark_dirty();
 }
 
+void ContextPanel::set_thinking_mode(std::string mode) {
+    if (thinking_mode_ == mode) {
+        return;
+    }
+    thinking_mode_ = std::move(mode);
+    mark_dirty();
+}
+
 void ContextPanel::set_model_label(std::string model) {
     if (model_label_ == model) {
         return;
@@ -141,6 +149,12 @@ void ContextPanel::paint(tuinator::PaintContext& ctx) const {
             line += model_label_;
         }
         ctx.canvas.draw_text({pad, y}, line, muted);
+        if (!model_label_.empty() && !thinking_mode_.empty()) {
+            const int mode_x = pad + tuinator::text_display_width(line + " · ");
+            tuinator::Style accent = muted;
+            accent.foreground_rgb = ui_accent();
+            ctx.canvas.draw_text({mode_x, y}, thinking_mode_, accent);
+        }
     }
 }
 
