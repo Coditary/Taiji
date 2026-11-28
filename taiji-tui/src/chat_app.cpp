@@ -11,6 +11,7 @@
 #include "chat_input_bar.hpp"
 #include "speech_mic_button.hpp"
 #include "sidebar_divider.hpp"
+#include "sidebar_section_column.hpp"
 #include "ui_layout.hpp"
 #include "ui_chat_column.hpp"
 #include "ui_panel_box.hpp"
@@ -1316,55 +1317,48 @@ void ChatApp::set_root() {
     auto skills = std::make_unique<SidebarSectionList>(theme_);
     skills->set_test_id(taiji::ui::test_id::kSidebarSkills);
     skills_section_ = skills.get();
-    sidebar_body->add_child(std::move(skills));
-
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto decisions = std::make_unique<SidebarSectionList>(theme_);
     decisions->set_test_id(taiji::ui::test_id::kSidebarDecisions);
     decisions_section_ = decisions.get();
-    sidebar_body->add_child(std::move(decisions));
-
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto lsp = std::make_unique<SidebarSectionList>(theme_);
     lsp->set_test_id(taiji::ui::test_id::kSidebarLsp);
     lsp_section_ = lsp.get();
-    sidebar_body->add_child(std::move(lsp));
-
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto agents = std::make_unique<SidebarSectionList>(theme_);
     agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
     agents_section_ = agents.get();
-    sidebar_body->add_child(std::move(agents));
-
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "Actor state");
     actor_row->set_test_id(taiji::ui::test_id::kSidebarActorState);
     actor_state_row_ = actor_row.get();
     actor_state_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
     actor_state_row_->set_collapse_when_empty(true);
-    sidebar_body->add_child(std::move(actor_row));
 
     apply_sidebar_section_labels();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
 
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
-
     auto mcp_list = std::make_unique<McpServerList>(theme_);
     mcp_list_ = mcp_list.get();
-    sidebar_body->add_child(std::move(mcp_list));
     refresh_mcp_sidebar();
-
-    sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
     auto todos_panel = std::make_unique<SessionTodoPanel>(theme_);
     todos_panel_ = todos_panel.get();
-    sidebar_body->add_child(std::move(todos_panel));
     refresh_todos_sidebar();
+
+    auto section_column = std::make_unique<SidebarSectionColumn>(theme_);
+    section_column->set_flex(1);
+    section_column->add_section("skills", std::move(skills));
+    section_column->add_section("decisions", std::move(decisions));
+    section_column->add_section("lsp", std::move(lsp));
+    section_column->add_section("agents", std::move(agents));
+    section_column->add_section("actor-state", std::move(actor_row));
+    section_column->add_section("mcp", std::move(mcp_list));
+    section_column->add_section("todos", std::move(todos_panel));
+    section_column->set_order_path(sidebar_section_order_path());
+    sidebar_body->add_child(std::move(section_column));
 
     sidebar->add_child(std::move(sidebar_body));
 

@@ -7,11 +7,14 @@
 #include "chat_app.hpp"
 #include "sidebar_divider.hpp"
 #include "sidebar_kv_row.hpp"
+#include "sidebar_section_column.hpp"
 #include "sidebar_section_list.hpp"
 #include "ui_panel_box.hpp"
 #include "support/test_harness.hpp"
 #include "ui_locale.hpp"
 #include "ui_test_ids.hpp"
+
+#include <cstdlib>
 
 namespace {
 
@@ -198,6 +201,8 @@ TAIJI_TUI_TEST(actor_state_heading_has_a_chevron_and_folds_to_a_count) {
 /// Skills, decisions, LSP, and agents are separate sections, divided like MCP and todos.
 TAIJI_TUI_TEST(sidebar_splits_skills_decisions_lsp_and_agents_into_sections) {
     ui_set_locale("en");
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
     tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 48}));
     ChatApp chat(app);
     chat.set_root();
@@ -238,4 +243,181 @@ TAIJI_TUI_TEST(sidebar_splits_skills_decisions_lsp_and_agents_into_sections) {
     TAIJI_TUI_CHECK(agents->items().size() == 2);
     TAIJI_TUI_CHECK(agents->items()[0] == "Laya");
     TAIJI_TUI_CHECK(agents->items()[1] == "Taiji");
+}
+
+struct SectionColumnFixture {
+    SidebarSectionColumn* column = nullptr;
+    SidebarSectionList* skills = nullptr;
+    SidebarSectionList* decisions = nullptr;
+    SidebarSectionList* todos = nullptr;
+};
+
+SectionColumnFixture build_section_column(std::unique_ptr<tuinator::Widget>& root, const std::string& order_path) {
+    auto skills = std::make_unique<SidebarSectionList>(tuinator::Theme{});
+    skills->set_test_id("sidebar.skills");
+    skills->set_title("SKILLS");
+    skills->set_count_pattern("SKILLS ({count})");
+    skills->set_items({"one", "two"});
+    auto decisions = std::make_unique<SidebarSectionList>(tuinator::Theme{});
+    decisions->set_test_id("sidebar.decisions");
+    decisions->set_title("DECISIONS");
+    decisions->set_count_pattern("DECISIONS ({count})");
+    auto todos = std::make_unique<SidebarSectionList>(tuinator::Theme{});
+    todos->set_test_id("sidebar.todos");
+    todos->set_title("TODOS");
+    todos->set_count_pattern("TODOS ({count})");
+    todos->set_items({"task"});
+
+    SectionColumnFixture fixture;
+    fixture.skills = skills.get();
+    fixture.decisions = decisions.get();
+    fixture.todos = todos.get();
+
+    auto column = std::make_unique<SidebarSectionColumn>(tuinator::Theme{});
+    column->set_flex(1);
+    fixture.column = column.get();
+    column->add_section("skills", std::move(skills));
+    column->add_section("decisions", std::move(decisions));
+    column->add_section("todos", std::move(todos));
+    if (!order_path.empty()) {
+        column->set_order_path(order_path);
+    }
+
+    auto page = std::make_unique<FullSidebar>(tuinator::BoxOptions{.gap = 0, .padding = 0});
+    page->add_child(std::move(column));
+    root = std::move(page);
+    return fixture;
+}
+
+void drag_pointer(tuinator::testing::AppDriver& driver, tuinator::Point from, tuinator::Point to) {
+    tuinator::MouseEvent press;
+    press.position = from;
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.left_pressed = true;
+    driver.app().dispatch_event(press);
+
+    tuinator::MouseEvent move = press;
+    move.position = to;
+    move.action = tuinator::MouseAction::Move;
+    move.left_pressed = true;
+    driver.app().dispatch_event(move);
+
+    tuinator::MouseEvent release = move;
+    release.action = tuinator::MouseAction::Release;
+    release.left_pressed = false;
+    driver.app().dispatch_event(release);
+    driver.present();
+}
+
+tuinator::Point heading_point(const tuinator::Widget& widget) {
+    return {widget.bounds().x + 1, widget.bounds().y};
+}
+
+/// Dragging one section heading onto another moves that section to the drop position.
+TAIJI_TUI_TEST(sidebar_sections_reorder_when_a_heading_is_dragged) {
+    std::unique_ptr<tuinator::Widget> root;
+    const SectionColumnFixture fixture = build_section_column(root, "");
+    tuinator::testing::AppDriver driver({40, 16}, std::move(root));
+    driver.present();
+
+    TAIJI_TUI_CHECK(fixture.skills->bounds().y < fixture.decisions->bounds().y);
+    drag_pointer(driver, heading_point(*fixture.decisions), heading_point(*fixture.skills));
+
+    TAIJI_TUI_CHECK(fixture.decisions->bounds().y < fixture.skills->bounds().y);
+    TAIJI_TUI_CHECK(fixture.skills->bounds().y < fixture.todos->bounds().y);
+    TAIJI_TUI_CHECK(fixture.column->order().size() == 3);
+    TAIJI_TUI_CHECK(fixture.column->order()[0] == "decisions");
+    TAIJI_TUI_CHECK(fixture.column->order()[1] == "skills");
+    TAIJI_TUI_CHECK(fixture.column->order()[2] == "todos");
+}
+
+/// Dragging the first section onto the last one lands it at the bottom and leaves it open.
+TAIJI_TUI_TEST(sidebar_sections_move_to_the_bottom_without_folding) {
+    std::unique_ptr<tuinator::Widget> root;
+    const SectionColumnFixture fixture = build_section_column(root, "");
+    tuinator::testing::AppDriver driver({40, 16}, std::move(root));
+    driver.present();
+
+    drag_pointer(driver, heading_point(*fixture.skills), heading_point(*fixture.todos));
+
+    TAIJI_TUI_CHECK(fixture.decisions->bounds().y < fixture.todos->bounds().y);
+    TAIJI_TUI_CHECK(fixture.todos->bounds().y < fixture.skills->bounds().y);
+    TAIJI_TUI_CHECK(!fixture.skills->collapsed());
+    TAIJI_TUI_CHECK(fixture.column->order()[0] == "decisions");
+    TAIJI_TUI_CHECK(fixture.column->order()[1] == "todos");
+    TAIJI_TUI_CHECK(fixture.column->order()[2] == "skills");
+}
+
+/// A click on the heading still folds the section and leaves the order alone.
+TAIJI_TUI_TEST(sidebar_section_click_still_folds_inside_the_column) {
+    std::unique_ptr<tuinator::Widget> root;
+    const SectionColumnFixture fixture = build_section_column(root, "");
+    tuinator::testing::AppDriver driver({40, 16}, std::move(root));
+    driver.present();
+
+    const tuinator::Point heading = heading_point(*fixture.skills);
+    tuinator::MouseEvent press;
+    press.position = heading;
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.left_pressed = true;
+    driver.app().dispatch_event(press);
+    tuinator::MouseEvent release = press;
+    release.action = tuinator::MouseAction::Release;
+    release.left_pressed = false;
+    driver.app().dispatch_event(release);
+    driver.present();
+
+    TAIJI_TUI_CHECK(fixture.skills->collapsed());
+    TAIJI_TUI_CHECK(fixture.skills->bounds().y < fixture.decisions->bounds().y);
+    TAIJI_TUI_CHECK(fixture.column->order()[0] == "skills");
+}
+
+/// Pressing a row under the heading, or the divider, does not reorder the sections.
+TAIJI_TUI_TEST(sidebar_sections_ignore_drags_that_do_not_start_on_a_heading) {
+    std::unique_ptr<tuinator::Widget> root;
+    const SectionColumnFixture fixture = build_section_column(root, "");
+    tuinator::testing::AppDriver driver({40, 16}, std::move(root));
+    driver.present();
+
+    const tuinator::Point item{fixture.skills->bounds().x + 1, fixture.skills->bounds().y + 1};
+    drag_pointer(driver, item, heading_point(*fixture.todos));
+    TAIJI_TUI_CHECK(fixture.column->order()[0] == "skills");
+    TAIJI_TUI_CHECK(fixture.column->order()[1] == "decisions");
+    TAIJI_TUI_CHECK(fixture.column->order()[2] == "todos");
+
+    const int divider_y = fixture.skills->bounds().y + fixture.skills->bounds().height;
+    drag_pointer(driver, {fixture.skills->bounds().x + 1, divider_y}, heading_point(*fixture.todos));
+    TAIJI_TUI_CHECK(fixture.column->order()[0] == "skills");
+    TAIJI_TUI_CHECK(fixture.skills->bounds().y < fixture.decisions->bounds().y);
+}
+
+/// A saved order is restored the next time the column is built, and a missing file keeps the default.
+TAIJI_TUI_TEST(sidebar_section_order_is_restored_from_its_file) {
+    const std::string path = "taiji-tui/build-test/sidebar-section-order-test.txt";
+    std::remove(path.c_str());
+
+    std::unique_ptr<tuinator::Widget> first_root;
+    const SectionColumnFixture first = build_section_column(first_root, path);
+    tuinator::testing::AppDriver driver({40, 16}, std::move(first_root));
+    driver.present();
+    drag_pointer(driver, heading_point(*first.decisions), heading_point(*first.skills));
+    TAIJI_TUI_CHECK(first.column->order()[0] == "decisions");
+
+    std::unique_ptr<tuinator::Widget> restored_root;
+    const SectionColumnFixture restored = build_section_column(restored_root, path);
+    tuinator::testing::AppDriver restored_driver({40, 16}, std::move(restored_root));
+    restored_driver.present();
+    TAIJI_TUI_CHECK(restored.column->order()[0] == "decisions");
+    TAIJI_TUI_CHECK(restored.column->order()[1] == "skills");
+    TAIJI_TUI_CHECK(restored.column->order()[2] == "todos");
+    TAIJI_TUI_CHECK(restored.decisions->bounds().y < restored.skills->bounds().y);
+
+    std::remove(path.c_str());
+    std::unique_ptr<tuinator::Widget> fresh_root;
+    const SectionColumnFixture fresh = build_section_column(fresh_root, path);
+    TAIJI_TUI_CHECK(fresh.column->order()[0] == "skills");
+    TAIJI_TUI_CHECK(fresh.column->order()[1] == "decisions");
+    TAIJI_TUI_CHECK(fresh.column->order()[2] == "todos");
 }
