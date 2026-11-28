@@ -54,12 +54,43 @@ func TestQuestionDeciderAllowsAndDenies(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(echoTool{})
 	Bind(reg, nil)
-	allowCtx := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow"}))
+	allowCtx := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow"}), nil)
 	if _, err := reg.Run(allowCtx, "future_tool", `{}`); err != nil {
 		t.Fatal(err)
 	}
-	denyCtx := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny"}))
+	denyCtx := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny"}), nil)
 	if _, err := reg.Run(denyCtx, "future_tool", `{}`); err == nil {
+		t.Fatal("expected deny")
+	}
+}
+
+func TestQuestionDeciderAllowAlwaysRemembersThisCall(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{})
+	Bind(reg, nil)
+
+	var remembered []string
+	always := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow always"}), func(action, resource string) {
+		remembered = append(remembered, action+" "+resource)
+	})
+	if _, err := reg.Run(always, "future_tool", `{"name":"hallo"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(remembered) != 1 || remembered[0] != "future_tool hallo" {
+		t.Fatalf("remembered %#v", remembered)
+	}
+
+	once := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow"}), func(action, resource string) {
+		t.Fatalf("allow once remembered %s %s", action, resource)
+	})
+	if _, err := reg.Run(once, "future_tool", `{"name":"hallo"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	denied := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny"}), func(action, resource string) {
+		t.Fatalf("deny remembered %s %s", action, resource)
+	})
+	if _, err := reg.Run(denied, "future_tool", `{"name":"hallo"}`); err == nil {
 		t.Fatal("expected deny")
 	}
 }

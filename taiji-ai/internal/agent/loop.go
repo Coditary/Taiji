@@ -208,7 +208,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	ctx = builtin.WithToolSessionID(ctx, sessionID)
 
 	if req.Questions != nil {
-		ctx = permissions.WithQuestionDecider(ctx, req.Questions)
+		ctx = permissions.WithQuestionDecider(ctx, req.Questions, func(action, resource string) {
+			rememberAllowedPermission(req, action, resource)
+		})
 		ctx = question.AttachRun(ctx, question.RunConfig{
 			SessionID: sessionID,
 			OnAsk: func(r question.Request) {
