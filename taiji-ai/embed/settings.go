@@ -233,13 +233,15 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		out.Avatar = strings.TrimSpace(st.Avatar)
 		out.ThemeColor = strings.TrimSpace(st.ThemeColor)
 		out.TemplateDisplayName = strings.TrimSpace(st.TemplateDisplayName)
+		st.EnsureAgents()
+		h.session.State.Settings = st
 		if len(st.ActorState) > 0 {
 			out.ActorState = map[string]string{}
 			for k, v := range st.ActorState {
 				out.ActorState[k] = v
 			}
-			out.ActorStateSummary = session.FormatActorState(st.ActorState)
 		}
+		out.ActorStateSummary = session.FormatAgentStates(st)
 		out.StreamPacing = strings.TrimSpace(st.StreamPacing)
 		out.CouncilEnabled = st.CouncilEnabled
 		out.CouncilActors = append([]string(nil), st.CouncilActors...)
@@ -828,6 +830,9 @@ func saveGlobalChatSettings(st session.Settings) error {
 	st.TemplateDisplayName = ""
 	st.FewShotExamples = nil
 	st.ActorState = nil
+	st.AgentStates = nil
+	st.AgentPolicies = nil
+	st.PrimaryAgentID = ""
 	st.FollowUpActor = ""
 	st.ChatTools = nil
 	st.InteractionMode = ""
@@ -867,6 +872,9 @@ func applyGlobalChatSettings(cfg *taijicfg.Config, sess *session.Session) {
 	st.TemplateDisplayName = prev.TemplateDisplayName
 	st.FewShotExamples = prev.FewShotExamples
 	st.ActorState = prev.ActorState
+	st.AgentStates = prev.AgentStates
+	st.AgentPolicies = prev.AgentPolicies
+	st.PrimaryAgentID = prev.PrimaryAgentID
 	st.FollowUpActor = prev.FollowUpActor
 	st.ChatTools = prev.ChatTools
 	st.InteractionMode = prev.InteractionMode

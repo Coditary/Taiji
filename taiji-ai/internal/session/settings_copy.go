@@ -48,6 +48,8 @@ func CopySettings(src Settings) Settings {
 	} else {
 		out.ActorState = nil
 	}
+	out.AgentStates = cloneAgentStates(src.AgentStates)
+	out.AgentPolicies = cloneAgentPolicies(src.AgentPolicies)
 	out.CouncilActors = append([]string(nil), src.CouncilActors...)
 	out.FollowUpActor = src.FollowUpActor
 	out.ChatTools = append([]ChatTool(nil), src.ChatTools...)

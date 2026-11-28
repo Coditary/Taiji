@@ -185,6 +185,8 @@ class ChatApp {
     void refresh_session_sidebar();
     void refresh_template_chrome_from_settings(const std::string& settings_json);
     void refresh_actor_state_sidebar(const std::string& settings_json);
+    void publish_agent_state(const std::string& settings_json);
+    void select_sidebar_agent(int index);
     void show_actor_state_for_settings(const std::string& settings_json);
     void refresh_actor_state_from_backend();
     void refresh_session_nav();
@@ -326,6 +328,8 @@ class ChatApp {
     SidebarSectionList* lsp_section_ = nullptr;
     SidebarSectionList* agents_section_ = nullptr;
     SidebarKvRow* actor_state_row_ = nullptr;
+    std::string agent_state_summary_;
+    std::string selected_agent_id_;
     SessionTodoPanel* todos_panel_ = nullptr;
     SidebarFooter* sidebar_footer_ = nullptr;
     bool context_show_cost_ = true;

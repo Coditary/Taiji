@@ -50,8 +50,26 @@ void SidebarSectionList::set_items(std::vector<std::string> items) {
         return;
     }
     items_ = std::move(items);
+    if (selected_ >= static_cast<int>(items_.size())) {
+        selected_ = items_.empty() ? -1 : 0;
+    }
     mark_dirty();
     mark_layout_dirty();
+}
+
+void SidebarSectionList::set_selected_index(int index) {
+    if (index < 0 || index >= static_cast<int>(items_.size())) {
+        index = -1;
+    }
+    if (selected_ == index) {
+        return;
+    }
+    selected_ = index;
+    mark_dirty();
+}
+
+void SidebarSectionList::set_on_item_selected(std::function<void(int)> callback) {
+    on_item_selected_ = std::move(callback);
 }
 
 std::string SidebarSectionList::heading() const {
@@ -117,16 +135,27 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
         if (y >= bounds_.height) {
             break;
         }
-        ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', section_row_fill());
+        const bool chosen = selected_ == y - 1;
+        tuinator::Style row_fill = section_row_fill();
+        tuinator::Style row_label = label;
+        if (chosen) {
+            row_fill.background_rgb = ui_list_active_bg();
+            row_label.background_rgb = ui_list_active_bg();
+            row_label.foreground_rgb = ui_list_active_fg();
+        }
+        ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', row_fill);
         tuinator::Style dot = muted;
-        dot.foreground_rgb = ui_status_ok();
+        dot.foreground_rgb = chosen ? ui_list_active_fg() : ui_status_ok();
+        if (chosen) {
+            dot.background_rgb = ui_list_active_bg();
+        }
         dot = ui_resolve_sidebar_text(ctx, *this, dot);
         ctx.canvas.draw_text({pad, y}, "●", dot);
         const int name_x = pad + tuinator::text_display_width("●") + 1;
         const int max_cols = std::max(0, bounds_.width - name_x - pad);
         const std::size_t bytes = tuinator::text_byte_length_for_width(name, max_cols);
         if (bytes > 0) {
-            ctx.canvas.draw_text({name_x, y}, name.substr(0, bytes), label);
+            ctx.canvas.draw_text({name_x, y}, name.substr(0, bytes), row_label);
         }
         ++y;
     }
@@ -145,6 +174,14 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
         collapsed_ = !collapsed_;
         mark_dirty();
         mark_layout_dirty();
+        return true;
+    }
+    if (mouse->action == tuinator::MouseAction::Release && !collapsed_ && local_y >= 1 &&
+        local_y <= static_cast<int>(items_.size())) {
+        set_selected_index(local_y - 1);
+        if (on_item_selected_) {
+            on_item_selected_(selected_);
+        }
     }
     return true;
 }

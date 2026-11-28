@@ -21,3 +21,33 @@ func TestBuildTurnSceneReminderStoryMention(t *testing.T) {
 		t.Fatalf("reminder = %q", rem)
 	}
 }
+
+func TestTurnReminderTellsADynamicAgentItMayAddStateKeys(t *testing.T) {
+	settings := Settings{
+		TemplateID:   "laya",
+		Presentation: "narrative",
+		ActorState:   map[string]string{"location": "tavern"},
+		AgentPolicies: map[string]AgentStatePolicy{
+			"laya": {Keys: []string{"location"}, Dynamic: true},
+		},
+	}
+	rem := BuildTurnSceneReminder("", "bleib hier", settings)
+	if !strings.Contains(rem, "location") || !strings.Contains(rem, "neue") {
+		t.Fatalf("reminder = %q", rem)
+	}
+}
+
+func TestTurnReminderKeepsAClosedAgentOnItsDefinedKeys(t *testing.T) {
+	settings := Settings{
+		TemplateID:   "keeper",
+		Presentation: "narrative",
+		ActorState:   map[string]string{"location": "gate"},
+		AgentPolicies: map[string]AgentStatePolicy{
+			"keeper": {Keys: []string{"location"}, Dynamic: false},
+		},
+	}
+	rem := BuildTurnSceneReminder("", "bleib hier", settings)
+	if !strings.Contains(rem, "location") || !strings.Contains(rem, "keine neuen") {
+		t.Fatalf("reminder = %q", rem)
+	}
+}

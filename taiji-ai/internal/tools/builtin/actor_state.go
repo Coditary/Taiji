@@ -15,15 +15,16 @@ type UpdateActorState struct{}
 func (UpdateActorState) Name() string { return "update_actor_state" }
 
 func (UpdateActorState) Description() string {
-	return "Update a key in the chat actor state (shown in the TUI sidebar). Use only keys from the active template state_schema."
+	return "Update a key in one agent's state (shown in the TUI sidebar under that agent id). Omit agent_id to update the active agent. Keys from the agent file's state_schema are always allowed. Create a new key only when that agent sets state_dynamic: true."
 }
 
 func (UpdateActorState) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"key":   map[string]any{"type": "string", "description": "State key"},
-			"value": map[string]any{"type": "string", "description": "New value"},
+			"agent_id": map[string]any{"type": "string", "description": "Agent id. Defaults to the active agent."},
+			"key":      map[string]any{"type": "string", "description": "State key"},
+			"value":    map[string]any{"type": "string", "description": "New value"},
 		},
 		"required": []string{"key", "value"},
 	}
@@ -44,14 +45,13 @@ func (UpdateActorState) RunWithMetadata(ctx context.Context, args map[string]any
 	if key == "" {
 		return tools.RunResult{}, fmt.Errorf("key is required")
 	}
-	if sess.State.Settings.ActorState == nil {
-		sess.State.Settings.ActorState = map[string]string{}
+	if err := sess.State.Settings.SetAgentStateValue(stringArg(args, "agent_id"), key, value); err != nil {
+		return tools.RunResult{}, err
 	}
-	sess.State.Settings.ActorState[key] = value
 	if err := sess.Save(); err != nil {
 		return tools.RunResult{}, err
 	}
-	summary := session.FormatActorState(sess.State.Settings.ActorState)
+	summary := session.FormatAgentStates(sess.State.Settings)
 	return tools.RunResult{
 		Text: fmt.Sprintf("state[%s]=%s", key, value),
 		Data: map[string]any{"actor_state_summary": summary},

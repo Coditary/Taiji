@@ -63,9 +63,7 @@ func (h *runtimeHandle) runFollowUpActor(
 		EventHandler:     sendEvent,
 		StreamDelta:      sendDelta,
 	})
-	overlayState := h.session.State.Settings.ActorState
-	h.session.State.Settings = snap
-	h.session.State.Settings.ActorState = session.MergeActorState(snap.ActorState, overlayState)
+	h.session.State.Settings = session.RestoreAfterAgentTurn(snap, h.session.State.Settings, followID)
 	_ = h.session.Save()
 	return result, err
 }

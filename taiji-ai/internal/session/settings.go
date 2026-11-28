@@ -24,6 +24,13 @@ func FormatActorState(state map[string]string) string {
 	return strings.Join(parts, " · ")
 }
 
+// AgentStatePolicy is the state contract of one agent file.
+// Keys come from state_schema. Dynamic allows keys beyond that list.
+type AgentStatePolicy struct {
+	Keys    []string `json:"keys,omitempty" yaml:"keys,omitempty"`
+	Dynamic bool     `json:"dynamic,omitempty" yaml:"dynamic,omitempty"`
+}
+
 // Settings holds per-chat overrides (only non-zero / non-empty fields apply).
 type Settings struct {
 	Provider          string   `json:"provider,omitempty" yaml:"provider,omitempty"`
@@ -49,20 +56,23 @@ type Settings struct {
 	MemoryEnabled     *bool    `json:"memory_enabled,omitempty" yaml:"memory_enabled,omitempty"`
 	ContextWindow     *int     `json:"context_window,omitempty" yaml:"context_window,omitempty"`
 
-	Avatar              string            `json:"avatar,omitempty" yaml:"avatar,omitempty"`
-	ThemeColor          string            `json:"theme_color,omitempty" yaml:"theme_color,omitempty"`
-	TemplateDisplayName string            `json:"template_display_name,omitempty" yaml:"template_display_name,omitempty"`
-	BuiltinToolsAllow   []string          `json:"builtin_tools_allow,omitempty" yaml:"builtin_tools_allow,omitempty"`
-	BuiltinToolsDeny    []string          `json:"builtin_tools_deny,omitempty" yaml:"builtin_tools_deny,omitempty"`
-	FewShotExamples     []ExampleTurn     `json:"few_shot_examples,omitempty" yaml:"few_shot_examples,omitempty"`
-	ActorState          map[string]string `json:"actor_state,omitempty" yaml:"actor_state,omitempty"`
-	StreamPacing        string            `json:"stream_pacing,omitempty" yaml:"stream_pacing,omitempty"`
-	CouncilEnabled      bool              `json:"council_enabled,omitempty" yaml:"council_enabled,omitempty"`
-	CouncilActors       []string          `json:"council_actors,omitempty" yaml:"council_actors,omitempty"`
-	FollowUpActor       string            `json:"follow_up_actor,omitempty" yaml:"follow_up_actor,omitempty"`
-	ChatTools           []ChatTool        `json:"chat_tools,omitempty" yaml:"chat_tools,omitempty"`
+	Avatar              string                       `json:"avatar,omitempty" yaml:"avatar,omitempty"`
+	ThemeColor          string                       `json:"theme_color,omitempty" yaml:"theme_color,omitempty"`
+	TemplateDisplayName string                       `json:"template_display_name,omitempty" yaml:"template_display_name,omitempty"`
+	BuiltinToolsAllow   []string                     `json:"builtin_tools_allow,omitempty" yaml:"builtin_tools_allow,omitempty"`
+	BuiltinToolsDeny    []string                     `json:"builtin_tools_deny,omitempty" yaml:"builtin_tools_deny,omitempty"`
+	FewShotExamples     []ExampleTurn                `json:"few_shot_examples,omitempty" yaml:"few_shot_examples,omitempty"`
+	ActorState          map[string]string            `json:"actor_state,omitempty" yaml:"actor_state,omitempty"`
+	PrimaryAgentID      string                       `json:"primary_agent_id,omitempty" yaml:"primary_agent_id,omitempty"`
+	AgentStates         map[string]map[string]string `json:"agent_states,omitempty" yaml:"agent_states,omitempty"`
+	AgentPolicies       map[string]AgentStatePolicy  `json:"agent_state_policies,omitempty" yaml:"agent_state_policies,omitempty"`
+	StreamPacing        string                       `json:"stream_pacing,omitempty" yaml:"stream_pacing,omitempty"`
+	CouncilEnabled      bool                         `json:"council_enabled,omitempty" yaml:"council_enabled,omitempty"`
+	CouncilActors       []string                     `json:"council_actors,omitempty" yaml:"council_actors,omitempty"`
+	FollowUpActor       string                       `json:"follow_up_actor,omitempty" yaml:"follow_up_actor,omitempty"`
+	ChatTools           []ChatTool                   `json:"chat_tools,omitempty" yaml:"chat_tools,omitempty"`
 
-	InteractionMode    string `json:"interaction_mode,omitempty" yaml:"interaction_mode,omitempty"`       // agent | plan
+	InteractionMode    string `json:"interaction_mode,omitempty" yaml:"interaction_mode,omitempty"` // agent | plan
 	ActiveGitBranch    string `json:"active_git_branch,omitempty" yaml:"active_git_branch,omitempty"`
 	AgentGoalObjective string `json:"agent_goal_objective,omitempty" yaml:"agent_goal_objective,omitempty"`
 	AgentGoalStatus    string `json:"agent_goal_status,omitempty" yaml:"agent_goal_status,omitempty"` // active | complete | cancelled
@@ -70,24 +80,24 @@ type Settings struct {
 
 // AgentRuntime holds resolved agent parameters for a single run.
 type AgentRuntime struct {
-	MaxSteps           int
-	ChainOfThought     taijicfg.ChainOfThoughtMode
-	ThoughtMaxChars    int
-	SystemPromptExtra  string
-	Model              string
-	MaxTokens          int
-	Temperature        float64
-	SkillsAllow        []string
-	SkillsDeny         []string
-	PacksAllow         []string
-	MCPServers         []string
-	MCPToolsDeny       []string
-	BuiltinToolsAllow  []string
-	BuiltinToolsDeny   []string
-	ChatToolNames      []string
-	DecisionsEnabled   bool
-	MemoryEnabled      bool
-	InteractionMode    string
+	MaxSteps          int
+	ChainOfThought    taijicfg.ChainOfThoughtMode
+	ThoughtMaxChars   int
+	SystemPromptExtra string
+	Model             string
+	MaxTokens         int
+	Temperature       float64
+	SkillsAllow       []string
+	SkillsDeny        []string
+	PacksAllow        []string
+	MCPServers        []string
+	MCPToolsDeny      []string
+	BuiltinToolsAllow []string
+	BuiltinToolsDeny  []string
+	ChatToolNames     []string
+	DecisionsEnabled  bool
+	MemoryEnabled     bool
+	InteractionMode   string
 }
 
 // ResolveProviderID returns the provider id for this session.
@@ -110,10 +120,10 @@ func (s *Session) ResolveProviderID(cfg *taijicfg.Config) string {
 // AgentRuntimeForRun merges project config with session overrides.
 func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 	out := AgentRuntime{
-		MaxSteps:          25,
-		ChainOfThought:    taijicfg.ChainOfThoughtOff,
-		DecisionsEnabled:  true,
-		MemoryEnabled:     true,
+		MaxSteps:         25,
+		ChainOfThought:   taijicfg.ChainOfThoughtOff,
+		DecisionsEnabled: true,
+		MemoryEnabled:    true,
 	}
 	if cfg != nil {
 		out.ChainOfThought = cfg.Agent.ChainOfThought.OrDefault()

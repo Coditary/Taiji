@@ -12,17 +12,18 @@ import (
 )
 
 type templateMarkdownFM struct {
-	ID          string         `yaml:"id"`
-	Name        string         `yaml:"name"`
-	Description string         `yaml:"description"`
-	Avatar      string         `yaml:"avatar"`
-	Role        string         `yaml:"role"`
-	Settings    Settings       `yaml:"settings"`
-	UI          templateUI     `yaml:"ui"`
-	Tools        templateTools  `yaml:"tools"`
-	StateSchema  map[string]any `yaml:"state_schema"`
-	DefaultPacks  []string `yaml:"default_packs"`
-	FollowUpActor string   `yaml:"follow_up_actor"`
+	ID            string         `yaml:"id"`
+	Name          string         `yaml:"name"`
+	Description   string         `yaml:"description"`
+	Avatar        string         `yaml:"avatar"`
+	Role          string         `yaml:"role"`
+	Settings      Settings       `yaml:"settings"`
+	UI            templateUI     `yaml:"ui"`
+	Tools         templateTools  `yaml:"tools"`
+	StateSchema   map[string]any `yaml:"state_schema"`
+	StateDynamic  bool           `yaml:"state_dynamic"`
+	DefaultPacks  []string       `yaml:"default_packs"`
+	FollowUpActor string         `yaml:"follow_up_actor"`
 }
 
 type templateUI struct {
@@ -114,6 +115,7 @@ func loadMarkdownTemplateFile(path string) (*templateDocument, error) {
 	}
 	doc.FewShotExamples = examples
 	doc.StateSchema = fm.StateSchema
+	doc.StateDynamic = fm.StateDynamic
 	return doc, nil
 }
 

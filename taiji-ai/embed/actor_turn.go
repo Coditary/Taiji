@@ -43,9 +43,7 @@ func (h *runtimeHandle) prepareActorTurn(projectRoot, goal string, sendEvent fun
 	}
 	h.emitActorSwitch(sendEvent, actorID)
 	restore := func() {
-		overlayState := h.session.State.Settings.ActorState
-		h.session.State.Settings = snap
-		h.session.State.Settings.ActorState = session.MergeActorState(snap.ActorState, overlayState)
+		h.session.State.Settings = session.RestoreAfterAgentTurn(snap, h.session.State.Settings, actorID)
 		_ = h.session.Save()
 	}
 	return stripped, restore, nil

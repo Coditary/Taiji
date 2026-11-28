@@ -2,6 +2,7 @@
 
 #include <tuinator/tuinator.hpp>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@ class SidebarSectionList : public tuinator::Widget {
     const std::string& empty_text() const { return empty_text_; }
     const std::vector<std::string>& items() const { return items_; }
     bool collapsed() const { return collapsed_; }
+    int selected_index() const { return selected_; }
+    void set_selected_index(int index);
+    void set_on_item_selected(std::function<void(int)> callback);
 
     std::string_view widget_type_name() const override { return "SidebarSectionList"; }
 
@@ -34,4 +38,6 @@ class SidebarSectionList : public tuinator::Widget {
     std::string empty_text_;
     std::vector<std::string> items_;
     bool collapsed_ = false;
+    int selected_ = -1;
+    std::function<void(int)> on_item_selected_;
 };

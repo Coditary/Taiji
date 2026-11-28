@@ -105,7 +105,7 @@ func TestUpdateActorStateRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary, _ := res.Data["actor_state_summary"].(string)
-	if summary != "mood: tense" {
+	if summary != "Taiji · mood: tense" {
 		t.Fatalf("actor_state_summary = %q, want the sidebar text", summary)
 	}
 }

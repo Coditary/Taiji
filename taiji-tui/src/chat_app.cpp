@@ -1328,6 +1328,7 @@ void ChatApp::set_root() {
 
     auto agents = std::make_unique<SidebarSectionList>(theme_);
     agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
+    agents->set_on_item_selected([this](int index) { select_sidebar_agent(index); });
     agents_section_ = agents.get();
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "AGENT STATE");
@@ -2794,32 +2795,56 @@ void ChatApp::refresh_decisions_sidebar() {
     decisions_section_->set_items(std::move(names));
 }
 
-void ChatApp::refresh_agents_sidebar(const std::string& settings_json) {
-    if (agents_section_ == nullptr) {
+namespace {
+
+struct AgentStateLine {
+    std::string id;
+    std::string state;
+};
+
+constexpr const char* kAgentStateSep = " · ";
+
+std::vector<AgentStateLine> agent_state_lines(const std::string& summary) {
+    std::vector<AgentStateLine> lines;
+    const std::string sep = kAgentStateSep;
+    std::size_t start = 0;
+    while (start <= summary.size()) {
+        const std::size_t end = summary.find('\n', start);
+        const std::size_t line_end = end == std::string::npos ? summary.size() : end;
+        const std::string line = summary.substr(start, line_end - start);
+        const std::size_t split = line.find(sep);
+        if (split != std::string::npos) {
+            const std::string head = line.substr(0, split);
+            if (head.find(':') == std::string::npos) {
+                lines.push_back({head, line.substr(split + sep.size())});
+            }
+        } else if (!line.empty() && line.find(':') == std::string::npos) {
+            lines.push_back({line, ""});
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return lines;
+}
+
+void add_unique_name(std::vector<std::string>& names, const std::string& name) {
+    if (name.empty()) {
         return;
     }
-    std::vector<std::string> names;
-    const auto add_unique = [&names](const std::string& name) {
-        if (name.empty()) {
+    for (const std::string& existing : names) {
+        if (existing == name) {
             return;
         }
-        for (const std::string& existing : names) {
-            if (existing == name) {
-                return;
-            }
-        }
-        names.push_back(name);
-    };
-    const std::string display = json_extract_string(settings_json, "template_display_name");
-    if (!display.empty()) {
-        add_unique(display);
-    } else {
-        add_unique(json_extract_string(settings_json, "template_id"));
     }
-    for (const std::string& actor : json_string_array(json_extract_value(settings_json, "council_actors"))) {
-        add_unique(actor);
-    }
-    agents_section_->set_items(std::move(names));
+    names.push_back(name);
+}
+
+} // namespace
+
+void ChatApp::refresh_agents_sidebar(const std::string& settings_json) {
+    publish_agent_state(settings_json);
 }
 
 void ChatApp::sync_activity_handles() {
@@ -4116,16 +4141,89 @@ void ChatApp::refresh_template_chrome_from_settings(const std::string& json) {
 }
 
 void ChatApp::refresh_actor_state_sidebar(const std::string& json) {
-    if (actor_state_row_ == nullptr) {
+    agent_state_summary_ = json_extract_string(json, "actor_state_summary");
+    publish_agent_state(json);
+}
+
+void ChatApp::publish_agent_state(const std::string& settings_json) {
+    const std::vector<AgentStateLine> lines = agent_state_lines(agent_state_summary_);
+    std::vector<std::string> names;
+    if (!lines.empty()) {
+        for (const AgentStateLine& line : lines) {
+            add_unique_name(names, line.id);
+        }
+    }
+    if (!settings_json.empty()) {
+        const std::string display = json_extract_string(settings_json, "template_display_name");
+        if (!display.empty()) {
+            add_unique_name(names, display);
+        } else {
+            add_unique_name(names, json_extract_string(settings_json, "template_id"));
+        }
+        for (const std::string& actor : json_string_array(json_extract_value(settings_json, "council_actors"))) {
+            add_unique_name(names, actor);
+        }
+    }
+    if (agents_section_ != nullptr && (!names.empty() || !settings_json.empty())) {
+        agents_section_->set_items(names);
+        int selected = 0;
+        if (!selected_agent_id_.empty()) {
+            selected = -1;
+            for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+                if (names[static_cast<std::size_t>(i)] == selected_agent_id_) {
+                    selected = i;
+                    break;
+                }
+            }
+            if (selected < 0) {
+                selected = names.empty() ? -1 : 0;
+            }
+        } else if (names.empty()) {
+            selected = -1;
+        }
+        agents_section_->set_selected_index(selected);
+        if (selected >= 0 && selected < static_cast<int>(names.size())) {
+            selected_agent_id_ = names[static_cast<std::size_t>(selected)];
+        }
+    }
+
+    std::string detail = agent_state_summary_;
+    if (!lines.empty()) {
+        detail.clear();
+        const std::string chosen = selected_agent_id_;
+        for (const AgentStateLine& line : lines) {
+            if (line.id == chosen) {
+                detail = line.state;
+                break;
+            }
+        }
+    }
+    if (actor_state_row_ != nullptr) {
+        actor_state_row_->set_detail(detail);
+        actor_state_row_->mark_dirty();
+    }
+}
+
+void ChatApp::select_sidebar_agent(int index) {
+    if (agents_section_ == nullptr || index < 0 || index >= static_cast<int>(agents_section_->items().size())) {
         return;
     }
-    const std::string summary = json_extract_string(json, "actor_state_summary");
-    if (summary.empty()) {
-        actor_state_row_->set_detail("");
-    } else {
-        actor_state_row_->set_detail(summary);
+    selected_agent_id_ = agents_section_->items()[static_cast<std::size_t>(index)];
+    agents_section_->set_selected_index(index);
+    const std::vector<AgentStateLine> lines = agent_state_lines(agent_state_summary_);
+    std::string detail;
+    for (const AgentStateLine& line : lines) {
+        if (line.id == selected_agent_id_) {
+            detail = line.state;
+            break;
+        }
     }
-    actor_state_row_->mark_dirty();
+    if (lines.empty()) {
+        detail = agent_state_summary_;
+    }
+    if (actor_state_row_ != nullptr) {
+        actor_state_row_->set_detail(detail);
+    }
 }
 
 void ChatApp::refresh_chat_header() {
@@ -5165,7 +5263,8 @@ bool ChatApp::apply_pending_updates() {
     }
     if (has_actor_summary && actor_state_row_ != nullptr) {
         changed = true;
-        actor_state_row_->set_detail(actor_summary);
+        agent_state_summary_ = actor_summary;
+        publish_agent_state("");
     }
 
     if (actor_chrome_refresh) {

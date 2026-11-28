@@ -20,12 +20,13 @@ type TemplateSummary struct {
 }
 
 type templateDocument struct {
-	ID          string   `yaml:"id"`
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Settings    Settings `yaml:"settings"`
+	ID              string   `yaml:"id"`
+	Name            string   `yaml:"name"`
+	Description     string   `yaml:"description"`
+	Settings        Settings `yaml:"settings"`
 	FewShotExamples []ExampleTurn
-	StateSchema     map[string]any
+	StateSchema     map[string]any `yaml:"state_schema"`
+	StateDynamic    bool           `yaml:"state_dynamic"`
 }
 
 // TemplateDirs returns search paths (project overrides global overrides bundled).
@@ -168,10 +169,29 @@ func ApplyChatTemplate(s *Session, projectRoot, templateID string) error {
 	if err != nil {
 		return err
 	}
+	preservedStates := cloneAgentStates(s.State.Settings.AgentStates)
+	preservedPrimary := s.State.Settings.PrimaryAgentID
 	applySettingsReplace(&s.State.Settings, doc.Settings)
+	s.State.Settings.AgentStates = preservedStates
+	s.State.Settings.PrimaryAgentID = preservedPrimary
 	s.State.Settings.TemplateID = strings.TrimSpace(doc.ID)
 	s.State.Settings.FewShotExamples = append([]ExampleTurn(nil), doc.FewShotExamples...)
-	s.State.Settings.ActorState = actorStateFromSchema(doc.StateSchema)
+	appliedID := strings.TrimSpace(doc.ID)
+	if s.State.Settings.AgentStates == nil {
+		s.State.Settings.AgentStates = map[string]map[string]string{}
+	}
+	if s.State.Settings.AgentStates[appliedID] == nil {
+		s.State.Settings.AgentStates[appliedID] = map[string]string{}
+	}
+	schemaState := actorStateFromSchema(doc.StateSchema)
+	for key, value := range schemaState {
+		if _, exists := s.State.Settings.AgentStates[appliedID][key]; !exists {
+			s.State.Settings.AgentStates[appliedID][key] = value
+		}
+	}
+	s.State.Settings.recordAgentPolicy(appliedID, schemaState, doc.StateDynamic)
+	s.State.Settings.ActorState = cloneStringMap(s.State.Settings.AgentStates[appliedID])
+	s.State.Settings.EnsureAgents()
 	if v := strings.TrimSpace(doc.Settings.TemplateDisplayName); v != "" {
 		s.State.Settings.TemplateDisplayName = v
 	} else if v := strings.TrimSpace(doc.Name); v != "" {

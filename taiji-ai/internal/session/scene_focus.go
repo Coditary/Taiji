@@ -61,9 +61,27 @@ func BuildTurnSceneReminder(projectRoot, goal string, settings Settings) string 
 	if stateLine != "" {
 		parts = append(parts, "Aktueller Actor-State (verbindlich für diesen Turn): "+stateLine)
 	}
+	if note := stateKeyNote(settings); note != "" {
+		parts = append(parts, note)
+	}
 
 	if len(parts) == 0 {
 		return ""
 	}
 	return "[Turn focus]\n" + strings.Join(parts, "\n")
+}
+
+func stateKeyNote(settings Settings) string {
+	policy, ok := settings.AgentPolicies[settings.ActiveAgentID()]
+	if !ok || (len(policy.Keys) == 0 && !policy.Dynamic) {
+		return ""
+	}
+	keys := strings.Join(policy.Keys, ", ")
+	if policy.Dynamic {
+		if keys == "" {
+			return "Du darfst mit update_actor_state neue State-Keys anlegen."
+		}
+		return "Definierte State-Keys: " + keys + ". Du darfst mit update_actor_state neue Keys anlegen, wenn der Nutzer etwas Neues festlegt."
+	}
+	return "State-Keys sind festgelegt (" + keys + "). Lege keine neuen Keys an."
 }
