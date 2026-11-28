@@ -4481,6 +4481,7 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
+    refresh_actor_state_from_backend();
     refresh_status_footer();
     apply_composer_after_session_nav(project_root);
     focus_input();
@@ -4568,6 +4569,7 @@ void ChatApp::delete_project(const std::string& project_root) {
         sync_empty_state();
         refresh_decisions_sidebar();
         refresh_todos_sidebar();
+        refresh_actor_state_from_backend();
     }
 
     refresh_session_sidebar();
@@ -4629,6 +4631,7 @@ void ChatApp::delete_session(const std::string& project_root, const std::string&
         sync_empty_state();
         refresh_decisions_sidebar();
         refresh_todos_sidebar();
+        refresh_actor_state_from_backend();
     }
 
     refresh_session_sidebar();
@@ -4729,6 +4732,7 @@ void ChatApp::open_workspace_folder(const std::string& path) {
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
+    refresh_actor_state_from_backend();
     refresh_status_footer();
     refresh_chat_header();
     sync_empty_state();
@@ -4833,6 +4837,7 @@ void ChatApp::create_new_session(const std::string& project_root) {
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
+    refresh_actor_state_from_backend();
     refresh_status_footer();
     sync_empty_state();
     apply_composer_after_session_nav(project_root);
@@ -5360,6 +5365,35 @@ bool ChatApp::tick_natural_stream_pacing(int interval_ms) {
 
 void ChatApp::apply_agent_event_for_test(const char* event_json) {
     on_event(event_json, this);
+}
+
+void ChatApp::apply_switched_session_settings_for_test(const std::string& settings_json) {
+    show_actor_state_for_settings(settings_json);
+}
+
+void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        has_pending_actor_state_summary_ = false;
+        pending_actor_state_summary_.clear();
+    }
+    refresh_actor_state_sidebar(settings_json);
+}
+
+void ChatApp::refresh_actor_state_from_backend() {
+    if (taiji_handle_ == 0) {
+        show_actor_state_for_settings("{}");
+        return;
+    }
+    char scope_buf[] = "chat";
+    char* raw = taiji_settings_get(taiji_handle_, scope_buf);
+    if (raw == nullptr) {
+        show_actor_state_for_settings("{}");
+        return;
+    }
+    const std::string json = raw;
+    std::free(raw);
+    show_actor_state_for_settings(json);
 }
 
 void ChatApp::on_delta(const char* delta, void* user_data) {

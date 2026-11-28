@@ -38,3 +38,23 @@ TAIJI_TUI_TEST(actor_state_sidebar_updates_when_the_tool_sets_it) {
 
     TAIJI_TUI_CHECK(row->detail() == "mood: calm");
 }
+
+/// A chat switch must replace the sidebar actor state, including a chat that has none.
+TAIJI_TUI_TEST(actor_state_sidebar_follows_the_chat_that_is_open) {
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+
+    const char* event =
+        R"({"type":"observation","tool_name":"update_actor_state","text":"state[status]=Aufgabe t2 in Arbeit","data":{"actor_state_summary":"status: Aufgabe t2 in Arbeit"}})";
+    chat.apply_agent_event_for_test(event);
+    chat.apply_switched_session_settings_for_test("{}");
+    chat.poll_updates();
+
+    SidebarKvRow* row = actor_state_row(app);
+    TAIJI_TUI_CHECK(row != nullptr);
+    TAIJI_TUI_CHECK(row->detail().empty());
+
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"place: harbor"})");
+    TAIJI_TUI_CHECK(row->detail() == "place: harbor");
+}

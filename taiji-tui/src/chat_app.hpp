@@ -57,6 +57,7 @@ class ChatApp {
     void set_root();
     void poll_updates();
     void apply_agent_event_for_test(const char* event_json);
+    void apply_switched_session_settings_for_test(const std::string& settings_json);
 
   private:
     enum class TurnStatus { Queued, Running, Done, Cancelled };
@@ -185,6 +186,8 @@ class ChatApp {
     void refresh_session_sidebar();
     void refresh_template_chrome_from_settings(const std::string& settings_json);
     void refresh_actor_state_sidebar(const std::string& settings_json);
+    void show_actor_state_for_settings(const std::string& settings_json);
+    void refresh_actor_state_from_backend();
     void refresh_session_nav();
     void switch_to_session(const std::string& project_root, const std::string& session_id);
     std::string current_session_id() const;
