@@ -1192,7 +1192,7 @@ void ActivityLog::invalidate_all_body_caches() {
 
 void ActivityLog::clear() {
     entries_.clear();
-    received_think_deltas_ = false;
+    thinking_phase_streamed_ = false;
     spinner_ms_ = 0;
     pipeline_title_.clear();
     generating_tail_ = false;
@@ -1214,10 +1214,13 @@ void ActivityLog::set_generating_tail(bool show, std::string label) {
     if (generating_tail_ == show && generating_label_ == label) {
         return;
     }
+    const bool visibility_changed = generating_tail_ != show;
     generating_tail_ = show;
     generating_label_ = std::move(label);
     mark_dirty();
-    mark_layout_dirty();
+    if (visibility_changed) {
+        mark_layout_dirty();
+    }
 }
 
 std::string ActivityLog::scope_label(Scope scope) {
@@ -1263,14 +1266,44 @@ std::string ActivityLog::scope_label(Scope scope) {
     return "Tool";
 }
 
+bool ActivityLog::show_generating_status(const std::string& visible_reply) {
+    return visible_reply.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
 std::string ActivityLog::format_duration(int64_t ms) {
-    char buf[32];
-    if (ms < 1000) {
-        std::snprintf(buf, sizeof(buf), "%dms", static_cast<int>(ms));
-    } else {
-        std::snprintf(buf, sizeof(buf), "%.1fs", static_cast<double>(ms) / 1000.0);
+    if (ms < 0) {
+        ms = 0;
     }
-    return buf;
+    if (ms < 1000) {
+        return std::to_string(ms) + "ms";
+    }
+    if (ms < 60000) {
+        char buf[32];
+        if (ms < 10000) {
+            std::snprintf(buf, sizeof(buf), "%.1fs", static_cast<double>(ms) / 1000.0);
+            std::string text = buf;
+            if (text.size() >= 3 && text.compare(text.size() - 3, 3, ".0s") == 0) {
+                text.erase(text.size() - 3, 2);
+            }
+            return text;
+        }
+        const int64_t secs = (ms + 500) / 1000;
+        return std::to_string(secs) + "s";
+    }
+    const int64_t total_sec = (ms + 500) / 1000;
+    const int64_t hours = total_sec / 3600;
+    const int64_t mins = (total_sec % 3600) / 60;
+    const int64_t secs = total_sec % 60;
+    if (hours > 0) {
+        if (mins == 0) {
+            return std::to_string(hours) + "h";
+        }
+        return std::to_string(hours) + "h " + std::to_string(mins) + "m";
+    }
+    if (secs == 0) {
+        return std::to_string(mins) + "m";
+    }
+    return std::to_string(mins) + "m " + std::to_string(secs) + "s";
 }
 
 int64_t ActivityLog::elapsed_ms(const Entry& entry) const {
@@ -1295,6 +1328,7 @@ void ActivityLog::begin_thinking() {
     if (running_thinking_entry() != nullptr) {
         return;
     }
+    thinking_phase_streamed_ = false;
     Entry entry;
     entry.scope = Scope::Thinking;
     entry.running = true;
@@ -1306,26 +1340,35 @@ void ActivityLog::begin_thinking() {
 
 void ActivityLog::append_thinking(const std::string& delta) {
     begin_thinking();
-    received_think_deltas_ = true;
+    thinking_phase_streamed_ = true;
     Entry* entry = running_thinking_entry();
     if (entry == nullptr) {
         return;
     }
     entry->body += delta;
     entry->streamed = true;
+    invalidate_body_cache(*entry);
     if (entry->expanded) {
         mark_layout_dirty();
     }
     mark_dirty();
 }
 
-void ActivityLog::add_thought(const std::string& text) {
-    // When thinking was streamed live the entries already hold the text;
-    // completed thought events would duplicate it.
-    if (received_think_deltas_) {
+void ActivityLog::add_thought(const std::string& text, int64_t duration_ms) {
+    if (Entry* entry = running_thinking_entry()) {
+        if ((!thinking_phase_streamed_ || entry->body.empty()) && !text.empty()) {
+            entry->body = text;
+            invalidate_body_cache(*entry);
+        }
+        if (duration_ms >= 0) {
+            entry->duration_ms = duration_ms;
+            entry->has_duration = true;
+        }
         end_thinking();
+        thinking_phase_streamed_ = false;
         return;
     }
+    thinking_phase_streamed_ = false;
     if (text.empty()) {
         return;
     }
@@ -1333,6 +1376,10 @@ void ActivityLog::add_thought(const std::string& text) {
     entry.scope = Scope::Thinking;
     entry.running = false;
     entry.body = text;
+    if (duration_ms >= 0) {
+        entry.duration_ms = duration_ms;
+        entry.has_duration = true;
+    }
     entries_.push_back(std::move(entry));
     mark_dirty();
     mark_layout_dirty();
@@ -2040,7 +2087,7 @@ std::string ActivityLog::running_label() const {
             continue;
         }
         if (entry.scope == Scope::Thinking) {
-            return "Thinking…";
+            return thinking_header(entry);
         }
         return entry_title(entry);
     }
@@ -2207,7 +2254,11 @@ bool ActivityLog::entry_has_expandable_body(const Entry& entry) const {
 }
 
 bool ActivityLog::entry_header_expandable(const Entry& entry) const {
-    if (entry.scope == Scope::FileDiff || entry.running) {
+    if (entry.scope == Scope::FileDiff) {
+        return false;
+    }
+    // A running tool has no body yet. Thinking does, and it grows while streaming.
+    if (entry.running && entry.scope != Scope::Thinking) {
         return false;
     }
     return entry_has_expandable_body(entry);
@@ -2249,15 +2300,26 @@ void ActivityLog::paint_header_expand_affordance(tuinator::PaintContext& ctx, in
     paint_text_with_background(ctx, x, y, glyph, style);
 }
 
+std::string ActivityLog::thinking_header(const Entry& entry) const {
+    const std::string duration = format_duration(entry.running ? elapsed_ms(entry) : entry.duration_ms);
+    if (entry.running || entry.has_duration) {
+        const char* key = entry.running ? "activity.thinking_live" : "activity.thought_for";
+        const std::string pattern = ui_shell(key);
+        if (!pattern.empty()) {
+            return ui_format(pattern, "duration", duration);
+        }
+        if (entry.running) {
+            return "Thinking… · " + duration;
+        }
+        return "Thought for " + duration;
+    }
+    const std::string done = ui_shell("activity.thought");
+    return done.empty() ? "Thought" : done;
+}
+
 std::string ActivityLog::header_text(const Entry& entry) const {
     if (entry.scope == Scope::Thinking) {
-        if (entry.running) {
-            return "Thinking… · " + format_duration(elapsed_ms(entry));
-        }
-        if (entry.has_duration) {
-            return "Thought for " + format_duration(entry.duration_ms);
-        }
-        return "Thought";
+        return thinking_header(entry);
     }
 
     std::string text = entry_title(entry);

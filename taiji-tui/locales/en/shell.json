@@ -76,6 +76,10 @@
   "activity": {
     "mcp": "MCP",
     "thinking": "Thinking",
+    "thinking_live": "Thinking… · {duration}",
+    "thought_for": "Thought for {duration}",
+    "thought": "Thought",
+    "working": "Working…",
     "tool": "Tool",
     "skill": "Skill",
     "decision": "Decision",

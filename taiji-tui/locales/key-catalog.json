@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 441,
+  "key_count": 445,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -310,8 +310,12 @@
       "activity.question",
       "activity.skill",
       "activity.thinking",
+      "activity.thinking_live",
+      "activity.thought",
+      "activity.thought_for",
       "activity.tool",
       "activity.trace.explored_prefix",
+      "activity.working",
       "chat.author_summary",
       "chat.author_you",
       "chat.thinking",
@@ -1874,6 +1878,21 @@
     },
     {
       "module": "shell",
+      "key": "activity.thinking_live",
+      "en": "Thinking… · {duration}"
+    },
+    {
+      "module": "shell",
+      "key": "activity.thought",
+      "en": "Thought"
+    },
+    {
+      "module": "shell",
+      "key": "activity.thought_for",
+      "en": "Thought for {duration}"
+    },
+    {
+      "module": "shell",
       "key": "activity.tool",
       "en": "Tool"
     },
@@ -1881,6 +1900,11 @@
       "module": "shell",
       "key": "activity.trace.explored_prefix",
       "en": "Explored "
+    },
+    {
+      "module": "shell",
+      "key": "activity.working",
+      "en": "Working…"
     },
     {
       "module": "shell",

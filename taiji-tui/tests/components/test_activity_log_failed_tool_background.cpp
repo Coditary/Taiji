@@ -8,6 +8,7 @@
 
 #include "activity_log.hpp"
 #include "support/test_harness.hpp"
+#include "ui_chat_column.hpp"
 #include "ui_chat_spacing.hpp"
 #include "ui_test_ids.hpp"
 #include "ui_theme.hpp"
@@ -202,4 +203,122 @@ TAIJI_TUI_TEST(activity_log_scrolled_viewport_shows_the_tail) {
     const std::string snapshot = backend.snapshot();
     TAIJI_TUI_CHECK(snapshot.find("toolrow11") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("toolrow0") == std::string::npos);
+}
+
+std::unique_ptr<ActivityLog> make_activity_log() {
+    tuinator::Style muted;
+    muted.foreground_rgb = tuinator::rgb(140, 145, 160);
+    tuinator::Style active;
+    active.foreground_rgb = tuinator::rgb(220, 225, 240);
+    auto log = std::make_unique<ActivityLog>(active, muted);
+    log->set_wrap_width(64);
+    ui_set_chat_stream_panel_width(0);
+    ui_set_chat_stream_max_cols(0);
+    return log;
+}
+
+TAIJI_TUI_TEST(activity_log_running_tool_is_not_labeled_thinking) {
+    auto log = make_activity_log();
+    log->start_tool("grep", R"({"pattern":"theme"})", false, false, "", "");
+    const std::string label = log->running_label();
+    TAIJI_TUI_CHECK(label.find("Thinking") == std::string::npos);
+    TAIJI_TUI_CHECK(label.find("Denken") == std::string::npos);
+    TAIJI_TUI_CHECK(label.find("grep") != std::string::npos);
+
+    log->finish_tool("grep", "ok", "", 40);
+    log->start_tool("list_dir", R"({"path":"."})", false, false, "", "");
+    const std::string again = log->running_label();
+    TAIJI_TUI_CHECK(again.find("list_dir") != std::string::npos);
+    TAIJI_TUI_CHECK(again.find("Thinking") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(activity_log_click_shows_the_thought_while_it_streams) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    log->begin_thinking();
+    log->append_thinking("alpha plan");
+    const std::string live = log->running_label();
+    TAIJI_TUI_CHECK(live.find("0ms") != std::string::npos);
+    TAIJI_TUI_CHECK(live.find("Thinking") != std::string::npos || live.find("Denkt") != std::string::npos);
+    tuinator::testing::AppDriver driver({72, 16}, std::move(owned));
+    driver.present();
+    click_activity_log_header(driver);
+    driver.present();
+
+    std::string snapshot = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snapshot.find("alpha plan") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("0") != std::string::npos);
+
+    log->append_thinking(" and beta");
+    driver.present();
+    snapshot = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snapshot.find("alpha plan and beta") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("list_dir") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(activity_log_keeps_a_later_thought_and_its_duration) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    log->begin_thinking();
+    log->append_thinking("first pass");
+    log->add_thought("first pass", 800);
+    log->add_thought("second plan", 12000);
+    log->set_layout_row_gap(0);
+    tuinator::testing::AppDriver driver({72, 16}, std::move(owned));
+    driver.present();
+
+    const std::string headers = driver.snapshot_text();
+    TAIJI_TUI_CHECK(headers.find("12") != std::string::npos);
+    TAIJI_TUI_CHECK(headers.find("800") != std::string::npos);
+
+    tuinator::Widget& widget = driver.require(taiji::ui::test_id::kActivityLog);
+    const tuinator::Rect bounds = widget.bounds();
+    tuinator::MouseEvent press;
+    press.position = {bounds.x + 6, bounds.y + 1};
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.left_pressed = true;
+    driver.app().dispatch_event(press);
+    tuinator::MouseEvent release = press;
+    release.action = tuinator::MouseAction::Release;
+    release.left_pressed = false;
+    driver.app().dispatch_event(release);
+    driver.present();
+    const std::string opened = driver.snapshot_text();
+    TAIJI_TUI_CHECK(opened.find("second plan") != std::string::npos);
+    TAIJI_TUI_CHECK(opened.find("first pass") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(generating_status_hides_once_the_reply_is_visible) {
+    TAIJI_TUI_CHECK(!ActivityLog::show_generating_status("Na klar!"));
+    TAIJI_TUI_CHECK(!ActivityLog::show_generating_status("Der letzte Leuchtturmwärter"));
+}
+
+TAIJI_TUI_TEST(generating_status_stays_while_the_reply_is_blank) {
+    TAIJI_TUI_CHECK(ActivityLog::show_generating_status(""));
+    TAIJI_TUI_CHECK(ActivityLog::show_generating_status("  \n\t"));
+}
+
+TAIJI_TUI_TEST(activity_log_generating_tail_does_not_repeat_the_reply) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    log->start_tool("grep", "{}", false, false, "", "");
+    log->finish_tool("grep", "ok", "", 10);
+    log->set_layout_row_gap(0);
+    log->set_generating_tail(ActivityLog::show_generating_status("Na klar!"), "Generating response...");
+    tuinator::testing::AppDriver driver({72, 12}, std::move(owned));
+    driver.present();
+    const std::string snapshot = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snapshot.find("Na klar!") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("Generating response") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(activity_log_formats_duration_in_ms_s_m_h) {
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(0) == "0ms");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(850) == "850ms");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(1500) == "1.5s");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(12000) == "12s");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(90000) == "1m 30s");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(120000) == "2m");
+    TAIJI_TUI_CHECK(ActivityLog::format_duration(3720000) == "1h 2m");
 }

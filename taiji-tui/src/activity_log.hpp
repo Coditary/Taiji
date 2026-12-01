@@ -31,8 +31,8 @@ class ActivityLog : public tuinator::Widget {
 
     void begin_thinking();
     void append_thinking(const std::string& delta);
-    /// Complete thought block from the backend; ignored when deltas streamed.
-    void add_thought(const std::string& text);
+    /// Complete thought block from the backend. duration_ms < 0 keeps the live clock.
+    void add_thought(const std::string& text, int64_t duration_ms = -1);
     void end_thinking();
 
     void start_tool(const std::string& tool_name, const std::string& args, bool is_mcp, bool is_skill,
@@ -56,6 +56,9 @@ class ActivityLog : public tuinator::Widget {
     void set_trace_mode(ActivityTraceMode mode);
     void set_file_diff_layout(FileDiffLayout layout);
     void set_layout_row_gap(int lines);
+    static std::string format_duration(int64_t ms);
+    /// True while the reply itself is not on screen yet.
+    static bool show_generating_status(const std::string& visible_reply);
     ActivityTraceMode trace_mode() const { return trace_mode_; }
     /// Scroll-content coordinates (see ChatApp::terminal_to_chat_content). Returns true if repaint needed.
     bool update_header_hover_at_content_point(const tuinator::Point& content_point);
@@ -121,7 +124,6 @@ class ActivityLog : public tuinator::Widget {
     void invalidate_all_body_caches();
 
     static std::string scope_label(Scope scope);
-    static std::string format_duration(int64_t ms);
     static std::vector<BodyLine> parse_diff(const std::string& diff, tuinator::Style muted, tuinator::Style add,
                                             tuinator::Style del);
     static std::vector<BodyLine> parse_file_diff_view(const std::string& diff, const std::string& path_hint,
@@ -137,6 +139,7 @@ class ActivityLog : public tuinator::Widget {
     int64_t elapsed_ms(const Entry& entry) const;
     std::string entry_title(const Entry& entry) const;
     std::string header_text(const Entry& entry) const;
+    std::string thinking_header(const Entry& entry) const;
     const std::vector<BodyLine>& body_lines(const Entry& entry) const;
     std::vector<BodyLine> thinking_body_lines(const Entry& entry) const;
     std::vector<BodyLine> tool_body_lines(const Entry& entry) const;
@@ -199,7 +202,7 @@ class ActivityLog : public tuinator::Widget {
     std::string tool_display_title(const std::string& tool_name) const;
 
     std::vector<Entry> entries_;
-    bool received_think_deltas_ = false;
+    bool thinking_phase_streamed_ = false;
     int spinner_ms_ = 0;
     int wrap_width_hint_ = 0;
     uint64_t taiji_handle_ = 0;

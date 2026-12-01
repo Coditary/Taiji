@@ -858,6 +858,7 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
     if (type == "thought") {
         update.kind = ToolEventUpdate::Kind::Thought;
         update.text = json_extract_string(json, "text");
+        update.duration_ms = json_extract_int(json, "duration_ms", -1);
         return true;
     }
     return false;
@@ -3177,12 +3178,22 @@ void ChatApp::refresh_status_footer() {
 void ChatApp::refresh_queue_ui(bool force) {
     std::vector<ChatTurn> turns;
     std::deque<std::size_t> queue;
+    bool reply_still_hidden = true;
     const bool worker_busy = is_worker_session_visible();
 
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns = turns_;
         queue = job_queue_;
+        if (has_active_turn_ && active_turn_index_ < turns_.size()) {
+            const ChatTurn& active = turns_[active_turn_index_];
+            std::string visible = active.assistant_preamble;
+            if (!visible.empty() && !active.assistant.empty()) {
+                visible.push_back('\n');
+            }
+            visible += active.assistant;
+            reply_still_hidden = ActivityLog::show_generating_status(visible);
+        }
     }
 
     std::string preview;
@@ -3206,9 +3217,8 @@ void ChatApp::refresh_queue_ui(bool force) {
     }
 
     const std::size_t waiting = queue.size();
-    if (worker_busy) {
+    if (worker_busy && reply_still_hidden) {
         if (waiting > 0) {
-            std::ostringstream out;
             set_footer_status(ui_format(ui_shell("status.generating_with_queue"), "count", std::to_string(waiting)));
         } else {
             set_footer_status(ui_shell("status.generating_esc_stop"));
@@ -3824,23 +3834,28 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         view.activity != nullptr && view.activity->has_running() && !waiting_for_user;
     const bool tools_started = view.activity != nullptr && view.activity->has_entries();
     const bool generating = is_active_turn && !activity_running && !waiting_for_user;
-    const bool waiting_for_model =
-        generating && turn.assistant.empty() && turn.assistant_preamble.empty();
+    std::string visible_reply = turn.assistant_preamble;
+    if (!visible_reply.empty() && !turn.assistant.empty()) {
+        visible_reply.push_back('\n');
+    }
+    visible_reply += turn.assistant;
+    const bool show_generating = ActivityLog::show_generating_status(visible_reply);
+    const bool waiting_for_model = generating && show_generating;
     // After tools finished, hide the spinner until answer tokens arrive — Route/List
     // already show progress; "Thinking" was misleading for nothink models.
+    // Once the reply itself is on screen, drop the generating chrome too.
     const bool show_wait_spinner = waiting_for_model && !tools_started;
     const bool showing_indicator = is_active_turn && !waiting_for_user &&
-                                   (activity_running || show_wait_spinner ||
-                                    (generating && !waiting_for_model));
-    const bool use_activity_tail = tools_started && generating && is_active_turn && !waiting_for_user;
+                                   (activity_running || show_wait_spinner);
+    const bool use_activity_tail =
+        tools_started && generating && show_generating && is_active_turn && !waiting_for_user;
     view.thinking->set_active(showing_indicator && !tools_started);
     if (showing_indicator && !tools_started) {
         if (activity_running) {
             view.thinking->set_label(view.activity->running_label());
         } else if (waiting_for_model) {
-            view.thinking->set_label("Loading model…");
-        } else {
-            view.thinking->set_label("Generating…");
+            const std::string working = ui_shell("activity.working");
+            view.thinking->set_label(working.empty() ? "Working…" : working);
         }
     }
 
@@ -5351,7 +5366,7 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
         view.activity->begin_thinking();
         break;
     case ToolEventUpdate::Kind::Thought:
-        view.activity->add_thought(update.text);
+        view.activity->add_thought(update.text, update.duration_ms);
         break;
     }
     refresh_turn_view(update.turn_index);

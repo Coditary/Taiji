@@ -8,8 +8,8 @@ ThinkingIndicator::ThinkingIndicator(tuinator::Style throbber_style, tuinator::S
     auto throbber = std::make_unique<tuinator::Throbber>("dots", throbber_style);
     throbber_ = throbber.get();
     add_child(std::move(throbber));
-    const std::string thinking = ui_shell("chat.thinking");
-    auto label = std::make_unique<tuinator::Label>(thinking.empty() ? "Thinking" : thinking, label_style);
+    const std::string working = ui_shell("activity.working");
+    auto label = std::make_unique<tuinator::Label>(working.empty() ? "Working…" : working, label_style);
     label_ = label.get();
     add_child(std::move(label));
 }

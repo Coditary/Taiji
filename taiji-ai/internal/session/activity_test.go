@@ -127,6 +127,45 @@ func TestFilterActivityEventsDedupesMemoryRecall(t *testing.T) {
 	}
 }
 
+func TestFilterActivityEventsKeepsThoughtsWithDuration(t *testing.T) {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	end := start.Add(1500 * time.Millisecond)
+	filtered := filterActivityEvents([]events.Event{
+		{Type: events.TypeThoughtStart, Timestamp: start},
+		{Type: events.TypeThinkDelta, Text: "partial"},
+		{Type: events.TypeThought, Text: "full plan", Timestamp: end},
+		{Type: events.TypeToolCall, ToolName: "grep"},
+	})
+	if len(filtered) != 2 {
+		t.Fatalf("filtered = %#v", filtered)
+	}
+	if filtered[0].Type != events.TypeThought || filtered[0].Text != "full plan" || filtered[0].DurationMs != 1500 {
+		t.Fatalf("thought = %#v", filtered[0])
+	}
+	if filtered[1].ToolName != "grep" {
+		t.Fatalf("tool = %#v", filtered[1])
+	}
+}
+
+func TestFilterActivityEventsKeepsThoughtWithoutStart(t *testing.T) {
+	filtered := filterActivityEvents([]events.Event{
+		{Type: events.TypeThought, Text: "solo note"},
+	})
+	if len(filtered) != 1 || filtered[0].Text != "solo note" || filtered[0].DurationMs != 0 {
+		t.Fatalf("filtered = %#v", filtered)
+	}
+}
+
+func TestFilterActivityEventsDropsEmptyThought(t *testing.T) {
+	filtered := filterActivityEvents([]events.Event{
+		{Type: events.TypeThought, Text: "   "},
+		{Type: events.TypeToolCall, ToolName: "list_dir"},
+	})
+	if len(filtered) != 1 || filtered[0].ToolName != "list_dir" {
+		t.Fatalf("filtered = %#v", filtered)
+	}
+}
+
 func TestFilterActivityEventsIncludesMemoryStored(t *testing.T) {
 	filtered := filterActivityEvents([]events.Event{
 		{Type: events.TypeMemoryStored, Step: 900, Text: "stored id=abc"},

@@ -253,8 +253,28 @@ func EventsThroughTurn(all []events.Event, throughTurn int) []events.Event {
 
 func filterActivityEvents(evts []events.Event) []events.Event {
 	var out []events.Event
+	var thinkingSince time.Time
 	for _, ev := range evts {
 		switch ev.Type {
+		case events.TypeThoughtStart:
+			if !ev.Timestamp.IsZero() {
+				thinkingSince = ev.Timestamp
+			}
+		case events.TypeThought:
+			text := strings.TrimSpace(ev.Text)
+			if text == "" {
+				thinkingSince = time.Time{}
+				continue
+			}
+			copied := ev
+			copied.Text = text
+			if copied.DurationMs <= 0 && !thinkingSince.IsZero() && !ev.Timestamp.IsZero() {
+				if ms := ev.Timestamp.Sub(thinkingSince).Milliseconds(); ms > 0 {
+					copied.DurationMs = ms
+				}
+			}
+			thinkingSince = time.Time{}
+			out = append(out, copied)
 		case events.TypeToolCall, events.TypeObservation:
 			out = append(out, ev)
 		case events.TypeMemoryRecalled:

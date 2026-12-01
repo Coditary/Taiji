@@ -76,6 +76,10 @@
   "activity": {
     "mcp": "MCP-Aufruf",
     "thinking": "Denken",
+    "thinking_live": "Denkt nach… · {duration}",
+    "thought_for": "Gedacht für {duration}",
+    "thought": "Gedanke",
+    "working": "Arbeitet…",
     "tool": "Werkzeug",
     "skill": "Fertigkeit",
     "decision": "Entscheidung",
