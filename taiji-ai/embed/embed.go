@@ -153,6 +153,29 @@ func setInitError(msg string) {
 
 func main() {}
 
+// taiji_setenv updates the process environment the Go runtime actually reads.
+// C setenv after startup is invisible to os.Getenv, which keeps its own copy.
+// A nil or empty value unsets the key. The caller must not rely on the pointer
+// remaining valid; the value is copied.
+//
+//export taiji_setenv
+func taiji_setenv(key *C.char, value *C.char) {
+	k := strings.TrimSpace(C.GoString(key))
+	if k == "" {
+		return
+	}
+	if value == nil || C.GoString(value) == "" {
+		_ = os.Unsetenv(k)
+		return
+	}
+	_ = os.Setenv(k, C.GoString(value))
+}
+
+//export taiji_getenv
+func taiji_getenv(key *C.char) *C.char {
+	return C.CString(os.Getenv(C.GoString(key)))
+}
+
 //export taiji_init
 func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t {
 	setInitError("")
@@ -186,6 +209,11 @@ func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t 
 		return 0
 	}
 
+	// Register before the binding lookup. Local sessions live under <root>/.taiji,
+	// and that path is only chosen once the project is in the registry. Doing it
+	// afterwards misses the last chat on the first open of a local project.
+	_ = taijicfg.RegisterProject(cfg.Root, localMode != 0)
+
 	sess, resumed, err := resolveEmbedSession(cfg.Root, dir)
 	if err != nil {
 		setInitError(err.Error())
@@ -203,8 +231,6 @@ func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t 
 			return 0
 		}
 	}
-
-	_ = taijicfg.RegisterProject(cfg.Root, localMode != 0)
 
 	var activeSkills []string
 	if sess != nil {
@@ -1910,15 +1936,24 @@ func taiji_agent_transcript(handle C.uint64_t, agentID *C.char) *C.char {
 	return C.CString(text)
 }
 
+//export taiji_settings_get_local
+func taiji_settings_get_local(handle C.uint64_t, scope *C.char) *C.char {
+	return settingsJSON(handle, scope, false)
+}
+
 //export taiji_settings_get
 func taiji_settings_get(handle C.uint64_t, scope *C.char) *C.char {
+	return settingsJSON(handle, scope, true)
+}
+
+func settingsJSON(handle C.uint64_t, scope *C.char, refreshProviders bool) *C.char {
 	handlesMu.Lock()
 	h, ok := handles[uint64(handle)]
 	handlesMu.Unlock()
 	if !ok || h == nil {
 		return C.CString("{}")
 	}
-	if h.cfg != nil {
+	if refreshProviders && h.cfg != nil {
 		res, err := provider.RefreshProvidersFromWuji(context.Background(), h.cfg)
 		if err == nil && res.Connected && (res.Added > 0 || res.Updated > 0) {
 			_ = h.cfg.Save()

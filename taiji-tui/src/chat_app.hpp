@@ -274,7 +274,8 @@ class ChatApp {
     void refresh_speech_input_prefs();
     void toggle_speech_input();
     void apply_ui_theme(const std::string& theme_id);
-    void start_background_init();
+    void load_startup_state();
+    void fetch_model_card_if_pending();
     void poll_background_init();
     void poll_runtime_ready();
     void poll_mcp_after_ready();
@@ -309,6 +310,9 @@ class ChatApp {
     tuinator::VBox* chat_log_ = nullptr;
     std::string chat_model_label_;
     std::string chat_thinking_mode_;
+    std::string model_card_model_;
+    bool model_card_pending_ = false;
+    bool model_card_poll_seen_ = false;
     std::string thinking_choice_;
     std::string thinking_choice_model_;
     tuinator::ScrollView* chat_scroll_ = nullptr;

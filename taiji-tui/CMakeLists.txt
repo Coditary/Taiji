@@ -336,6 +336,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/integration/test_sidebar_column.cpp
         tests/integration/test_theme_picker_ctrl_t_prompt_layout.cpp
         tests/integration/test_theme_picker_chat_app.cpp
+        tests/integration/test_startup_first_frame.cpp
         tests/i18n/test_locale_catalog.cpp
         tests/i18n/test_locale_render.cpp
     )

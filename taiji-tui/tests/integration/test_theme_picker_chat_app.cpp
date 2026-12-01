@@ -1,5 +1,8 @@
 #include <cstdlib>
+#include <filesystem>
+#include <string>
 
+#include <libtaiji.h>
 #include <tuinator/backend/memory_backend.hpp>
 #include <tuinator/core/application.hpp>
 #include <tuinator/core/event.hpp>
@@ -41,6 +44,27 @@ int painted_prompt_cells(const tuinator::MemoryTerminalBackend& memory, const tu
 /// Full ChatApp: after theme pick, painted prompt width must match baseline without waiting for poll_updates.
 TAIJI_TUI_TEST(theme_picker_ctrl_t_enter_keeps_prompt_in_full_chat_app) {
     setenv("TAIJI_LOCAL", "1", 1);
+    // Keep RegisterProject off the user's real ~/.config/taiji/projects.json.
+    // Go reads its own environment copy, so C setenv is not enough.
+    char* previous_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    const std::filesystem::path xdg = std::filesystem::temp_directory_path() / "taiji-theme-picker-xdg";
+    std::filesystem::create_directories(xdg);
+    const std::string xdg_text = xdg.string();
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_text.c_str()));
+    struct RestoreXdg {
+        char* previous;
+        std::filesystem::path dir;
+        ~RestoreXdg() {
+            if (previous != nullptr && previous[0] != '\0') {
+                taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), previous);
+            } else {
+                taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), nullptr);
+            }
+            std::free(previous);
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } restore{previous_xdg, xdg};
 
     tuinator::Application app(tuinator::MemoryTerminalBackend::create({120, 36}));
     ChatApp chat(app);

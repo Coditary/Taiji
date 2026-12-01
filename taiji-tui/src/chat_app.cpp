@@ -1444,34 +1444,29 @@ void ChatApp::set_root() {
     focus_input();
     refresh_session_nav();
     app_.set_interval(kPollIntervalMs, [this]() { poll_updates(); });
-    start_background_init();
+    load_startup_state();
 }
 
-void ChatApp::start_background_init() {
-    init_thread_ = std::thread([this]() {
-        char* init_error = nullptr;
-        std::string work_dir = startup_project_root_;
-        if (work_dir.empty()) {
-            if (char* buf = getcwd(nullptr, 0); buf != nullptr) {
-                work_dir = buf;
-                std::free(buf);
-            }
+void ChatApp::load_startup_state() {
+    char* init_error = nullptr;
+    std::string work_dir = startup_project_root_;
+    if (work_dir.empty()) {
+        if (char* buf = getcwd(nullptr, 0); buf != nullptr) {
+            work_dir = buf;
+            std::free(buf);
         }
-        const int local_mode = startup_local_mode_ ? 1 : 0;
-        const uint64_t handle =
-            taiji_init(work_dir.empty() ? nullptr : const_cast<char*>(work_dir.c_str()), local_mode, &init_error);
-        std::string err;
-        if (init_error != nullptr) {
-            err = init_error;
-            std::free(init_error);
-        }
-        {
-            std::lock_guard<std::mutex> lock(init_mu_);
-            init_handle_ = handle;
-            init_error_ = std::move(err);
-        }
-        init_finished_.store(true);
-    });
+    }
+    const int local_mode = startup_local_mode_ ? 1 : 0;
+    const uint64_t handle =
+        taiji_init(work_dir.empty() ? nullptr : const_cast<char*>(work_dir.c_str()), local_mode, &init_error);
+    std::string err;
+    if (init_error != nullptr) {
+        err = init_error;
+        std::free(init_error);
+    }
+    init_finished_.store(true);
+    init_joined_ = true;
+    apply_bootstrap_handle(handle, err);
 }
 
 void ChatApp::apply_bootstrap_handle(uint64_t handle, const std::string& error) {
@@ -1492,19 +1487,21 @@ void ChatApp::apply_bootstrap_handle(uint64_t handle, const std::string& error) 
         settings_modal_->set_handle(taiji_handle_);
     }
     footer_text_ = ui_shell("status.starting_agent").empty() ? "Starting agent…" : ui_shell("status.starting_agent");
+    // Theme and the other saved look prefs land before the project list and the
+    // resumed transcript, so the first frame is already the user's screen.
     refresh_appearance_prefs();
+    refresh_session_nav();
+    refresh_chat_header();
+    reload_turns_from_backend();
     refresh_input_model_info();
     refresh_context_sidebar();
     refresh_session_sidebar();
-    refresh_session_nav();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
     refresh_status_footer();
     refresh_speech_input_prefs();
-    refresh_chat_header();
-    reload_turns_from_backend();
     if (startup_new_session_) {
         const std::string root = normalize_project_root(startup_project_root_);
         startup_new_session_ = false;
@@ -1642,6 +1639,13 @@ void ChatApp::poll_updates() {
     }
 
     poll_background_init();
+    if (!model_card_poll_seen_) {
+        // The first poll can run before the first paint. Leave the model card
+        // for the poll after that so Ollama cannot hold the opening frame.
+        model_card_poll_seen_ = true;
+    } else {
+        fetch_model_card_if_pending();
+    }
     poll_runtime_ready();
     poll_mcp_after_ready();
     sync_workspace_layout();
@@ -2060,7 +2064,7 @@ void ChatApp::refresh_appearance_prefs() {
         return;
     }
     char scope_buf[] = "chat";
-    char* raw = taiji_settings_get(taiji_handle_, scope_buf);
+    char* raw = taiji_settings_get_local(taiji_handle_, scope_buf);
     if (raw == nullptr) {
         return;
     }
@@ -2238,7 +2242,7 @@ void ChatApp::refresh_speech_input_prefs() {
         return;
     }
     char scope_buf[] = "chat";
-    char* raw = taiji_settings_get(taiji_handle_, scope_buf);
+    char* raw = taiji_settings_get_local(taiji_handle_, scope_buf);
     if (raw == nullptr) {
         return;
     }
@@ -2726,20 +2730,12 @@ void ChatApp::refresh_input_model_info() {
     const std::string model_text = model != nullptr ? model : "";
     const std::string provider_text = provider != nullptr ? provider : "";
     note_chat_model_label(format_model_display_label(model_text));
-    std::string fetched_thinking;
-    if (!model_text.empty()) {
-        char* mode = taiji_model_thinking_mode(const_cast<char*>(model_text.c_str()));
-        if (mode != nullptr) {
-            fetched_thinking = mode;
-            std::free(mode);
-        }
-    }
     if (!thinking_choice_.empty() && thinking_choice_model_ == model_text) {
         chat_thinking_mode_ = thinking_choice_;
-    } else {
-        thinking_choice_.clear();
-        thinking_choice_model_.clear();
-        chat_thinking_mode_ = fetched_thinking;
+        model_card_pending_ = false;
+    } else if (!model_text.empty()) {
+        model_card_model_ = model_text;
+        model_card_pending_ = true;
     }
     sync_thinking_level();
     input_->set_model_info(chat_model_label_, provider_text);
@@ -2749,6 +2745,34 @@ void ChatApp::refresh_input_model_info() {
     }
     if (provider != nullptr) {
         std::free(provider);
+    }
+}
+
+void ChatApp::fetch_model_card_if_pending() {
+    if (!model_card_pending_ || taiji_handle_ == 0 || model_card_model_.empty()) {
+        return;
+    }
+    const std::string model_text = model_card_model_;
+    model_card_pending_ = false;
+    char* mode = taiji_model_thinking_mode(const_cast<char*>(model_text.c_str()));
+    std::string fetched_thinking;
+    if (mode != nullptr) {
+        fetched_thinking = mode;
+        std::free(mode);
+    }
+    if (!thinking_choice_.empty() && thinking_choice_model_ == model_text) {
+        chat_thinking_mode_ = thinking_choice_;
+    } else {
+        thinking_choice_.clear();
+        thinking_choice_model_.clear();
+        chat_thinking_mode_ = fetched_thinking;
+    }
+    sync_thinking_level();
+    if (input_ != nullptr) {
+        input_->set_thinking_mode(chat_thinking_mode_);
+    }
+    if (context_panel_ != nullptr) {
+        context_panel_->set_thinking_mode(chat_thinking_mode_);
     }
 }
 

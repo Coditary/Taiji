@@ -53,7 +53,8 @@ inline bool layer_selected(const char* file) {
     }
     const std::string path = file != nullptr ? file : "";
     const bool in_integration = path.find("tests/integration/") != std::string::npos;
-    const bool system = path.find("test_theme_picker_chat_app.cpp") != std::string::npos;
+    const bool system = path.find("test_theme_picker_chat_app.cpp") != std::string::npos ||
+                        path.find("test_startup_first_frame.cpp") != std::string::npos;
     const std::string want = layer;
     if (want == "unit") {
         return !in_integration;

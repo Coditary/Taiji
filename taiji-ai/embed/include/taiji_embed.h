@@ -44,6 +44,8 @@ typedef void (*taiji_delta_cb)(const char* delta, void* user_data);
 typedef void (*taiji_done_cb)(int ok, const char* error, const char* answer, void* user_data);
 typedef void (*taiji_event_cb)(const char* event_json, void* user_data);
 
+void taiji_setenv(char* key, char* value);
+char* taiji_getenv(char* key);
 uint64_t taiji_init(char* work_dir, int local_mode, char** error_out);
 int taiji_runtime_ready(uint64_t handle);
 char* taiji_runtime_error(uint64_t handle);
@@ -99,6 +101,7 @@ int taiji_question_reply(uint64_t handle, char* request_id, char* answers_json);
 int taiji_question_reject(uint64_t handle, char* request_id);
 
 char* taiji_settings_get(uint64_t handle, char* scope);
+char* taiji_settings_get_local(uint64_t handle, char* scope);
 int taiji_settings_apply(uint64_t handle, char* json_payload);
 char* taiji_stt_toggle(uint64_t handle);
 char* taiji_provider_models(uint64_t handle, char* provider_id);
