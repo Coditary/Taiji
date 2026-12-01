@@ -441,6 +441,9 @@ void SettingsModal::open() {
     sync_content_scroll();
     capture_saved_snapshot();
     mark_layout_dirty();
+    if (on_preview_baseline_) {
+        on_preview_baseline_(draft_);
+    }
 }
 
 void SettingsModal::close(bool applied) {

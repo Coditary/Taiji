@@ -14,6 +14,18 @@
 #include "support/test_harness.hpp"
 #include "ui_test_ids.hpp"
 
+TAIJI_TUI_TEST(theme_preview_keeps_the_chat_layout_when_only_the_theme_changes) {
+    SettingsModal::Draft applied;
+    SettingsModal::Draft next = applied;
+    next.ui_theme = "nord";
+    TAIJI_TUI_CHECK(!SettingsModal::preview_needs_chat_layout(applied, next));
+    next.chat_width = "80";
+    TAIJI_TUI_CHECK(SettingsModal::preview_needs_chat_layout(applied, next));
+    next = applied;
+    next.ui_locale = "de";
+    TAIJI_TUI_CHECK(SettingsModal::preview_needs_chat_layout(applied, next));
+}
+
 namespace {
 
 tuinator::KeyPress ctrl_t_key() {

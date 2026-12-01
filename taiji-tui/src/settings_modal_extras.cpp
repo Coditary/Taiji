@@ -110,6 +110,32 @@ void SettingsModal::rebuild_fuzzy_filter() {
     }
 }
 
+bool SettingsModal::preview_needs_chat_layout(const Draft& applied, const Draft& next) {
+    return applied.ui_locale != next.ui_locale || applied.tool_labels_locale != next.tool_labels_locale ||
+           applied.ui_corners != next.ui_corners || applied.tool_call_density != next.tool_call_density ||
+           applied.file_diff_layout != next.file_diff_layout ||
+           applied.activity_spacing_lines != next.activity_spacing_lines ||
+           applied.message_spacing_lines != next.message_spacing_lines ||
+           applied.activity_show_pipeline_title != next.activity_show_pipeline_title ||
+           applied.tool_expand_show_parameters != next.tool_expand_show_parameters ||
+           applied.tool_expand_show_result != next.tool_expand_show_result ||
+           applied.tool_expand_args_format != next.tool_expand_args_format ||
+           applied.tool_expand_result_format != next.tool_expand_result_format ||
+           applied.chat_width != next.chat_width || applied.message_timestamps != next.message_timestamps ||
+           applied.message_time_clock != next.message_time_clock ||
+           applied.sticky_user_message != next.sticky_user_message ||
+           applied.user_message_fill_background != next.user_message_fill_background ||
+           applied.assistant_message_fill_background != next.assistant_message_fill_background ||
+           applied.user_message_style != next.user_message_style ||
+           applied.user_message_align != next.user_message_align ||
+           applied.user_message_max_width_pct != next.user_message_max_width_pct ||
+           applied.assistant_message_style != next.assistant_message_style ||
+           applied.assistant_message_align != next.assistant_message_align ||
+           applied.assistant_message_max_width_pct != next.assistant_message_max_width_pct ||
+           applied.keybinding_style != next.keybinding_style ||
+           applied.vim_escape_sequence != next.vim_escape_sequence || applied.leader_key != next.leader_key;
+}
+
 void SettingsModal::preview_theme_fuzzy_selection() {
     if (fuzzy_picker_mode_ != FuzzyPickerMode::Theme || fuzzy_filtered_.empty()) {
         return;
@@ -609,18 +635,15 @@ void SettingsModal::open_theme_fuzzy() {
     for (const std::string& id : ids) {
         FuzzyEntry entry;
         entry.model = id;
-        if (ui_is_bundled_theme(id)) {
-            entry.line = id + "  ·  " + ui_theme_display_name(id);
-        } else {
-            entry.line = id + "  ·  user";
-        }
+        // Same row text as Ctrl+T: the display name, not "id · name".
+        entry.line = ui_is_bundled_theme(id) ? ui_theme_display_name(id) : id;
         entry.meta = id + " " + ui_theme_display_name(id) + " theme color palette stylesheet";
         fuzzy_entries_.push_back(std::move(entry));
     }
     if (std::find(ids.begin(), ids.end(), draft_.ui_theme) == ids.end() && !draft_.ui_theme.empty()) {
         FuzzyEntry entry;
         entry.model = draft_.ui_theme;
-        entry.line = draft_.ui_theme + "  ·  (missing file)";
+        entry.line = draft_.ui_theme;
         entry.meta = draft_.ui_theme;
         fuzzy_entries_.push_back(std::move(entry));
     }

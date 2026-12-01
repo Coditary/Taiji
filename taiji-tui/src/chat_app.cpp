@@ -943,8 +943,17 @@ void ChatApp::set_root() {
     image_preview_modal_ = shell->image_modal();
     agent_transcript_ = shell->agent_transcript();
     settings_modal_->set_handle(taiji_handle_);
+    settings_modal_->set_on_preview_baseline([this](const SettingsModal::Draft& draft) {
+        preview_layout_baseline_ = draft;
+    });
     settings_modal_->set_on_preview([this](const SettingsModal::Draft& draft) {
+        const bool relayout = !preview_layout_baseline_.has_value() ||
+                              SettingsModal::preview_needs_chat_layout(*preview_layout_baseline_, draft);
+        preview_layout_baseline_ = draft;
         apply_ui_theme(draft.ui_theme);
+        if (!relayout) {
+            return;
+        }
         // Live preview while cycling chat width in settings (before Ctrl+S).
         chat_max_width_cols_ = chat_width_cols_from_pref(draft.chat_width);
         update_chat_wrap_widths();
@@ -1092,8 +1101,6 @@ void ChatApp::set_root() {
     });
     message_composer_->set_on_theme_preview([this](const std::string& theme_id) {
         apply_ui_theme(theme_id);
-        sync_prompt_and_chat_layout();
-        app_.repaint_all();
     });
     message_composer_->set_on_model_picked([this](const std::string& model_id) {
         if (taiji_handle_ == 0 || model_id.empty()) {
@@ -1828,7 +1835,7 @@ void ChatApp::apply_ui_theme(const std::string& theme_id) {
         chat_scroll_->set_options(std::move(scroll_options));
     }
 
-    app_.repaint_all();
+    app_.invalidate();
 }
 
 void ChatApp::apply_message_time_prefs(bool enabled, const std::string& clock_pref) {

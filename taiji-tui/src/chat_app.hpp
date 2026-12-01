@@ -321,6 +321,7 @@ class ChatApp {
     SessionSidebar* session_nav_ = nullptr;
     SessionContextMenu* session_context_menu_ = nullptr;
     SettingsModal* settings_modal_ = nullptr;
+    std::optional<SettingsModal::Draft> preview_layout_baseline_;
     ComposerImageModal* image_preview_modal_ = nullptr;
     int last_terminal_width_ = 0;
     int last_terminal_height_ = 0;

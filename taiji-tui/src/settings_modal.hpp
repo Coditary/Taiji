@@ -141,7 +141,11 @@ class SettingsModal : public tuinator::Widget {
     void set_on_closed(std::function<void(bool applied)> callback);
     /// Live preview while editing (e.g. chat width) before Ctrl+S applies.
     void set_on_preview(std::function<void(const Draft&)> callback);
+    void set_on_preview_baseline(std::function<void(const Draft&)> callback);
+    /// Theme swaps do not change row sizes. Width, locale, and message chrome do.
+    static bool preview_needs_chat_layout(const Draft& applied, const Draft& next);
     void open();
+    void open_theme_fuzzy();
     void close(bool applied);
     bool is_open() const { return open_; }
     void persist_chat_ui_theme(const std::string& theme_id);
@@ -267,7 +271,6 @@ class SettingsModal : public tuinator::Widget {
 
     void open_model_fuzzy();
     void open_provider_fuzzy(bool project_scope);
-    void open_theme_fuzzy();
     void apply_draft_to_backend();
     void preview_theme_fuzzy_selection();
     void cycle_provider_row(int row, int direction);
@@ -307,6 +310,7 @@ class SettingsModal : public tuinator::Widget {
     uint64_t handle_ = 0;
     std::function<void(bool applied)> on_closed_;
     std::function<void(const Draft&)> on_preview_;
+    std::function<void(const Draft&)> on_preview_baseline_;
     bool open_ = false;
     Category category_ = Category::General;
     bool focus_nav_ = true;

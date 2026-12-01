@@ -591,6 +591,10 @@ void SettingsModal::set_handle(uint64_t handle) { handle_ = handle; }
 void SettingsModal::set_on_closed(std::function<void(bool applied)> callback) { on_closed_ = std::move(callback); }
 
 void SettingsModal::set_on_preview(std::function<void(const Draft&)> callback) { on_preview_ = std::move(callback); }
+
+void SettingsModal::set_on_preview_baseline(std::function<void(const Draft&)> callback) {
+    on_preview_baseline_ = std::move(callback);
+}
 void SettingsModal::json_escape_append(std::string& out, const std::string& value) const {
     out.push_back('"');
     for (char ch : value) {
