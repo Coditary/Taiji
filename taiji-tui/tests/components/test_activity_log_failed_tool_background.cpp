@@ -1,8 +1,10 @@
 #include <sstream>
 
+#include <tuinator/backend/memory_backend.hpp>
 #include <tuinator/render/text.hpp>
 #include <tuinator/testing/app_driver.hpp>
 #include <tuinator/testing/cell_styles.hpp>
+#include <tuinator/widgets/containers/scroll_view.hpp>
 
 #include "activity_log.hpp"
 #include "support/test_harness.hpp"
@@ -163,4 +165,41 @@ TAIJI_TUI_TEST(activity_log_truncates_huge_search_result_when_expanded) {
     const std::string snapshot = driver.snapshot_text();
     TAIJI_TUI_CHECK(snapshot.find("bytes truncated for display") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("unique-tail-marker") == std::string::npos);
+}
+
+/// A tall activity log scrolled to the end shows the last rows, not the first.
+TAIJI_TUI_TEST(activity_log_scrolled_viewport_shows_the_tail) {
+    tuinator::Style muted;
+    muted.foreground_rgb = tuinator::rgb(140, 145, 160);
+    tuinator::Style active;
+    active.foreground_rgb = tuinator::rgb(220, 225, 240);
+    auto log = std::make_unique<ActivityLog>(active, muted);
+    log->set_wrap_width(48);
+    log->set_trace_mode(ActivityTraceMode::Subtree);
+    for (int i = 0; i < 12; ++i) {
+        const std::string name = "toolrow" + std::to_string(i);
+        log->start_tool(name, "", false, false, "", "");
+        log->finish_tool(name, "ok", "", 1);
+    }
+
+    tuinator::ScrollViewOptions options;
+    options.width = 60;
+    options.height = 3;
+    tuinator::ScrollView scroll(std::move(log), options);
+    scroll.layout({0, 0, 60, 3});
+    scroll.scroll_to(0, scroll.max_scroll_y());
+
+    tuinator::MemoryTerminalBackend backend({60, 3});
+    backend.init();
+    backend.begin_frame();
+    tuinator::Canvas canvas(backend);
+    const tuinator::Theme theme = tuinator::dark_theme();
+    canvas.set_glyphs(theme.glyphs);
+    tuinator::PaintContext ctx{canvas, theme};
+    scroll.paint(ctx);
+    backend.end_frame();
+
+    const std::string snapshot = backend.snapshot();
+    TAIJI_TUI_CHECK(snapshot.find("toolrow11") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("toolrow0") == std::string::npos);
 }

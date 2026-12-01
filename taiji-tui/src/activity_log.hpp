@@ -137,7 +137,7 @@ class ActivityLog : public tuinator::Widget {
     int64_t elapsed_ms(const Entry& entry) const;
     std::string entry_title(const Entry& entry) const;
     std::string header_text(const Entry& entry) const;
-    std::vector<BodyLine> body_lines(const Entry& entry) const;
+    const std::vector<BodyLine>& body_lines(const Entry& entry) const;
     std::vector<BodyLine> thinking_body_lines(const Entry& entry) const;
     std::vector<BodyLine> tool_body_lines(const Entry& entry) const;
     std::vector<BodyLine> file_diff_body_lines(const Entry& entry) const;

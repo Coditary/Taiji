@@ -2447,7 +2447,7 @@ std::vector<ActivityLog::BodyLine> ActivityLog::file_diff_body_lines(const Entry
     return entry.diff;
 }
 
-std::vector<ActivityLog::BodyLine> ActivityLog::body_lines(const Entry& entry) const {
+const std::vector<ActivityLog::BodyLine>& ActivityLog::body_lines(const Entry& entry) const {
     const int wrap = body_wrap_cols();
     if (entry.body_cache_valid && entry.body_cache_wrap_cols == wrap) {
         return entry.body_cache;
@@ -2860,9 +2860,14 @@ void ActivityLog::paint_entry_block(tuinator::PaintContext& ctx, int y, std::siz
         const int card_x = stream.offset_x;
         const int card_w = diff_card_width_cols(stream);
         const int trunk_x = stream.offset_x;
+        const tuinator::Rect visible = ctx.canvas.clip_local();
         for (const auto& line : entry.diff) {
-            if (row >= bounds_.height) {
+            if (row >= bounds_.height || row >= visible.y + visible.height) {
                 break;
+            }
+            if (row < visible.y) {
+                ++row;
+                continue;
             }
             paint_activity_row_bg(ctx, row, bounds_.width);
             paint_activity_tree_trunk_clear(ctx, trunk_x, row);
@@ -2987,9 +2992,14 @@ void ActivityLog::paint_entry_block(tuinator::PaintContext& ctx, int y, std::siz
     }
 
     ++row;
+    const tuinator::Rect visible = ctx.canvas.clip_local();
     for (const auto& line : body_lines(entry)) {
-        if (row >= bounds_.height) {
+        if (row >= bounds_.height || row >= visible.y + visible.height) {
             break;
+        }
+        if (row < visible.y) {
+            ++row;
+            continue;
         }
         paint_activity_row_bg(ctx, row, bounds_.width);
         if (line.kind == BodyLineKind::DiffHeader) {
@@ -3135,12 +3145,18 @@ void ActivityLog::paint(tuinator::PaintContext& ctx) const {
 
     constexpr int kMundaneTreeIndent = 2;
     const tuinator::Rgb row_bg = ui_main_bg();
+    const tuinator::Rect visible = ctx.canvas.clip_local();
     const std::vector<LayoutRow> layout = build_layout();
     for (std::size_t layout_index = 0; layout_index < layout.size(); ++layout_index) {
         const LayoutRow& row = layout[layout_index];
         const bool more_layout_after = layout_index + 1 < layout.size() || should_show_generating_tail();
-        if (y >= bounds_.height) {
+        if (y >= bounds_.height || y >= visible.y + visible.height) {
             break;
+        }
+        const int block_height = layout_row_height(row, layout, layout_index);
+        if (y + block_height + layout_row_gap_ <= visible.y) {
+            y += block_height + layout_row_gap_;
+            continue;
         }
         if (row.kind == LayoutRowKind::Entry) {
             paint_entry_block(ctx, y, row.entry_index, stream, row_bg, 0, nullptr, more_layout_after);

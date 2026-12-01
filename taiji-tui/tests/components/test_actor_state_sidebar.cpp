@@ -75,6 +75,10 @@ TAIJI_TUI_TEST(sidebar_names_the_state_section_agent_state) {
     tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
     ChatApp chat(app);
     chat.set_root();
+    // Startup applies the saved locale. The heading still follows whatever
+    // language is active once the shell strings are refreshed.
+    ui_set_locale("en");
+    chat.refresh_shell_strings_for_test();
     SidebarKvRow* row = actor_state_row(app);
     TAIJI_TUI_CHECK(row != nullptr);
     TAIJI_TUI_CHECK(row->title() == "AGENT STATE");
@@ -85,10 +89,13 @@ TAIJI_TUI_TEST(sidebar_names_the_state_section_agent_state) {
     tuinator::Application app_de(tuinator::MemoryTerminalBackend::create({140, 40}));
     ChatApp chat_de(app_de);
     chat_de.set_root();
+    ui_set_locale("de");
+    chat_de.refresh_shell_strings_for_test();
     SidebarKvRow* row_de = actor_state_row(app_de);
     TAIJI_TUI_CHECK(row_de != nullptr);
     TAIJI_TUI_CHECK(row_de->title() == "AGENTENSTATUS");
     TAIJI_TUI_CHECK(row_de->title() != "Actor state");
+    ui_set_locale("en");
 }
 
 /// Agent state shows one agent's fields. The agents list chooses which agent.

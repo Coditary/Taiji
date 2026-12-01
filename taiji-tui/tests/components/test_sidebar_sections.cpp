@@ -15,6 +15,10 @@
 #include "ui_test_ids.hpp"
 
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
+#include <libtaiji.h>
 
 namespace {
 
@@ -203,9 +207,47 @@ TAIJI_TUI_TEST(sidebar_splits_skills_decisions_lsp_and_agents_into_sections) {
     ui_set_locale("en");
     setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
     std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    // Startup now resumes the saved chat. Keep this empty screen off the user's
+    // projects and off a session that already has decisions.
+    const std::filesystem::path home = std::filesystem::temp_directory_path() / "taiji-sidebar-sections";
+    const std::filesystem::path xdg = home / "xdg";
+    std::filesystem::create_directories(xdg / "taiji");
+    {
+        std::ofstream out(xdg / "taiji" / "config.yaml");
+        out << "ui:\n  locale: en\n  theme: dark\n";
+    }
+    char* previous_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    char* previous_root = taiji_getenv(const_cast<char*>("TAIJI_ROOT"));
+    const std::string xdg_text = xdg.string();
+    const std::string home_text = home.string();
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_text.c_str()));
+    taiji_setenv(const_cast<char*>("TAIJI_ROOT"), nullptr);
+    setenv("TAIJI_LOCAL", "1", 1);
+    setenv("TAIJI_START_PROJECT", home_text.c_str(), 1);
+    struct RestoreEnv {
+        char* xdg;
+        char* root;
+        std::filesystem::path dir;
+        std::filesystem::path cwd;
+        ~RestoreEnv() {
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                         xdg != nullptr && xdg[0] != '\0' ? xdg : nullptr);
+            taiji_setenv(const_cast<char*>("TAIJI_ROOT"), root != nullptr && root[0] != '\0' ? root : nullptr);
+            std::free(xdg);
+            std::free(root);
+            unsetenv("TAIJI_LOCAL");
+            unsetenv("TAIJI_START_PROJECT");
+            unsetenv("TAIJI_SIDEBAR_ORDER_PATH");
+            std::error_code ec;
+            std::filesystem::current_path(cwd, ec);
+            std::filesystem::remove_all(dir, ec);
+        }
+    } restore{previous_xdg, previous_root, home, std::filesystem::current_path()};
     tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 48}));
     ChatApp chat(app);
     chat.set_root();
+    ui_set_locale("en");
+    chat.refresh_shell_strings_for_test();
     app.present();
 
     SidebarSectionList* skills = section(app, taiji::ui::test_id::kSidebarSkills);
