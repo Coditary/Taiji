@@ -149,6 +149,161 @@ providers:
 	}
 }
 
+func TestLoadAtInheritsLegacyProviderWhenGlobalFileHasOnlyUI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	writeConfigFile(t, filepath.Join(home, ".config", "taiji"), "ui:\n  theme: gruvbox_dark\n")
+	writeConfigFile(t, filepath.Join(home, ".taiji"), `default_provider: llama
+providers:
+  llama:
+    type: wuji
+    provider_id: llama
+    model: llama-model
+`)
+
+	folder := filepath.Join(home, "Documents", "notes")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadAt(folder, LoadOptions{Local: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultProvider != "llama" {
+		t.Fatalf("default provider = %q, want llama from ~/.taiji", cfg.DefaultProvider)
+	}
+	if cfg.Providers["llama"].Model != "llama-model" {
+		t.Fatalf("providers = %+v", cfg.Providers)
+	}
+	if cfg.UI.Theme != "gruvbox_dark" {
+		t.Fatalf("theme = %q, want the XDG ui prefs", cfg.UI.Theme)
+	}
+}
+
+func TestLoadAtKeepsXDGProviderOverLegacy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	writeConfigFile(t, filepath.Join(home, ".config", "taiji"), `default_provider: gemma4
+providers:
+  gemma4:
+    type: wuji
+    provider_id: gemma4
+    model: gemma-model
+`)
+	writeConfigFile(t, filepath.Join(home, ".taiji"), `default_provider: llama
+providers:
+  llama:
+    type: wuji
+    provider_id: llama
+    model: llama-model
+`)
+
+	folder := filepath.Join(home, "work", "app")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadAt(folder, LoadOptions{Local: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultProvider != "gemma4" {
+		t.Fatalf("default provider = %q, want gemma4 from XDG config", cfg.DefaultProvider)
+	}
+	if cfg.Providers["gemma4"].Model != "gemma-model" {
+		t.Fatalf("xdg provider = %+v", cfg.Providers["gemma4"])
+	}
+	if cfg.Providers["llama"].Model != "llama-model" {
+		t.Fatalf("providers = %+v, want llama inherited from ~/.taiji", cfg.Providers)
+	}
+}
+
+func TestLoadAtLocalProviderOverridesFieldsAndKeepsGlobalCatalog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	writeConfigFile(t, filepath.Join(home, ".config", "taiji"), `default_provider: llama
+agent:
+  system_prompt: "be brief"
+providers:
+  llama:
+    type: wuji
+    provider_id: llama
+    endpoint: unix:///global.sock
+    model: global-model
+  gemma4:
+    type: wuji
+    provider_id: gemma4
+    model: gemma-model
+`)
+
+	folder := filepath.Join(home, "proj", "app")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfigFile(t, filepath.Join(folder, ".taiji"), `default_provider: gemma4
+providers:
+  llama:
+    model: local-model
+`)
+
+	cfg, err := LoadAt(folder, LoadOptions{Local: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultProvider != "gemma4" {
+		t.Fatalf("default provider = %q, want local override", cfg.DefaultProvider)
+	}
+	llama := cfg.Providers["llama"]
+	if llama.Model != "local-model" || llama.Type != "wuji" || llama.Endpoint != "unix:///global.sock" || llama.ProviderID != "llama" {
+		t.Fatalf("llama = %+v, want local model over global endpoint and type", llama)
+	}
+	if cfg.Providers["gemma4"].Model != "gemma-model" {
+		t.Fatalf("providers = %+v, want gemma4 inherited", cfg.Providers)
+	}
+	if cfg.Agent.SystemPrompt != "be brief" {
+		t.Fatalf("system prompt = %q, want global prompt", cfg.Agent.SystemPrompt)
+	}
+}
+
+func TestLoadAtLeavesProviderEmptyWithoutAnyGlobalProvider(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	writeConfigFile(t, filepath.Join(home, ".config", "taiji"), "ui:\n  theme: gruvbox_dark\n")
+
+	folder := filepath.Join(home, "empty", "folder")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadAt(folder, LoadOptions{Local: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultProvider != "" {
+		t.Fatalf("default provider = %q, want empty", cfg.DefaultProvider)
+	}
+}
+
+func writeConfigFile(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, configFile), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApplyGlobalMCPDefaultsMergesWithProject(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

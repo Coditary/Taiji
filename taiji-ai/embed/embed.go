@@ -1317,6 +1317,20 @@ func (h *runtimeHandle) reloadRuntime(ctx context.Context, root string) error {
 	return nil
 }
 
+// openedFolderConfig loads the workspace for a directory the user explicitly added.
+// The picked path is the folder root. Walking up to a parent go.mod or a legacy
+// ~/.taiji/config.yaml would store the new chat under that parent, often $HOME.
+func openedFolderConfig(abs string) (*taijicfg.Config, error) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("not a directory")
+	}
+	return taijicfg.LoadAt(abs, taijicfg.LoadOptions{Local: true})
+}
+
 //export taiji_workspace_open
 func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.char) C.int {
 	handlesMu.Lock()
@@ -1350,20 +1364,15 @@ func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.ch
 		}
 		return 0
 	}
-	if err := os.Chdir(abs); err != nil {
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
-		}
-		return 0
-	}
-
-	cfg, err := taijicfg.Load(taijicfg.LoadOptions{Local: h.localMode})
+	cfg, err := openedFolderConfig(abs)
 	if err != nil {
 		if errorOut != nil {
 			*errorOut = C.CString(err.Error())
 		}
 		return 0
 	}
+	// Register before reload so sessions land in <folder>/.taiji, not the managed store.
+	_ = taijicfg.RegisterProject(cfg.Root, true)
 	rootChanged := h.cfg == nil || cfg.Root != h.cfg.Root
 	if rootChanged {
 		if err := h.reloadRuntime(context.Background(), cfg.Root); err != nil {
@@ -1385,7 +1394,6 @@ func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.ch
 		return 0
 	}
 	h.setSession(sess)
-	_ = taijicfg.RegisterProject(cfg.Root, true)
 	return 1
 }
 
