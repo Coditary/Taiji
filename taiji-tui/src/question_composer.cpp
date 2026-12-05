@@ -1,6 +1,7 @@
 #include "question_composer.hpp"
 
 #include "ui_locale.hpp"
+#include "ui_theme.hpp"
 
 #include <tuinator/render/text.hpp>
 
@@ -9,6 +10,19 @@
 #include <sstream>
 
 namespace {
+
+void append_utf8(std::string& out, unsigned long codepoint) {
+    if (codepoint < 0x80) {
+        out.push_back(static_cast<char>(codepoint));
+    } else if (codepoint < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
+        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+}
 
 std::string trim_copy(std::string_view text) {
     const std::size_t start = text.find_first_not_of(" \t\r\n");
@@ -59,6 +73,35 @@ std::string json_extract_string(const std::string& json, const std::string& key)
             case 't':
                 out.push_back('\t');
                 break;
+            case 'u': {
+                if (i + 4 > json.size()) {
+                    out.push_back('u');
+                    break;
+                }
+                unsigned long codepoint = 0;
+                bool valid = true;
+                for (int digit = 0; digit < 4; ++digit) {
+                    const char hex = json[i + static_cast<std::size_t>(digit)];
+                    codepoint <<= 4;
+                    if (hex >= '0' && hex <= '9') {
+                        codepoint |= static_cast<unsigned long>(hex - '0');
+                    } else if (hex >= 'a' && hex <= 'f') {
+                        codepoint |= static_cast<unsigned long>(hex - 'a' + 10);
+                    } else if (hex >= 'A' && hex <= 'F') {
+                        codepoint |= static_cast<unsigned long>(hex - 'A' + 10);
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (!valid) {
+                    out.push_back('u');
+                    break;
+                }
+                i += 4;
+                append_utf8(out, codepoint);
+                break;
+            }
             default:
                 out.push_back(esc);
                 break;
@@ -248,19 +291,83 @@ QuestionComposer::QuestionInfo parse_question_info(const std::string& object_jso
     return info;
 }
 
+constexpr int kMaxPromptRows = 16;
+
 int clamp_width(int width) { return std::max(16, width); }
 
-std::string truncate_text(const std::string& text, int max_cols) {
-    if (max_cols <= 0) {
+std::string fit_header(const std::string& text, int max_cols) {
+    if (max_cols <= 0 || text.empty()) {
         return {};
     }
-    if (static_cast<int>(text.size()) <= max_cols) {
+    if (tuinator::text_display_width(text) <= max_cols) {
         return text;
     }
     if (max_cols <= 3) {
-        return text.substr(0, static_cast<std::size_t>(max_cols));
+        return text.substr(0, tuinator::text_byte_length_for_width(text, max_cols));
     }
-    return text.substr(0, static_cast<std::size_t>(max_cols - 3)) + "...";
+    return text.substr(0, tuinator::text_byte_length_for_width(text, max_cols - 3)) + "...";
+}
+
+std::vector<std::string> wrap_paragraph(const std::string& paragraph, int max_cols) {
+    if (max_cols <= 0 || paragraph.empty()) {
+        return paragraph.empty() ? std::vector<std::string>{} : std::vector<std::string>{paragraph};
+    }
+
+    std::vector<std::string> lines;
+    std::istringstream words(paragraph);
+    std::string word;
+    std::string current;
+    while (words >> word) {
+        const std::string candidate = current.empty() ? word : current + " " + word;
+        if (tuinator::text_display_width(candidate) <= max_cols) {
+            current = candidate;
+            continue;
+        }
+        if (!current.empty()) {
+            lines.push_back(current);
+            current.clear();
+        }
+        if (tuinator::text_display_width(word) <= max_cols) {
+            current = word;
+            continue;
+        }
+        std::size_t offset = 0;
+        while (offset < word.size()) {
+            const std::size_t bytes = tuinator::text_byte_length_for_width(std::string_view(word).substr(offset), max_cols);
+            if (bytes == 0) {
+                break;
+            }
+            lines.push_back(word.substr(offset, bytes));
+            offset += bytes;
+        }
+    }
+    if (!current.empty()) {
+        lines.push_back(current);
+    }
+    return lines;
+}
+
+std::vector<std::string> wrap_question(const std::string& text, int max_cols) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const std::string paragraph = end == std::string::npos ? text.substr(start) : text.substr(start, end - start);
+        const std::vector<std::string> wrapped = wrap_paragraph(paragraph, max_cols);
+        if (wrapped.empty()) {
+            lines.emplace_back();
+        } else {
+            lines.insert(lines.end(), wrapped.begin(), wrapped.end());
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    if (lines.empty()) {
+        lines.emplace_back();
+    }
+    return lines;
 }
 
 } // namespace
@@ -326,6 +433,7 @@ void QuestionComposer::begin(std::string request_id, std::vector<QuestionInfo> q
     multi_selected_.clear();
     current_tab_ = 0;
     selected_row_ = 0;
+    scroll_ = 0;
     editing_custom_ = false;
     custom_input_.reset();
     active_ = !questions_.empty();
@@ -342,6 +450,7 @@ void QuestionComposer::clear() {
     visible_rows_.clear();
     current_tab_ = 0;
     selected_row_ = 0;
+    scroll_ = 0;
     editing_custom_ = false;
     custom_input_.reset();
     active_ = false;
@@ -384,24 +493,138 @@ void QuestionComposer::rebuild_rows() {
 
 int QuestionComposer::display_row_count() const { return static_cast<int>(visible_rows_.size()); }
 
-int QuestionComposer::row_at_local_y(int local_y) const {
-    int y = 2;
+int QuestionComposer::text_width() const {
+    if (bounds_.width > 0) {
+        return std::max(1, bounds_.width);
+    }
+    return clamp_width(wrap_width_);
+}
+
+int QuestionComposer::body_viewport() const {
+    if (bounds_.height <= 1) {
+        return 0;
+    }
+    if (bounds_.height < 3) {
+        return bounds_.height - 1;
+    }
+    return bounds_.height - 2;
+}
+
+std::vector<QuestionComposer::BodyLine> QuestionComposer::body_lines() const {
+    std::vector<BodyLine> lines;
+    if (!active_) {
+        return lines;
+    }
+
+    const QuestionInfo& q = current_question();
+    for (const std::string& part : wrap_question(q.question, text_width())) {
+        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, part});
+    }
+    if (lines.empty()) {
+        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, {}});
+    }
+
     for (int row = 0; row < display_row_count(); ++row) {
         const VisibleRow visible = row_at(row);
-        int height = 1;
+        std::string prefix;
+        if (q.multiple && !visible.custom && visible.option_index >= 0) {
+            const bool checked =
+                std::find(multi_selected_.begin(), multi_selected_.end(), visible.option_index) != multi_selected_.end();
+            prefix = checked ? "[x] " : "[ ] ";
+        }
+
+        std::string label;
+        if (visible.custom) {
+            const std::string custom = ui_shell("question.custom_label");
+            label = custom.empty() ? "Custom answer" : custom;
+        } else {
+            label = q.options.at(static_cast<std::size_t>(visible.option_index)).label;
+        }
+        const int option_cols = std::max(8, text_width() - 1);
+        const int prefix_cols = tuinator::text_display_width(prefix);
+        const int label_cols = std::max(4, option_cols - prefix_cols);
+        const std::vector<std::string> parts = wrap_question(label, label_cols);
+        const std::string pad(static_cast<std::size_t>(std::max(0, prefix_cols)), ' ');
+        if (parts.empty()) {
+            lines.push_back(BodyLine{BodyLine::Kind::Option, row, prefix + label});
+        }
+        for (std::size_t part_index = 0; part_index < parts.size(); ++part_index) {
+            const std::string& part = parts[part_index];
+            lines.push_back(BodyLine{BodyLine::Kind::Option, row, part_index == 0 ? prefix + part : pad + part});
+        }
+
         if (!visible.custom && visible.option_index >= 0) {
-            const std::string& desc =
-                current_question().options.at(static_cast<std::size_t>(visible.option_index)).description;
+            const std::string& desc = q.options.at(static_cast<std::size_t>(visible.option_index)).description;
             if (!desc.empty()) {
-                ++height;
+                const int desc_cols = std::max(8, text_width() - 2);
+                for (const std::string& part : wrap_question(desc, desc_cols)) {
+                    lines.push_back(BodyLine{BodyLine::Kind::Description, row, part});
+                }
             }
         }
-        if (local_y >= y && local_y < y + height) {
-            return row;
-        }
-        y += height;
     }
-    return -1;
+    return lines;
+}
+
+void QuestionComposer::clamp_scroll() {
+    const int view = std::max(0, body_viewport());
+    const int max_scroll = std::max(0, static_cast<int>(body_lines().size()) - view);
+    scroll_ = std::clamp(scroll_, 0, max_scroll);
+}
+
+void QuestionComposer::scroll_by(int delta) {
+    if (delta == 0) {
+        return;
+    }
+    scroll_ += delta;
+    clamp_scroll();
+    mark_dirty();
+}
+
+void QuestionComposer::ensure_selected_visible() {
+    const std::vector<BodyLine> lines = body_lines();
+    int index = -1;
+    for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+        if (lines[static_cast<std::size_t>(i)].kind == BodyLine::Kind::Option &&
+            lines[static_cast<std::size_t>(i)].option_row == selected_row_) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        return;
+    }
+    const int view = std::max(1, body_viewport());
+    if (index < scroll_) {
+        scroll_ = index;
+    } else if (index >= scroll_ + view) {
+        scroll_ = index - view + 1;
+    }
+    clamp_scroll();
+}
+
+int QuestionComposer::row_at_local_y(int local_y) const {
+    if (local_y <= 0) {
+        return -1;
+    }
+    const int view = body_viewport();
+    if (bounds_.height >= 3 && local_y >= bounds_.height - 1) {
+        return -1;
+    }
+    const int body_y = local_y - 1;
+    if (body_y < 0 || body_y >= view) {
+        return -1;
+    }
+    const std::vector<BodyLine> lines = body_lines();
+    const int index = scroll_ + body_y;
+    if (index < 0 || index >= static_cast<int>(lines.size())) {
+        return -1;
+    }
+    const BodyLine& line = lines[static_cast<std::size_t>(index)];
+    if (line.kind == BodyLine::Kind::Question) {
+        return -1;
+    }
+    return line.option_row;
 }
 
 QuestionComposer::VisibleRow QuestionComposer::row_at(int display_row) const {
@@ -419,6 +642,7 @@ void QuestionComposer::set_selected_row(int row) {
         return;
     }
     selected_row_ = row;
+    ensure_selected_visible();
     mark_dirty();
 }
 
@@ -562,15 +786,18 @@ tuinator::Size QuestionComposer::preferred_size() const {
     if (!active_) {
         return {0, 0};
     }
-    int height = 3 + display_row_count();
+    int height = 2 + static_cast<int>(body_lines().size());
     if (editing_custom_) {
         height += 2;
     }
-    return {clamp_width(wrap_width_), height};
+    const int cap = kMaxPromptRows + (editing_custom_ ? 2 : 0);
+    height = std::min(cap, std::max(3, height));
+    return {clamp_width(text_width()), height};
 }
 
 void QuestionComposer::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
+    clamp_scroll();
     if (editing_custom_ && custom_input_ != nullptr) {
         const int input_height = 1;
         const int y = std::max(0, bounds.height - input_height - 1);
@@ -588,16 +815,16 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
         return;
     }
 
-    tuinator::Style frame = style_;
-    frame.background_rgb = tuinator::rgb(42, 38, 58);
-    frame.foreground_rgb = tuinator::rgb(230, 228, 240);
+    tuinator::Style frame;
+    frame.background_rgb = ui_main_bg();
+    frame.foreground_rgb = ui_text();
 
     tuinator::Style heading = frame;
-    heading.foreground_rgb = tuinator::rgb(255, 255, 255);
+    heading.foreground_rgb = ui_section_heading();
+    heading.bold = true;
 
     tuinator::Style hint = frame;
-    hint.foreground_rgb = tuinator::rgb(140, 135, 160);
-    hint.dim = true;
+    hint.foreground_rgb = ui_secondary_text();
 
     tuinator::Canvas& canvas = ctx.canvas;
     canvas.fill_rect({0, 0, rect.width, rect.height}, ' ', frame);
@@ -608,56 +835,37 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
     if (questions_.size() > 1) {
         title << "  (" << (current_tab_ + 1) << '/' << questions_.size() << ')';
     }
-    canvas.draw_text({0, 0}, title.str(), heading);
+    canvas.draw_text({0, 0}, fit_header(title.str(), rect.width), heading);
 
-    const int question_width = std::max(0, rect.width);
-    canvas.draw_text({0, 1}, truncate_text(q.question, question_width), frame);
-
-    int y = 2;
-    for (int row = 0; row < display_row_count(); ++row) {
-        const VisibleRow visible = row_at(row);
-        const bool selected = row == selected_row_;
+    const std::vector<BodyLine> lines = body_lines();
+    const int view = body_viewport();
+    const int max_scroll = std::max(0, static_cast<int>(lines.size()) - view);
+    const int scroll = std::clamp(scroll_, 0, max_scroll);
+    for (int slot = 0; slot < view; ++slot) {
+        const int index = scroll + slot;
+        if (index < 0 || index >= static_cast<int>(lines.size())) {
+            break;
+        }
+        const BodyLine& line = lines[static_cast<std::size_t>(index)];
+        const int y = 1 + slot;
+        const bool selected = line.kind != BodyLine::Kind::Question && line.option_row == selected_row_;
         tuinator::Style row_style = frame;
         if (selected) {
-            row_style.background_rgb = tuinator::rgb(92, 78, 148);
-            row_style.foreground_rgb = tuinator::rgb(255, 255, 255);
+            row_style.background_rgb = ui_list_active_bg();
+            row_style.foreground_rgb = ui_list_active_fg();
+            canvas.fill_rect({0, y, rect.width, 1}, ' ', row_style);
         }
 
-        std::string prefix;
-        if (q.multiple && !visible.custom && visible.option_index >= 0) {
-            const bool checked =
-                std::find(multi_selected_.begin(), multi_selected_.end(), visible.option_index) != multi_selected_.end();
-            prefix = checked ? "[x] " : "[ ] ";
-        }
-
-        std::string label;
-        if (visible.custom) {
-            {
-                const std::string custom = ui_shell("question.custom_label");
-                label = custom.empty() ? "Custom answer" : custom;
-            }
+        if (line.kind == BodyLine::Kind::Question) {
+            canvas.draw_text({0, y}, line.text, frame);
+        } else if (line.kind == BodyLine::Kind::Description) {
+            canvas.draw_text({2, y}, line.text, selected ? row_style : hint);
         } else {
-            label = q.options.at(static_cast<std::size_t>(visible.option_index)).label;
-        }
-
-        canvas.fill_rect({0, y, rect.width, 1}, ' ', row_style);
-        canvas.draw_text({1, y}, prefix + label, row_style);
-        ++y;
-
-        if (!visible.custom) {
-            const std::string& desc = q.options.at(static_cast<std::size_t>(visible.option_index)).description;
-            if (!desc.empty() && y < rect.height) {
-                tuinator::Style desc_style = selected ? row_style : hint;
-                if (selected) {
-                    canvas.fill_rect({0, y, rect.width, 1}, ' ', row_style);
-                }
-                canvas.draw_text({2, y}, desc, desc_style);
-                ++y;
-            }
+            canvas.draw_text({1, y}, line.text, row_style);
         }
     }
 
-    if (y < rect.height) {
+    if (rect.height >= 3) {
         canvas.draw_text({0, rect.height - 1}, footer_hint(), hint);
     }
 
@@ -694,11 +902,15 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
     }
 
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
-        if (mouse->action != tuinator::MouseAction::Move && mouse->action != tuinator::MouseAction::Press &&
-            mouse->action != tuinator::MouseAction::Click && mouse->action != tuinator::MouseAction::Release) {
+        if (!bounds_.contains(mouse->position)) {
             return false;
         }
-        if (!bounds_.contains(mouse->position)) {
+        if (mouse->action == tuinator::MouseAction::WheelDown || mouse->action == tuinator::MouseAction::WheelUp) {
+            scroll_by(mouse->action == tuinator::MouseAction::WheelDown ? 3 : -3);
+            return true;
+        }
+        if (mouse->action != tuinator::MouseAction::Move && mouse->action != tuinator::MouseAction::Press &&
+            mouse->action != tuinator::MouseAction::Click && mouse->action != tuinator::MouseAction::Release) {
             return false;
         }
         const int row = row_at_local_y(mouse->position.y - bounds_.y);
@@ -737,10 +949,17 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
             }
             multi_selected_.clear();
             selected_row_ = 0;
+            scroll_ = 0;
             rebuild_rows();
             mark_layout_dirty();
             mark_dirty();
         }
+        return true;
+    }
+
+    if (key->key == tuinator::Key::PageDown || key->key == tuinator::Key::PageUp) {
+        const int page = std::max(1, body_viewport());
+        scroll_by(key->key == tuinator::Key::PageDown ? page : -page);
         return true;
     }
 

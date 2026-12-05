@@ -63,12 +63,31 @@ int QueueStatusBar::action_area_width() const {
     return tuinator::text_display_width(kPromoteGlyph) + kGapCols + tuinator::text_display_width(kDeleteGlyph);
 }
 
-int QueueStatusBar::delete_x() const {
-    return std::max(0, bounds_.width - tuinator::text_display_width(kDeleteGlyph));
+QueueStatusBar::ActionColumns QueueStatusBar::action_columns() const {
+    const ChatStreamLayout column = chat_stream_layout_in_widget(bounds_.width);
+    ActionColumns out;
+    const int delete_w = tuinator::text_display_width(kDeleteGlyph);
+    const int promote_w = tuinator::text_display_width(kPromoteGlyph);
+    out.delete_x = column.offset_x + std::max(0, column.content_width - delete_w);
+    out.promote_x = out.delete_x - kGapCols - promote_w;
+    return out;
 }
 
-int QueueStatusBar::promote_x() const {
-    return std::max(0, delete_x() - kGapCols - tuinator::text_display_width(kPromoteGlyph));
+void QueueStatusBar::activate_column(int local_x) {
+    const ActionColumns columns = action_columns();
+    const int delete_w = tuinator::text_display_width(kDeleteGlyph);
+    const int promote_w = tuinator::text_display_width(kPromoteGlyph);
+    if (local_x >= columns.delete_x && local_x < columns.delete_x + delete_w) {
+        if (on_delete_) {
+            on_delete_();
+        }
+        return;
+    }
+    if (local_x >= columns.promote_x && local_x < columns.promote_x + promote_w) {
+        if (on_promote_) {
+            on_promote_();
+        }
+    }
 }
 
 std::string QueueStatusBar::display_text() const {
@@ -107,27 +126,23 @@ void QueueStatusBar::paint(tuinator::PaintContext& ctx) const {
 
     paint_bounds_background(ctx, ui_main_panel_style());
 
+    const ActionColumns columns = action_columns();
     const ChatStreamLayout column = chat_stream_layout_in_widget(bounds_.width);
-    const int x0 = column.offset_x;
-    const int inner_w = column.content_width;
 
     const std::string text = display_text();
     if (!text.empty()) {
         tuinator::Style line = ui_accent_on_main();
-        ctx.canvas.draw_text({x0, 0}, text, line);
+        ctx.canvas.draw_text({column.offset_x, 0}, text, line);
     }
 
     tuinator::Style promote_style = ui_accent_on_main();
     promote_style.bold = true;
-    const int delete_col = x0 + std::max(0, inner_w - tuinator::text_display_width(kDeleteGlyph));
-    const int promote_col =
-        delete_col - kGapCols - tuinator::text_display_width(kPromoteGlyph);
-    ctx.canvas.draw_text({promote_col, 0}, kPromoteGlyph, promote_style);
+    ctx.canvas.draw_text({columns.promote_x, 0}, kPromoteGlyph, promote_style);
 
     tuinator::Style delete_style = ui_accent_on_main();
     delete_style.foreground_rgb = ui_danger();
     delete_style.bold = true;
-    ctx.canvas.draw_text({delete_col, 0}, kDeleteGlyph, delete_style);
+    ctx.canvas.draw_text({columns.delete_x, 0}, kDeleteGlyph, delete_style);
 }
 
 bool QueueStatusBar::handle_event(const tuinator::Event& event) {
@@ -136,7 +151,12 @@ bool QueueStatusBar::handle_event(const tuinator::Event& event) {
     }
 
     const auto* mouse = std::get_if<tuinator::MouseEvent>(&event);
-    if (mouse == nullptr || mouse->action != tuinator::MouseAction::Press) {
+    if (mouse == nullptr) {
+        return false;
+    }
+    const tuinator::MouseAction action = mouse->action;
+    if (action != tuinator::MouseAction::Press && action != tuinator::MouseAction::Click &&
+        action != tuinator::MouseAction::Release) {
         return false;
     }
 
@@ -145,19 +165,27 @@ bool QueueStatusBar::handle_event(const tuinator::Event& event) {
         return false;
     }
 
-    if (local.x >= delete_x()) {
-        if (on_delete_) {
-            on_delete_();
-        }
-        return true;
+    const ActionColumns columns = action_columns();
+    const int delete_w = tuinator::text_display_width(kDeleteGlyph);
+    const int promote_w = tuinator::text_display_width(kPromoteGlyph);
+    const bool on_delete = local.x >= columns.delete_x && local.x < columns.delete_x + delete_w;
+    const bool on_promote = local.x >= columns.promote_x && local.x < columns.promote_x + promote_w;
+    if (!on_delete && !on_promote) {
+        return false;
     }
 
-    if (local.x >= promote_x()) {
-        if (on_promote_) {
-            on_promote_();
-        }
+    if (action == tuinator::MouseAction::Press) {
+        suppress_release_ = false;
         return true;
     }
-
-    return false;
+    if (action == tuinator::MouseAction::Click) {
+        activate_column(local.x);
+        suppress_release_ = true;
+        return true;
+    }
+    if (!suppress_release_) {
+        activate_column(local.x);
+    }
+    suppress_release_ = false;
+    return true;
 }

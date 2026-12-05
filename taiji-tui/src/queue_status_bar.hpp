@@ -21,10 +21,15 @@ class QueueStatusBar : public tuinator::Widget {
     bool wants_hover() const override { return visible_; }
 
   private:
+    struct ActionColumns {
+        int promote_x = 0;
+        int delete_x = 0;
+    };
+
     std::string display_text() const;
     int action_area_width() const;
-    int promote_x() const;
-    int delete_x() const;
+    ActionColumns action_columns() const;
+    void activate_column(int local_x);
 
     tuinator::Theme theme_;
     std::function<void()> on_promote_;
@@ -33,4 +38,5 @@ class QueueStatusBar : public tuinator::Widget {
     std::size_t extra_waiting_ = 0;
     int wrap_width_hint_ = 0;
     bool visible_ = false;
+    bool suppress_release_ = false;
 };

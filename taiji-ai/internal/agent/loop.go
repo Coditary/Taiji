@@ -343,6 +343,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		cacheFriendlyPrune = req.Config.Agent.CacheFriendlyPruningOrDefault()
 	}
 	for step := 1; step <= maxSteps; step++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		lastStep = step
 		if !shouldRunPlanPass(req.Goal, cotMode) || step > 1 {
 			emit(events.Event{Type: events.TypeStep, Step: step, Text: fmt.Sprintf("step %d", step)})

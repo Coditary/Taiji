@@ -49,12 +49,25 @@ class QuestionComposer : public tuinator::Widget {
         bool custom = false;
     };
 
+    struct BodyLine {
+        enum class Kind { Question, Option, Description };
+        Kind kind = Kind::Question;
+        int option_row = -1;
+        std::string text;
+    };
+
     int option_count() const;
     int custom_index() const;
     const QuestionInfo& current_question() const;
     VisibleRow row_at(int display_row) const;
     int display_row_count() const;
+    int text_width() const;
+    int body_viewport() const;
+    std::vector<BodyLine> body_lines() const;
     int row_at_local_y(int local_y) const;
+    void clamp_scroll();
+    void scroll_by(int delta);
+    void ensure_selected_visible();
     void rebuild_rows();
     void set_selected_row(int row);
     void confirm_selected_row();
@@ -81,6 +94,7 @@ class QuestionComposer : public tuinator::Widget {
     int wrap_width_ = 60;
     int current_tab_ = 0;
     int selected_row_ = 0;
+    int scroll_ = 0;
     bool active_ = false;
     bool editing_custom_ = false;
 };

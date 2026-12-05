@@ -1733,6 +1733,7 @@ void ChatApp::show_question_prompt(const QuestionPromptUpdate& prompt) {
     composer_switch_->show_question();
     question_composer_->begin(prompt.request_id, prompt.questions);
     question_prompt_active_ = true;
+    question_request_id_ = prompt.request_id;
     set_footer_status(ui_shell("status.answer_question"));
     request_chat_layout_refresh();
     focus_input();
@@ -1747,6 +1748,7 @@ void ChatApp::hide_question_prompt() {
         composer_switch_->show_input();
     }
     question_prompt_active_ = false;
+    question_request_id_.clear();
     set_footer_status(ui_shell("status.composer_submit"));
     request_chat_layout_refresh();
     focus_input();
@@ -3216,6 +3218,10 @@ void ChatApp::refresh_queue_ui(bool force) {
         request_chat_layout_refresh();
     }
 
+    if (question_prompt_active_) {
+        return;
+    }
+
     const std::size_t waiting = queue.size();
     if (worker_busy && reply_still_hidden) {
         if (waiting > 0) {
@@ -3258,8 +3264,16 @@ void ChatApp::promote_front_queued() {
         }
     }
 
-    if (worker_busy_) {
+    // Cancel first so the blocked question returns on the run context, then
+    // dismiss the prompt. The queued message starts when that run finishes.
+    if (worker_busy_ && taiji_handle_ != 0) {
         taiji_cancel(taiji_handle_);
+    }
+    if (question_prompt_active_) {
+        const std::string request_id = question_request_id_;
+        reject_question_prompt(request_id);
+    }
+    if (worker_busy_) {
         return;
     }
 

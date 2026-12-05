@@ -415,6 +415,7 @@ class ChatApp {
     bool has_pending_question_prompt_ = false;
     QuestionPromptUpdate pending_question_prompt_{};
     bool question_prompt_active_ = false;
+    std::string question_request_id_;
     std::unordered_map<std::size_t, std::string> pending_ask_user_args_;
     std::unordered_map<std::string, std::string> new_session_composer_drafts_;
 
