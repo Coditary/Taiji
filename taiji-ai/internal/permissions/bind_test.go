@@ -70,28 +70,45 @@ func TestQuestionDeciderAllowAlwaysRemembersThisCall(t *testing.T) {
 	Bind(reg, nil)
 
 	var remembered []string
-	always := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow always"}), func(action, resource string) {
-		remembered = append(remembered, action+" "+resource)
+	always := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow always"}), func(action, resource, effect string) {
+		remembered = append(remembered, effect+" "+action+" "+resource)
 	})
 	if _, err := reg.Run(always, "future_tool", `{"name":"hallo"}`); err != nil {
 		t.Fatal(err)
 	}
-	if len(remembered) != 1 || remembered[0] != "future_tool hallo" {
+	if len(remembered) != 1 || remembered[0] != "allow future_tool hallo" {
 		t.Fatalf("remembered %#v", remembered)
 	}
 
-	once := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow"}), func(action, resource string) {
-		t.Fatalf("allow once remembered %s %s", action, resource)
+	once := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Allow"}), func(action, resource, effect string) {
+		t.Fatalf("allow once remembered %s %s %s", effect, action, resource)
 	})
 	if _, err := reg.Run(once, "future_tool", `{"name":"hallo"}`); err != nil {
 		t.Fatal(err)
 	}
 
-	denied := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny"}), func(action, resource string) {
-		t.Fatalf("deny remembered %s %s", action, resource)
+	denied := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny"}), func(action, resource, effect string) {
+		t.Fatalf("deny remembered %s %s %s", effect, action, resource)
 	})
 	if _, err := reg.Run(denied, "future_tool", `{"name":"hallo"}`); err == nil {
 		t.Fatal("expected deny")
+	}
+}
+
+func TestQuestionDeciderDenyAlwaysRemembers(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{})
+	Bind(reg, nil)
+
+	var remembered []string
+	ctx := WithQuestionDecider(context.Background(), question.NewService(scriptedPrompter{answer: "Deny always"}), func(action, resource, effect string) {
+		remembered = append(remembered, effect+" "+action+" "+resource)
+	})
+	if _, err := reg.Run(ctx, "future_tool", `{"name":"hallo"}`); err == nil {
+		t.Fatal("expected deny")
+	}
+	if len(remembered) != 1 || remembered[0] != "deny future_tool hallo" {
+		t.Fatalf("remembered %#v, want deny future_tool hallo", remembered)
 	}
 }
 

@@ -1,5 +1,6 @@
 #include "right_anchored_split.hpp"
 
+#include "question_composer.hpp"
 #include "ui_theme.hpp"
 
 #include <algorithm>
@@ -229,7 +230,17 @@ bool RightAnchoredSplit::route_mouse_to_child(const tuinator::MouseEvent& mouse)
     return false;
 }
 
+bool RightAnchoredSplit::captures_keyboard() const {
+    return active_question_in(const_cast<RightAnchoredSplit*>(this)) != nullptr;
+}
+
 bool RightAnchoredSplit::handle_event(const tuinator::Event& event) {
+    if (std::holds_alternative<tuinator::KeyPress>(event)) {
+        if (QuestionComposer* question = active_question_in(this)) {
+            return question->handle_event(event);
+        }
+    }
+
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
         if (route_mouse_to_child(*mouse)) {
             return true;

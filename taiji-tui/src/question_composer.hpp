@@ -54,8 +54,10 @@ class QuestionComposer : public tuinator::Widget {
     const QuestionInfo& current_question() const;
     VisibleRow row_at(int display_row) const;
     int display_row_count() const;
+    int row_at_local_y(int local_y) const;
     void rebuild_rows();
     void set_selected_row(int row);
+    void confirm_selected_row();
     void toggle_multi_selection(int option_index);
     void pick_single(int option_index, bool custom);
     void advance_or_submit();
@@ -112,6 +114,8 @@ class ComposerSwitch : public tuinator::Widget {
     tuinator::Widget* question_ = nullptr;
     bool showing_question_ = false;
 };
+
+QuestionComposer* active_question_in(tuinator::Widget* node);
 
 bool parse_user_prompt_event(const std::string& json, std::string& request_id,
                              std::vector<QuestionComposer::QuestionInfo>& questions);

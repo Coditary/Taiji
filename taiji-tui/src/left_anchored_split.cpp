@@ -1,5 +1,6 @@
 #include "left_anchored_split.hpp"
 
+#include "question_composer.hpp"
 #include "ui_theme.hpp"
 
 #include <algorithm>
@@ -100,6 +101,10 @@ void LeftAnchoredSplit::begin_drag() {
 }
 
 void LeftAnchoredSplit::end_drag() { dragging_ = false; }
+
+bool LeftAnchoredSplit::captures_keyboard() const {
+    return active_question_in(const_cast<LeftAnchoredSplit*>(this)) != nullptr;
+}
 
 void LeftAnchoredSplit::set_on_dirty(std::function<void(tuinator::Rect)> callback) {
     tuinator::Widget::set_on_dirty(std::move(callback));
@@ -225,6 +230,12 @@ bool LeftAnchoredSplit::route_mouse_to_child(const tuinator::MouseEvent& mouse) 
 }
 
 bool LeftAnchoredSplit::handle_event(const tuinator::Event& event) {
+    if (std::holds_alternative<tuinator::KeyPress>(event)) {
+        if (QuestionComposer* question = active_question_in(this)) {
+            return question->handle_event(event);
+        }
+    }
+
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
         if (route_mouse_to_child(*mouse)) {
             return true;

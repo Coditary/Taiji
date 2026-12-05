@@ -18,6 +18,7 @@ class RightAnchoredSplit : public tuinator::Widget {
     void set_sidebar_width(int width);
     void set_on_sidebar_resize(std::function<void(int width)> callback);
     bool pointer_active() const override { return dragging_; }
+    bool captures_keyboard() const override;
     bool captures_pointer() const override { return dragging_; }
 
     std::string_view widget_type_name() const override { return "RightAnchoredSplit"; }

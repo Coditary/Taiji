@@ -17,6 +17,7 @@ class LeftAnchoredSplit : public tuinator::Widget {
     void set_on_left_resize(std::function<void(int width)> callback);
     bool pointer_active() const override { return dragging_; }
     bool captures_pointer() const override { return dragging_; }
+    bool captures_keyboard() const override;
 
     std::string_view widget_type_name() const override { return "LeftAnchoredSplit"; }
     void set_on_dirty(std::function<void(tuinator::Rect)> callback) override;

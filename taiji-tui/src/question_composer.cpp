@@ -384,6 +384,26 @@ void QuestionComposer::rebuild_rows() {
 
 int QuestionComposer::display_row_count() const { return static_cast<int>(visible_rows_.size()); }
 
+int QuestionComposer::row_at_local_y(int local_y) const {
+    int y = 2;
+    for (int row = 0; row < display_row_count(); ++row) {
+        const VisibleRow visible = row_at(row);
+        int height = 1;
+        if (!visible.custom && visible.option_index >= 0) {
+            const std::string& desc =
+                current_question().options.at(static_cast<std::size_t>(visible.option_index)).description;
+            if (!desc.empty()) {
+                ++height;
+            }
+        }
+        if (local_y >= y && local_y < y + height) {
+            return row;
+        }
+        y += height;
+    }
+    return -1;
+}
+
 QuestionComposer::VisibleRow QuestionComposer::row_at(int display_row) const {
     if (display_row < 0 || display_row >= display_row_count()) {
         return {};
@@ -400,6 +420,21 @@ void QuestionComposer::set_selected_row(int row) {
     }
     selected_row_ = row;
     mark_dirty();
+}
+
+void QuestionComposer::confirm_selected_row() {
+    const VisibleRow selected = row_at(selected_row_);
+    if (selected.custom) {
+        begin_custom_edit();
+        return;
+    }
+    if (current_question().multiple) {
+        if (selected.option_index >= 0) {
+            toggle_multi_selection(selected.option_index);
+        }
+        return;
+    }
+    pick_single(selected.option_index, false);
 }
 
 void QuestionComposer::toggle_multi_selection(int option_index) {
@@ -582,16 +617,17 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
     for (int row = 0; row < display_row_count(); ++row) {
         const VisibleRow visible = row_at(row);
         const bool selected = row == selected_row_;
-        tuinator::Style row_style = selected ? focused_style_ : frame;
-        row_style.background_rgb = frame.background_rgb;
+        tuinator::Style row_style = frame;
+        if (selected) {
+            row_style.background_rgb = tuinator::rgb(92, 78, 148);
+            row_style.foreground_rgb = tuinator::rgb(255, 255, 255);
+        }
 
         std::string prefix;
         if (q.multiple && !visible.custom && visible.option_index >= 0) {
             const bool checked =
                 std::find(multi_selected_.begin(), multi_selected_.end(), visible.option_index) != multi_selected_.end();
             prefix = checked ? "[x] " : "[ ] ";
-        } else {
-            prefix = selected ? "› " : "  ";
         }
 
         std::string label;
@@ -604,13 +640,18 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
             label = q.options.at(static_cast<std::size_t>(visible.option_index)).label;
         }
 
-        canvas.draw_text({0, y}, prefix + label, row_style);
+        canvas.fill_rect({0, y, rect.width, 1}, ' ', row_style);
+        canvas.draw_text({1, y}, prefix + label, row_style);
         ++y;
 
         if (!visible.custom) {
             const std::string& desc = q.options.at(static_cast<std::size_t>(visible.option_index)).description;
             if (!desc.empty() && y < rect.height) {
-                canvas.draw_text({2, y}, desc, hint);
+                tuinator::Style desc_style = selected ? row_style : hint;
+                if (selected) {
+                    canvas.fill_rect({0, y, rect.width, 1}, ' ', row_style);
+                }
+                canvas.draw_text({2, y}, desc, desc_style);
                 ++y;
             }
         }
@@ -650,6 +691,25 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
             }
         }
         return custom_input_->handle_event(event);
+    }
+
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        if (mouse->action != tuinator::MouseAction::Move && mouse->action != tuinator::MouseAction::Press &&
+            mouse->action != tuinator::MouseAction::Click && mouse->action != tuinator::MouseAction::Release) {
+            return false;
+        }
+        if (!bounds_.contains(mouse->position)) {
+            return false;
+        }
+        const int row = row_at_local_y(mouse->position.y - bounds_.y);
+        const bool choose = mouse->action == tuinator::MouseAction::Click || mouse->action == tuinator::MouseAction::Release;
+        if (row >= 0) {
+            set_selected_row(row);
+            if (choose) {
+                confirm_selected_row();
+            }
+        }
+        return true;
     }
 
     const auto* key = std::get_if<tuinator::KeyPress>(&event);
@@ -704,11 +764,7 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
     }
 
     if (key->key == tuinator::Key::Enter) {
-        if (selected.custom) {
-            begin_custom_edit();
-            return true;
-        }
-        if (current_question().multiple) {
+        if (current_question().multiple && !selected.custom) {
             std::vector<std::string> picked;
             for (const int idx : multi_selected_) {
                 if (idx >= 0 && idx < option_count()) {
@@ -722,11 +778,27 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
             advance_or_submit();
             return true;
         }
-        pick_single(selected.option_index, false);
+        confirm_selected_row();
         return true;
     }
 
     return true;
+}
+
+QuestionComposer* active_question_in(tuinator::Widget* node) {
+    if (node == nullptr) {
+        return nullptr;
+    }
+    QuestionComposer* found = nullptr;
+    node->for_each_descendant([&](tuinator::Widget* desc) {
+        if (found != nullptr || desc == nullptr || desc == node) {
+            return;
+        }
+        if (auto* question = dynamic_cast<QuestionComposer*>(desc); question != nullptr && question->is_active()) {
+            found = question;
+        }
+    });
+    return found;
 }
 
 ComposerSwitch::ComposerSwitch(std::unique_ptr<tuinator::Widget> input, std::unique_ptr<tuinator::Widget> question) {

@@ -43,9 +43,10 @@ func Bind(reg *tools.Registry, extra []Rule) {
 }
 
 // WithQuestionDecider turns ask results into a user prompt.
-// Allow permits this call. Allow always permits it and calls remember so the
-// same action and resource can be stored. Any other answer, or a dismissed prompt, denies the call.
-func WithQuestionDecider(ctx context.Context, svc *question.Service, remember func(action, resource string)) context.Context {
+// Allow permits this call. Allow always permits it and remembers an allow rule.
+// Deny refuses this call. Deny always refuses it and remembers a deny rule.
+// Any other answer, or a dismissed prompt, denies the call.
+func WithQuestionDecider(ctx context.Context, svc *question.Service, remember func(action, resource, effect string)) context.Context {
 	if svc == nil {
 		return ctx
 	}
@@ -61,6 +62,7 @@ func WithQuestionDecider(ctx context.Context, svc *question.Service, remember fu
 					{ID: "allow", Label: "Allow"},
 					{ID: "allow_always", Label: "Allow always"},
 					{ID: "deny", Label: "Deny"},
+					{ID: "deny_always", Label: "Deny always"},
 				},
 				Custom: &custom,
 			}},
@@ -74,11 +76,16 @@ func WithQuestionDecider(ctx context.Context, svc *question.Service, remember fu
 		switch strings.ToLower(strings.TrimSpace(answers[0][0])) {
 		case "allow":
 			return true, nil
-		case "allow always":
+		case "allow always", "allow_always":
 			if remember != nil {
-				remember(action, resource)
+				remember(action, resource, "allow")
 			}
 			return true, nil
+		case "deny always", "deny_always":
+			if remember != nil {
+				remember(action, resource, "deny")
+			}
+			return false, nil
 		default:
 			return false, nil
 		}

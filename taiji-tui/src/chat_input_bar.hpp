@@ -16,6 +16,7 @@ class ChatInputBar : public tuinator::Widget {
     void set_suppress_prompt_chrome(bool suppress);
 
     std::string_view widget_type_name() const override { return "ChatInputBar"; }
+    bool captures_keyboard() const override;
 
     tuinator::Size preferred_size() const override;
     void layout(tuinator::Rect bounds) override;
@@ -24,6 +25,7 @@ class ChatInputBar : public tuinator::Widget {
     tuinator::Widget* hit_test(tuinator::Point point) override;
     tuinator::Widget* hit_test_focusable(tuinator::Point point) override;
     void set_on_layout(std::function<void()> callback) override;
+    void set_on_dirty(std::function<void(tuinator::Rect)> callback) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
 
   private:

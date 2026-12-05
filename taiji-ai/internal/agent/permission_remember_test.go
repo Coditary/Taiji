@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
@@ -41,5 +42,33 @@ func TestRememberAllowedPermissionSkipsTheSameCallNextTime(t *testing.T) {
 	rememberAllowedPermission(req, "shell", " ")
 	if len(cfg.Permissions) != 2 || cfg.Permissions[1].Action != "shell" || cfg.Permissions[1].Resource != "*" {
 		t.Fatalf("blank resource rules=%+v", cfg.Permissions)
+	}
+}
+
+func TestRememberDeniedPermissionBlocksTheSameCall(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	reg := tools.NewRegistry()
+	reg.Register(rememberTool{})
+	permissions.Bind(reg, nil)
+	cfg := &taijicfg.Config{}
+	req := RunRequest{Config: cfg, Tools: reg}
+
+	rememberPermission(req, "invoke_skill", "hallo", "deny")
+	_, err := reg.Run(context.Background(), "invoke_skill", `{"name":"hallo"}`)
+	var denied *permissions.Denied
+	if !errors.As(err, &denied) || denied.Effect != permissions.Deny {
+		t.Fatalf("got %v", err)
+	}
+	_, err = reg.Run(context.Background(), "invoke_skill", `{"name":"other"}`)
+	var asked *permissions.Denied
+	if !errors.As(err, &asked) || asked.Effect != permissions.Ask {
+		t.Fatalf("other skill got %v", err)
+	}
+
+	rememberPermission(req, "invoke_skill", "hallo", "allow")
+	rememberPermission(req, "invoke_skill", "hallo", "deny")
+	_, err = reg.Run(context.Background(), "invoke_skill", `{"name":"hallo"}`)
+	if !errors.As(err, &denied) || denied.Effect != permissions.Deny {
+		t.Fatalf("deny after allow got %v", err)
 	}
 }

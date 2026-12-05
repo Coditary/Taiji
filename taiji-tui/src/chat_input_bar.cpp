@@ -1,7 +1,8 @@
 #include "chat_input_bar.hpp"
 
-#include "ui_test_ids.hpp"
+#include "question_composer.hpp"
 #include "speech_mic_button.hpp"
+#include "ui_test_ids.hpp"
 #include "ui_theme.hpp"
 
 #include <algorithm>
@@ -29,6 +30,9 @@ void ChatInputBar::set_composer(std::unique_ptr<tuinator::Widget> composer) {
     if (on_layout_ && column_ != nullptr) {
         column_->set_on_layout(on_layout_);
     }
+    if (on_dirty_ && column_ != nullptr) {
+        column_->set_on_dirty(on_dirty_);
+    }
 }
 
 void ChatInputBar::set_on_layout(std::function<void()> callback) {
@@ -38,11 +42,29 @@ void ChatInputBar::set_on_layout(std::function<void()> callback) {
     }
 }
 
+void ChatInputBar::set_on_dirty(std::function<void(tuinator::Rect)> callback) {
+    Widget::set_on_dirty(std::move(callback));
+    if (column_ != nullptr) {
+        column_->set_on_dirty(on_dirty_);
+    }
+    if (mic_ != nullptr) {
+        mic_->set_on_dirty(on_dirty_);
+    }
+}
+
 void ChatInputBar::set_mic(std::unique_ptr<SpeechMicButton> mic) {
     mic_ = std::move(mic);
     if (mic_ != nullptr) {
         mic_->set_test_id(taiji::ui::test_id::kSpeechMic);
     }
+}
+
+bool ChatInputBar::captures_keyboard() const {
+    if (column_ == nullptr || column_->content() == nullptr) {
+        return false;
+    }
+    const auto* prompt = dynamic_cast<const ComposerSwitch*>(column_->content());
+    return prompt != nullptr && prompt->showing_question();
 }
 
 void ChatInputBar::set_suppress_prompt_chrome(bool suppress) {

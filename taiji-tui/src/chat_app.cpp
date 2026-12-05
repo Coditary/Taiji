@@ -1704,7 +1704,7 @@ void ChatApp::poll_updates() {
 
 void ChatApp::focus_input() {
     if (question_prompt_active_ && question_composer_ != nullptr) {
-        app_.refresh_focus();
+        app_.focus_widget(question_composer_);
         question_composer_->mark_dirty();
         return;
     }
