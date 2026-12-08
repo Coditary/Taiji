@@ -23,6 +23,9 @@ type wujiProvider struct {
 	temperature float64
 	cfg         *taijicfg.Config
 	client      *WujiCoreClient
+	dial        func(context.Context) (*WujiCoreClient, error)
+	restartCore func(context.Context) error
+	after       func(time.Duration) <-chan time.Time
 }
 
 func newWujiProvider(id string, pc taijicfg.ProviderConfig, cfg *taijicfg.Config) (Provider, error) {
@@ -54,7 +57,13 @@ func (p *wujiProvider) ensureClient(ctx context.Context) error {
 	if p.client != nil {
 		return nil
 	}
-	client, err := DialWujiCore(ctx, p.endpoint, p.wujiRoot)
+	var client *WujiCoreClient
+	var err error
+	if p.dial != nil {
+		client, err = p.dial(ctx)
+	} else {
+		client, err = DialWujiCore(ctx, p.endpoint, p.wujiRoot)
+	}
 	if err != nil {
 		return fmt.Errorf("connect wuji core at %s: %w", p.endpoint, err)
 	}
@@ -81,15 +90,54 @@ func resolveWujiEndpoint(pc taijicfg.ProviderConfig, cfg *taijicfg.Config) strin
 func (p *wujiProvider) ID() string   { return p.id }
 func (p *wujiProvider) Type() string { return "wuji" }
 
+const wujiCompleteAttempts = 4
+
 func isTransientWujiErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "connection is closing") ||
-		strings.Contains(msg, "Unavailable") ||
-		strings.Contains(msg, "transport:")
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "context canceled") || strings.Contains(msg, "permission denied") {
+		return false
+	}
+	needles := []string{
+		"connection refused",
+		"connection reset",
+		"connection is closing",
+		"unavailable",
+		"transport",
+		"eof",
+		"broken pipe",
+		"closed network connection",
+		"goaway",
+		"rst_stream",
+		"i/o timeout",
+		"temporarily unavailable",
+		"server shutdown",
+		"process has terminated",
+		"runner exited",
+		"model is loading",
+		"loading model",
+		"driver is not running",
+		"driver not running",
+	}
+	for _, n := range needles {
+		if strings.Contains(msg, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// wujiRetryAction decides how to recover after a failed attempt.
+// The first blip only reconnects the client. Later failures restart wuji-core,
+// which drops stale driver links after an idle shutdown.
+func wujiRetryAction(attempt int) (reconnect, restartDaemon bool, wait time.Duration) {
+	if attempt < 0 || attempt >= wujiCompleteAttempts-1 {
+		return false, false, 0
+	}
+	wait = time.Duration(attempt+1) * 250 * time.Millisecond
+	return true, attempt >= 1, wait
 }
 
 func (p *wujiProvider) textRequestBody(req CompletionRequest) map[string]any {
@@ -162,11 +210,12 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 	}
 	var out []byte
 	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := p.ensureClient(ctx); err != nil {
-			return nil, err
-		}
-		if req.OnDelta != nil {
+	for attempt := 0; attempt < wujiCompleteAttempts; attempt++ {
+		if err = p.ensureClient(ctx); err != nil {
+			if !isTransientWujiErr(err) || attempt == wujiCompleteAttempts-1 {
+				return nil, err
+			}
+		} else if req.OnDelta != nil {
 			out, err = p.client.generateTextStream(ctx, payload, req.OnDelta, req.OnThinkDelta)
 		} else {
 			out, err = p.client.call(ctx, "GenerateText", payload)
@@ -174,20 +223,31 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 		if err == nil {
 			break
 		}
-		if !isTransientWujiErr(err) || attempt == 1 {
+		reconnect, restart, wait := wujiRetryAction(attempt)
+		if !isTransientWujiErr(err) || !reconnect {
 			return nil, err
 		}
 		if p.client != nil {
 			_ = p.client.Close()
 			p.client = nil
 		}
-		// wuji-core can keep a dead gRPC link to llama after idle driver shutdown;
-		// reconnecting only our client is not enough — restart the core daemon.
-		_ = wujipath.RestartCoreDaemon(ctx, p.wujiRoot, p.endpoint)
+		if restart {
+			restartCore := p.restartCore
+			if restartCore == nil {
+				restartCore = func(ctx context.Context) error {
+					return wujipath.RestartCoreDaemon(ctx, p.wujiRoot, p.endpoint)
+				}
+			}
+			_ = restartCore(ctx)
+		}
+		after := p.after
+		if after == nil {
+			after = time.After
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(400 * time.Millisecond):
+		case <-after(wait):
 		}
 	}
 	if err != nil {

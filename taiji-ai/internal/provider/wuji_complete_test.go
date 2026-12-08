@@ -3,8 +3,10 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 
@@ -15,11 +17,19 @@ import (
 type stubWujiCoreClient struct {
 	callResp *wujiv1.CallResponse
 	callErr  error
+	errs     []error
 	last     *wujiv1.CallRequest
 }
 
 func (s *stubWujiCoreClient) Call(ctx context.Context, in *wujiv1.CallRequest, opts ...grpc.CallOption) (*wujiv1.CallResponse, error) {
 	s.last = in
+	if len(s.errs) > 0 {
+		err := s.errs[0]
+		s.errs = s.errs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	return s.callResp, s.callErr
 }
 
@@ -151,6 +161,67 @@ func TestWujiProviderKeepsExplicitTemperature(t *testing.T) {
 	}
 	if payload.Request.Temperature != 0.15 {
 		t.Fatalf("temperature = %v", payload.Request.Temperature)
+	}
+}
+
+func TestWujiProviderRetriesTransientThenSucceeds(t *testing.T) {
+	stub := &stubWujiCoreClient{
+		callResp: &wujiv1.CallResponse{PayloadJson: []byte(`{"text":"recovered","finish_reason":"stop"}`)},
+		errs: []error{
+			errors.New("EOF"),
+			errors.New("connection reset by peer"),
+		},
+	}
+	var restarts int
+	p := &wujiProvider{
+		driverID: "llama",
+		client:   &WujiCoreClient{client: stub},
+		after: func(time.Duration) <-chan time.Time {
+			ch := make(chan time.Time, 1)
+			ch <- time.Now()
+			return ch
+		},
+		restartCore: func(context.Context) error {
+			restarts++
+			return nil
+		},
+	}
+	p.dial = func(context.Context) (*WujiCoreClient, error) {
+		return &WujiCoreClient{client: stub}, nil
+	}
+	resp, err := p.Complete(context.Background(), CompletionRequest{
+		Messages: []Message{{Role: RoleUser, Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Content != "recovered" {
+		t.Fatalf("content=%q", resp.Content)
+	}
+	if restarts != 1 {
+		t.Fatalf("restarts=%d, want 1 (core stays up on the first blip)", restarts)
+	}
+}
+
+func TestWujiProviderDoesNotRetryPermanent(t *testing.T) {
+	stub := &stubWujiCoreClient{callErr: errors.New("invalid model")}
+	var restarts int
+	p := &wujiProvider{
+		driverID: "llama",
+		client:   &WujiCoreClient{client: stub},
+		restartCore: func(context.Context) error {
+			restarts++
+			return nil
+		},
+	}
+	_, err := p.Complete(context.Background(), CompletionRequest{
+		Messages: []Message{{Role: RoleUser, Content: "hi"}},
+	})
+	if err == nil || err.Error() != "invalid model" {
+		t.Fatalf("err=%v", err)
+	}
+	if restarts != 0 {
+		t.Fatalf("restarts=%d", restarts)
 	}
 }
 

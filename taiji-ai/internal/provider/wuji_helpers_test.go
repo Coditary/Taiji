@@ -8,11 +8,47 @@ import (
 )
 
 func TestIsTransientWujiErr(t *testing.T) {
-	if !isTransientWujiErr(errors.New("rpc error: code = Unavailable")) {
-		t.Fatal("expected transient")
+	transient := []string{
+		"rpc error: code = Unavailable",
+		"connection refused",
+		"read: connection reset by peer",
+		"EOF",
+		"write: broken pipe",
+		"use of closed network connection",
+		"transport is closing",
+		"server sent GOAWAY",
+		"llama runner process has terminated",
+		"model is loading",
 	}
-	if isTransientWujiErr(errors.New("invalid model")) {
-		t.Fatal("expected permanent")
+	for _, msg := range transient {
+		if !isTransientWujiErr(errors.New(msg)) {
+			t.Fatalf("expected transient: %s", msg)
+		}
+	}
+	permanent := []string{
+		"invalid model",
+		"context canceled",
+		"permission denied",
+	}
+	for _, msg := range permanent {
+		if isTransientWujiErr(errors.New(msg)) {
+			t.Fatalf("expected permanent: %s", msg)
+		}
+	}
+}
+
+func TestWujiRetryAction(t *testing.T) {
+	reconnect, restart, wait := wujiRetryAction(0)
+	if !reconnect || restart || wait <= 0 {
+		t.Fatalf("first blip should reconnect without restarting core: reconnect=%v restart=%v wait=%v", reconnect, restart, wait)
+	}
+	reconnect, restart, wait = wujiRetryAction(1)
+	if !reconnect || !restart || wait <= 0 {
+		t.Fatalf("second failure should restart core: reconnect=%v restart=%v wait=%v", reconnect, restart, wait)
+	}
+	reconnect, restart, _ = wujiRetryAction(wujiCompleteAttempts - 1)
+	if reconnect || restart {
+		t.Fatalf("last attempt must stop: reconnect=%v restart=%v", reconnect, restart)
 	}
 }
 
