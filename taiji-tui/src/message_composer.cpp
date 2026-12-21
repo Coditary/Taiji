@@ -38,8 +38,12 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
     set_test_id(taiji::ui::test_id::kComposerRoot);
     palette_.set_test_id(taiji::ui::test_id::kComposerPalette);
     default_input_placeholder_ = input_options.placeholder;
-    input_options.prompt = "  ";
+    input_options.prompt = "";
+    input_options.content_pad_left = 1;
+    input_options.content_pad_right = 1;
     input_ = std::make_unique<ChatTextInput>(input_options, style, focused_style);
+    input_->set_show_border_label(false);
+    input_->set_bottom_toolbar_rows(2);
     input_->set_test_id(taiji::ui::test_id::kComposerPromptInput);
     input_->set_on_layout([this]() { mark_layout_dirty(); });
     input_->set_on_submit([this](const std::string& value) {
@@ -100,6 +104,14 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
 
 void MessageComposer::set_on_submit(SubmitHandler handler) {
     on_submit_ = std::move(handler);
+}
+
+void MessageComposer::set_on_cancel(std::function<void()> handler) {
+    on_cancel_ = std::move(handler);
+}
+
+void MessageComposer::set_on_open_model_picker(std::function<void()> handler) {
+    on_open_model_picker_ = std::move(handler);
 }
 
 void MessageComposer::set_host_context(HostContextProvider provider) {
@@ -321,29 +333,230 @@ void MessageComposer::layout(tuinator::Rect bounds) {
     }
 }
 
+std::string MessageComposer::submit_button_label() const {
+    if (input_ != nullptr && input_->chrome_busy()) {
+        return " ■ Stop ";
+    }
+    return " Send ⏎ ";
+}
+
+void MessageComposer::trigger_submit_or_cancel() {
+    if (input_ != nullptr && input_->chrome_busy()) {
+        if (on_cancel_) {
+            on_cancel_();
+        }
+        return;
+    }
+    if (input_ == nullptr) {
+        return;
+    }
+    std::string work_dir;
+    if (host_context_) {
+        work_dir = host_context_().work_dir;
+    }
+    const std::string composed = composer_build_outgoing_message(input_->value(), chips_, image_attachments_, work_dir);
+    if (on_submit_ && (!composed.empty() || !image_attachments_.empty())) {
+        on_submit_(composed);
+    }
+}
+
 tuinator::Rect MessageComposer::plus_bounds() const {
-    if (input_bounds_.width <= 0 || input_bounds_.height <= 0) {
+    if (input_bounds_.width < 6 || input_bounds_.height < 4) {
         return {};
     }
-    return {input_bounds_.x + 1, input_bounds_.y + 1, 3, 1};
+    return {input_bounds_.x + 2, input_bounds_.y + input_bounds_.height - 2, 3, 1};
+}
+
+tuinator::Rect MessageComposer::submit_bounds() const {
+    if (input_bounds_.width < 12 || input_bounds_.height < 4) {
+        return {};
+    }
+    const int label_w = tuinator::text_display_width(submit_button_label());
+    const int x = input_bounds_.x + input_bounds_.width - 2 - label_w;
+    return {std::max(input_bounds_.x + 2, x), input_bounds_.y + input_bounds_.height - 2, label_w, 1};
+}
+
+tuinator::Rect MessageComposer::model_trigger_bounds() const {
+    if (input_ == nullptr || input_bounds_.width < 20 || input_bounds_.height < 4) {
+        return {};
+    }
+    if (input_->model_label().empty()) {
+        return {};
+    }
+    const tuinator::Rect plus = plus_bounds();
+    const tuinator::Rect send = submit_bounds();
+    const int start_x = plus.x + plus.width + 2;
+    // Leave room on the right for the mic button (3 cols + 1 gap) and the Send button.
+    const int right_limit = send.x - 5;
+    const int avail = right_limit - start_x;
+    if (avail < 6) {
+        return {};
+    }
+    std::string text = std::string(kNfModel) + " " + input_->model_label();
+    if (!input_->thinking_mode().empty()) {
+        text += " · " + input_->thinking_mode();
+    }
+    if (!input_->provider_label().empty()) {
+        text += " · " + input_->provider_label();
+    }
+    text += " ▾";
+    const int w = std::min(avail, tuinator::text_display_width(text) + 2);
+    return {start_x, plus.y, w, 1};
 }
 
 bool MessageComposer::plus_hit(tuinator::Point local) const {
     const tuinator::Rect plus = plus_bounds();
-    return plus.width > 0 && plus.contains(local);
+    return plus.width > 0 && plus.contains({bounds_.x + local.x, bounds_.y + local.y});
+}
+
+bool MessageComposer::model_trigger_hit(tuinator::Point local) const {
+    const tuinator::Rect model = model_trigger_bounds();
+    return model.width > 0 && model.contains({bounds_.x + local.x, bounds_.y + local.y});
+}
+
+bool MessageComposer::submit_hit(tuinator::Point local) const {
+    const tuinator::Rect submit = submit_bounds();
+    return submit.width > 0 && submit.contains({bounds_.x + local.x, bounds_.y + local.y});
 }
 
 void MessageComposer::paint_plus_button(tuinator::PaintContext& ctx, tuinator::Rect area) const {
     if (area.width <= 0) {
         return;
     }
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
     tuinator::Style style;
-    style.background_rgb = ui_input_chrome_fill();
-    style.foreground_rgb = palette_.is_open() ? ui_danger() : ui_accent();
-    style.bold = true;
-    const std::string glyph = palette_.is_open() ? "×" : std::string(kNfAdd);
+    if (palette_.is_open()) {
+        style.background_rgb = ui_danger();
+        style.foreground_rgb = surface_bg;
+        style.bold = true;
+    } else if (plus_hover_) {
+        style.background_rgb = ui_accent();
+        style.foreground_rgb = surface_bg;
+        style.bold = true;
+    } else {
+        style.background_rgb = ui_badge_bg();
+        style.foreground_rgb = ui_accent();
+        style.bold = true;
+    }
+    const std::string glyph = palette_.is_open() ? " × " : std::string(" ") + std::string(kNfAdd) + " ";
     ctx.canvas.fill_rect(area, ' ', style);
     ctx.canvas.draw_text({area.x, area.y}, glyph, style);
+}
+
+void MessageComposer::paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect input_area) const {
+    if (input_area.width < 6 || input_area.height < 4) {
+        return;
+    }
+
+    const int toolbar_y = input_area.height - 2;
+    const int divider_y = input_area.height - 3;
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+
+    // Clear the toolbar & gap rows inside the frame borders.
+    tuinator::Style row_bg;
+    row_bg.background_rgb = surface_bg;
+    ctx.canvas.fill_rect({1, divider_y, input_area.width - 2, 2}, ' ', row_bg);
+
+    // Draw a subtle divider line only when the input has multiple visible lines (> 5 rows total).
+    if (input_area.height > 5) {
+        tuinator::Style rule_style = row_bg;
+        rule_style.foreground_rgb = ui_border_chrome();
+        const std::string rule = ui_corners_framed() ? ui_frame_border_glyphs().horizontal : std::string("-");
+        const int rule_w = std::max(1, tuinator::text_display_width(rule));
+        for (int x = 2; x + rule_w <= input_area.width - 2; x += rule_w) {
+            ctx.canvas.draw_text({x, divider_y}, rule, rule_style);
+        }
+    }
+
+    // Plus button (left)
+    const tuinator::Rect plus_abs = plus_bounds();
+    if (plus_abs.width > 0) {
+        paint_plus_button(ctx, {plus_abs.x - input_area.x, toolbar_y, plus_abs.width, 1});
+    }
+
+    // Model trigger (next to plus button)
+    const tuinator::Rect model_abs = model_trigger_bounds();
+    if (model_abs.width > 0 && input_ != nullptr) {
+        const int mx = model_abs.x - input_area.x;
+        const int mw = model_abs.width;
+        tuinator::Style chip_bg = row_bg;
+        if (model_hover_) {
+            chip_bg.background_rgb = ui_badge_bg();
+        }
+        ctx.canvas.fill_rect({mx, toolbar_y, mw, 1}, ' ', chip_bg);
+
+        tuinator::Style icon_style = chip_bg;
+        icon_style.foreground_rgb = ui_accent();
+        icon_style.bold = true;
+        tuinator::Style model_style = chip_bg;
+        model_style.foreground_rgb = model_hover_ ? ui_text() : ui_text();
+        model_style.bold = model_hover_;
+        tuinator::Style meta_style = chip_bg;
+        meta_style.foreground_rgb = ui_secondary_text();
+        tuinator::Style thinking_style = chip_bg;
+        thinking_style.foreground_rgb = ui_accent();
+        tuinator::Style caret_style = chip_bg;
+        caret_style.foreground_rgb = model_hover_ ? ui_accent() : ui_secondary_text();
+
+        int x = mx + 1;
+        int remain = std::max(0, mw - 2);
+        auto draw_seg = [&](const std::string& seg, const tuinator::Style& st) {
+            if (seg.empty() || remain <= 0) {
+                return;
+            }
+            const std::size_t bytes = tuinator::text_byte_length_for_width(seg, remain);
+            if (bytes == 0) {
+                return;
+            }
+            const std::string draw = seg.substr(0, bytes);
+            ctx.canvas.draw_text({x, toolbar_y}, draw, st);
+            const int dw = tuinator::text_display_width(draw);
+            x += dw;
+            remain -= dw;
+        };
+
+        const std::string suffix = " ▾";
+        const int suffix_w = tuinator::text_display_width(suffix);
+        const int text_budget = std::max(0, remain - suffix_w);
+        remain = text_budget;
+        draw_seg(std::string(kNfModel) + " ", icon_style);
+        draw_seg(input_->model_label(), model_style);
+        if (!input_->thinking_mode().empty()) {
+            draw_seg(" · " + input_->thinking_mode(), thinking_style);
+        }
+        if (!input_->provider_label().empty()) {
+            draw_seg(" · " + input_->provider_label(), meta_style);
+        }
+        remain = suffix_w;
+        draw_seg(suffix, caret_style);
+    }
+
+    // Send / Stop button (right)
+    const tuinator::Rect send_abs = submit_bounds();
+    if (send_abs.width > 0 && input_ != nullptr) {
+        const bool busy = input_->chrome_busy();
+        const bool has_content = !input_->value().empty() || !image_attachments_.empty();
+        tuinator::Style send_style;
+        if (busy) {
+            send_style.background_rgb = submit_hover_ ? ui_danger() : ui_badge_bg();
+            send_style.foreground_rgb = submit_hover_ ? ui_input_chrome_fill() : ui_danger();
+            send_style.bold = true;
+        } else if (submit_hover_ && has_content) {
+            send_style.background_rgb = ui_accent();
+            send_style.foreground_rgb = ui_input_chrome_fill();
+            send_style.bold = true;
+        } else if (has_content) {
+            send_style.background_rgb = ui_badge_bg();
+            send_style.foreground_rgb = ui_accent();
+            send_style.bold = true;
+        } else {
+            send_style.background_rgb = ui_badge_bg();
+            send_style.foreground_rgb = ui_secondary_text();
+        }
+        const tuinator::Rect local_send{send_abs.x - input_area.x, toolbar_y, send_abs.width, 1};
+        ctx.canvas.fill_rect(local_send, ' ', send_style);
+        ctx.canvas.draw_text({local_send.x, local_send.y}, submit_button_label(), send_style);
+    }
 }
 
 void MessageComposer::paint_chips(tuinator::PaintContext& ctx, tuinator::Rect area) const {
@@ -418,7 +631,7 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
             if (input_ != nullptr) {
                 input_->paint(child_ctx);
             }
-            paint_plus_button(child_ctx, {1, 1, 3, 1});
+            paint_toolbar(child_ctx, input_bounds_);
         });
     }
 }
@@ -646,6 +859,17 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
 
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
         const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
+        if (mouse->action == tuinator::MouseAction::Move) {
+            const bool ph = plus_hit(local);
+            const bool mh = model_trigger_hit(local);
+            const bool sh = submit_hit(local);
+            if (ph != plus_hover_ || mh != model_hover_ || sh != submit_hover_) {
+                plus_hover_ = ph;
+                model_hover_ = mh;
+                submit_hover_ = sh;
+                mark_dirty();
+            }
+        }
         if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release) {
             if (plus_hit(local)) {
                 if (palette_.is_open()) {
@@ -653,6 +877,16 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
                 } else {
                     open_palette_with_trigger("");
                 }
+                return true;
+            }
+            if (model_trigger_hit(local)) {
+                if (on_open_model_picker_) {
+                    on_open_model_picker_();
+                }
+                return true;
+            }
+            if (submit_hit(local)) {
+                trigger_submit_or_cancel();
                 return true;
             }
             if (!image_attachments_.empty()) {

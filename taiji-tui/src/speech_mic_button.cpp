@@ -48,18 +48,21 @@ void SpeechMicButton::paint(tuinator::PaintContext& ctx) const {
         return;
     }
 
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
     tuinator::Style base = normal_style_;
-    base.background_rgb = ui_input_chrome_fill();
+    base.background_rgb = ui_badge_bg();
     if (!enabled_) {
         base.foreground_rgb = ui_secondary_text();
     } else if (recording_) {
         base = recording_style_;
-        base.background_rgb = ui_input_chrome_fill();
+        base.background_rgb = ui_badge_bg();
         base.foreground_rgb = ui_danger();
+        base.bold = true;
     } else if (hover_) {
         base = hover_style_;
-        base.background_rgb = ui_input_chrome_fill();
-        base.foreground_rgb = ui_accent();
+        base.background_rgb = ui_accent();
+        base.foreground_rgb = surface_bg;
+        base.bold = true;
     } else {
         base.foreground_rgb = ui_accent();
     }

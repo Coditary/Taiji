@@ -27,6 +27,10 @@ class ChatTextInput : public tuinator::TextInput {
     void set_composer_intercept_key(QuickKeyHandler handler);
     void insert_pasted_text(const std::string& text);
     void set_chrome_busy(bool busy);
+    bool chrome_busy() const { return chrome_busy_; }
+    void set_show_border_label(bool show);
+    void set_bottom_toolbar_rows(int rows);
+    int bottom_toolbar_rows() const { return bottom_toolbar_rows_; }
     void tick_chrome(int dt_ms);
     bool chrome_animating() const { return chrome_busy_; }
     bool needs_caret_animation() const { return is_focused(); }
@@ -45,6 +49,8 @@ class ChatTextInput : public tuinator::TextInput {
     void note_caret_activity();
 
     tuinator::TextInputOptions options_;
+    int bottom_toolbar_rows_ = 0;
+    bool show_border_label_ = true;
     int chrome_anim_ms_ = 0;
     bool chrome_busy_ = false;
     mutable bool caret_visible_ = true;

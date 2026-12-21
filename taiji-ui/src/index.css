@@ -1749,20 +1749,112 @@ html[data-asst-msg-fill='false'] .asst-bubble {
 
 .composer-plus-btn {
   flex-shrink: 0;
-  width: 1.35rem;
-  height: 1.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.75rem;
   border: none;
-  background: transparent;
-  color: var(--section-heading);
+  border-radius: 6px;
+  background: var(--badge-bg);
+  color: var(--accent);
   font-family: var(--font-mono);
   font-size: 1rem;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  padding: 0;
+  padding: 0 0.45rem;
 }
 
 .composer-plus-btn:hover {
+  background: var(--accent);
+  color: var(--input-fill);
+}
+
+.composer-plus-btn.is-open {
+  background: var(--danger);
+  color: var(--input-fill);
+}
+
+.composer-mic-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.75rem;
+  border: none;
+  border-radius: 6px;
+  background: var(--badge-bg);
   color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.45rem;
+}
+
+.composer-mic-btn:hover {
+  background: var(--accent);
+  color: var(--input-fill);
+}
+
+.composer-mic-btn.is-recording {
+  background: var(--badge-bg);
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.composer-model-trigger {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  height: 1.75rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0 0.45rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.composer-model-trigger:hover {
+  background: var(--badge-bg);
+}
+
+.composer-model-icon {
+  color: var(--accent);
+  font-weight: 700;
+  margin-right: 0.25rem;
+  flex-shrink: 0;
+}
+
+.composer-model-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-model-thinking {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.composer-model-provider {
+  color: var(--secondary-text);
+  flex-shrink: 0;
+}
+
+.composer-model-caret {
+  color: var(--secondary-text);
+  margin-left: 0.3rem;
+  flex-shrink: 0;
 }
 
 .composer-prompt-glyph {
@@ -1772,29 +1864,41 @@ html[data-asst-msg-fill='false'] .asst-bubble {
 
 .composer-submit-btn {
   flex-shrink: 0;
-  min-width: 1.65rem;
-  height: 1.65rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.75rem;
   border: none;
-  background: transparent;
-  color: var(--assistant-chrome);
+  border-radius: 6px;
+  background: var(--badge-bg);
+  color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
   cursor: pointer;
-  padding: 0;
+  padding: 0 0.65rem;
+  white-space: nowrap;
 }
 
 .composer-submit-btn:hover:not(:disabled) {
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--input-fill);
 }
 
 .composer-submit-btn:disabled {
-  opacity: 0.35;
+  color: var(--secondary-text);
+  opacity: 0.7;
   cursor: not-allowed;
 }
 
 .composer-submit-btn.is-stop {
+  background: var(--badge-bg);
   color: var(--danger);
-  border-color: rgba(240, 90, 90, 0.45);
+}
+
+.composer-submit-btn.is-stop:hover {
+  background: var(--danger);
+  color: var(--input-fill);
 }
 
 .turn-metrics-row {
@@ -1849,12 +1953,39 @@ html[data-asst-msg-fill='false'] .asst-bubble {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: flex-end;
-  gap: 0.45rem;
+  align-items: stretch;
   background: var(--input-fill);
   border: none;
-  border-radius: 0;
-  padding: 0.35rem 0.35rem 0.4rem 0.25rem;
+  padding: 0.55rem 0.75rem 0.4rem;
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem 0.5rem;
+  border-top: 1px solid transparent;
+}
+
+.composer-frame.is-multiline .composer-toolbar {
+  border-top-color: var(--divider);
+}
+
+.composer-toolbar-left,
+.composer-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.composer-toolbar-left {
+  flex: 1;
+}
+
+.composer-toolbar-right {
+  flex-shrink: 0;
 }
 
 .composer-textarea {
@@ -2844,7 +2975,20 @@ html[data-ui-corners='flat'] .asst-frame-glyph {
   font-size: 0.78rem;
 }
 
-.composer-frame,
+.composer-frame {
+  border: 1px solid var(--border-chrome);
+  border-radius: 10px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  background: var(--input-fill);
+  overflow: hidden;
+}
+
+.composer-frame:focus-within {
+  border-color: var(--accent);
+}
+
 .ask-frame {
   border: 1px solid var(--border-chrome);
   border-radius: 0;
@@ -2974,6 +3118,13 @@ select,
   border-radius: 0;
 }
 
+.composer-toolbar .composer-submit-btn,
+.composer-toolbar .composer-plus-btn,
+.composer-toolbar .composer-mic-btn,
+.composer-toolbar .composer-model-trigger {
+  border-radius: 6px;
+}
+
 button:focus,
 summary:focus,
 [role="button"]:focus {
@@ -2990,9 +3141,9 @@ summary:focus-visible,
 }
 
 .composer-submit-btn.is-stop {
-  background: transparent;
-  color: var(--assistant-chrome);
-  border: 1px solid var(--assistant-chrome);
+  background: var(--badge-bg);
+  color: var(--danger);
+  border: none;
 }
 
 /* Mobile Android APK install banner & native QR scanner trigger */

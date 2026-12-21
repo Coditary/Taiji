@@ -64,19 +64,21 @@ message_composer:
     - id: prompt_frame
       framed: true
       busy_animation: perimeter_wave
-      frame_legend:
-        test_id: composer.model-trigger
-        interactive: true
-        action: open_model_picker
-        parts:
-          - { id: model_icon, glyph: "🤖" }
-          - { id: model_label, required: true }
-          - { id: thinking_mode, optional: true }
-          - { id: provider_label, optional: true }
+      multiline_divider: true
+      bottom_toolbar:
+        model_trigger:
+          test_id: composer.model-trigger
+          interactive: true
+          action: open_model_picker
+          parts:
+            - { id: model_icon, glyph: "🤖" }
+            - { id: model_label, required: true }
+            - { id: thinking_mode, optional: true }
+            - { id: provider_label, optional: true }
 
       row:
         # Exact left-to-right control order inside the prompt frame
-        order: [plus_button, text_input, speech_mic_button, submit_button]
+        order: [plus_button, model_trigger, text_input, speech_mic_button, submit_button]
 
         plus_button:
           test_id: composer.prompt.plus
@@ -106,12 +108,12 @@ message_composer:
           test_id: composer.submit
           states:
             idle:
-              glyph: "⏎"
+              glyph: "Send ⏎"
               title: "Send (Enter)"
               disabled_when: "draft.trim() == ''"
               action: send
             running:
-              glyph: "■"
+              glyph: "■ Stop"
               title: "Stop (Esc)"
               variant: danger
               action: cancel

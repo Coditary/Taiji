@@ -47,6 +47,8 @@ class MessageComposer : public tuinator::Widget {
     const std::vector<std::string>& pending_mcp_enabled() const { return pending_mcp_enabled_; }
 
     void set_on_submit(SubmitHandler handler);
+    void set_on_cancel(std::function<void()> handler);
+    void set_on_open_model_picker(std::function<void()> handler);
     void set_host_context(HostContextProvider provider);
     void set_on_palette_open_changed(std::function<void(bool)> handler);
     void set_on_theme_preview(std::function<void(const std::string& theme_id)> handler);
@@ -105,6 +107,9 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Widget* hit_test_focusable(tuinator::Point point) override;
     void collect_focusable(std::vector<tuinator::Widget*>& out) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
+    tuinator::Rect plus_bounds() const;
+    tuinator::Rect model_trigger_bounds() const;
+    tuinator::Rect submit_bounds() const;
     bool has_focused_descendant() const override;
     bool wants_initial_focus() const override { return true; }
     bool captures_keyboard() const override {
@@ -129,8 +134,12 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect image_attachment_chip_bounds(std::size_t index) const;
     int image_attachment_bar_height() const;
     void paint_plus_button(tuinator::PaintContext& ctx, tuinator::Rect area) const;
+    void paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect input_area) const;
+    void trigger_submit_or_cancel();
+    std::string submit_button_label() const;
     bool plus_hit(tuinator::Point local) const;
-    tuinator::Rect plus_bounds() const;
+    bool model_trigger_hit(tuinator::Point local) const;
+    bool submit_hit(tuinator::Point local) const;
     void sync_trigger_from_input();
     void sync_actor_mention_from_input();
     void sync_palette_key_intercept();
@@ -155,6 +164,11 @@ class MessageComposer : public tuinator::Widget {
     int next_image_id_ = 1;
     HostContextProvider host_context_;
     SubmitHandler on_submit_;
+    std::function<void()> on_cancel_;
+    std::function<void()> on_open_model_picker_;
+    bool plus_hover_ = false;
+    bool model_hover_ = false;
+    bool submit_hover_ = false;
     std::function<void(bool)> on_palette_open_changed_;
     std::function<void(const std::string&)> on_theme_preview_;
     std::function<void(const std::string&)> on_theme_picked_;

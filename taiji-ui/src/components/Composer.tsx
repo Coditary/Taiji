@@ -131,6 +131,9 @@ export function Composer({
           ? actorChoices
           : [];
 
+  const isMultiline = !isModelPicker && draft.includes('\n');
+  const lineCount = isModelPicker ? 1 : Math.min(5, Math.max(1, draft.split('\n').length));
+
   return (
     <div className="composer-wrap" data-testid="chat.input-bar">
       <div className="chat-stream-column composer-slot" data-testid="composer">
@@ -207,36 +210,14 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      <fieldset className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}`}>
-        <legend>
-          <button
-            type="button"
-            className="composer-legend"
-            data-testid="composer.model-trigger"
-            aria-expanded={isModelPicker}
-            onClick={onOpenModelPicker}
-          >
-            <span aria-hidden>🤖</span> {modelLabel || 'model'}
-            {thinkingMode ? <span className="composer-legend-meta"> {thinkingMode}</span> : null}
-            {providerLabel ? <span className="composer-legend-meta"> {providerLabel}</span> : null}
-          </button>
-        </legend>
+      <div className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}${isMultiline ? ' is-multiline' : ''}`}>
         <div className="composer-box">
-          <button
-            type="button"
-            className="composer-plus-btn"
-            data-testid="composer.prompt.plus"
-            aria-label="Composer menu"
-            onClick={() => onOverlay(overlay === 'palette' ? null : 'palette')}
-          >
-            {overlay === 'palette' ? '×' : '+'}
-          </button>
           <textarea
             ref={textareaRef}
             className="composer-textarea"
             data-testid="composer.prompt.input"
-            rows={1}
-            placeholder={isModelPicker ? 'Filter or enter model name...' : 'Write a message...'}
+            rows={lineCount}
+            placeholder={isModelPicker ? 'Filter or enter model name...' : 'Write a message…'}
             value={isModelPicker ? modelPicker.query : draft}
             onChange={(e) => {
               if (isModelPicker) {
@@ -300,17 +281,6 @@ export function Composer({
               }
             }}
           />
-          {sttEnabled && !isModelPicker ? (
-            <button
-              type="button"
-              className={`composer-mic-btn ${recording ? 'is-recording' : ''}`}
-              data-testid="composer.speech-mic"
-              title={recording ? 'Stop recording' : 'Voice input'}
-              onClick={onToggleMic}
-            >
-              {recording ? '■' : '🎤'}
-            </button>
-          ) : null}
           <input
             type="file"
             accept="image/*"
@@ -322,39 +292,78 @@ export function Composer({
               e.target.value = '';
             }}
           />
-          {isModelPicker ? (
-            <button
-              type="button"
-              className="composer-submit-btn"
-              data-testid="composer.submit"
-              title="Select model (Enter)"
-              disabled={!activeModelChoice || modelPicker.saving}
-              onClick={() => {
-                if (activeModelChoice && !modelPicker.saving) {
-                  modelPicker.onSelect(activeModelChoice);
-                }
-              }}
-            >
-              ⏎
-            </button>
-          ) : running ? (
-            <button type="button" className="composer-submit-btn is-stop" data-testid="composer.submit" title="Stop (Esc)" onClick={onCancel}>
-              ■
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="composer-submit-btn"
-              data-testid="composer.submit"
-              title="Send (Enter)"
-              disabled={!draft.trim()}
-              onClick={onSend}
-            >
-              ⏎
-            </button>
-          )}
         </div>
-      </fieldset>
+        <div className="composer-toolbar">
+          <div className="composer-toolbar-left">
+            <button
+              type="button"
+              className={`composer-plus-btn${overlay === 'palette' ? ' is-open' : ''}`}
+              data-testid="composer.prompt.plus"
+              aria-label="Composer menu"
+              onClick={() => onOverlay(overlay === 'palette' ? null : 'palette')}
+            >
+              {overlay === 'palette' ? '×' : '+'}
+            </button>
+            <button
+              type="button"
+              className="composer-model-trigger"
+              data-testid="composer.model-trigger"
+              aria-expanded={isModelPicker}
+              onClick={onOpenModelPicker}
+            >
+              <span className="composer-model-icon" aria-hidden>◈</span>
+              <span className="composer-model-name">{modelLabel || 'model'}</span>
+              {thinkingMode ? <span className="composer-model-thinking"> · {thinkingMode}</span> : null}
+              {providerLabel ? <span className="composer-model-provider"> · {providerLabel}</span> : null}
+              <span className="composer-model-caret" aria-hidden>▾</span>
+            </button>
+          </div>
+          <div className="composer-toolbar-right">
+            {sttEnabled && !isModelPicker ? (
+              <button
+                type="button"
+                className={`composer-mic-btn${recording ? ' is-recording' : ''}`}
+                data-testid="composer.speech-mic"
+                title={recording ? 'Stop recording' : 'Voice input'}
+                onClick={onToggleMic}
+              >
+                {recording ? '■' : '🎤'}
+              </button>
+            ) : null}
+            {isModelPicker ? (
+              <button
+                type="button"
+                className="composer-submit-btn"
+                data-testid="composer.submit"
+                title="Select model (Enter)"
+                disabled={!activeModelChoice || modelPicker.saving}
+                onClick={() => {
+                  if (activeModelChoice && !modelPicker.saving) {
+                    modelPicker.onSelect(activeModelChoice);
+                  }
+                }}
+              >
+                Select ⏎
+              </button>
+            ) : running ? (
+              <button type="button" className="composer-submit-btn is-stop" data-testid="composer.submit" title="Stop (Esc)" onClick={onCancel}>
+                ■ Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="composer-submit-btn"
+                data-testid="composer.submit"
+                title="Send (Enter)"
+                disabled={!draft.trim()}
+                onClick={onSend}
+              >
+                Send ⏎
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
       </div>
     </div>
   );

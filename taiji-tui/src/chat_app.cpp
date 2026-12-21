@@ -1158,6 +1158,12 @@ void ChatApp::set_root() {
             app_.repaint_all();
         }
     });
+    message_composer_->set_on_open_model_picker([this]() { open_model_picker(); });
+    message_composer_->set_on_cancel([this]() {
+        if (taiji_handle_ != 0) {
+            taiji_cancel(taiji_handle_);
+        }
+    });
     message_composer_->set_on_submit([this](const std::string& value) {
         if (message_composer_ != nullptr) {
             apply_composer_session_prefs(*message_composer_);

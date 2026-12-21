@@ -1,5 +1,6 @@
 #include "chat_input_bar.hpp"
 
+#include "message_composer.hpp"
 #include "question_composer.hpp"
 #include "speech_mic_button.hpp"
 #include "ui_test_ids.hpp"
@@ -78,26 +79,58 @@ void ChatInputBar::set_suppress_prompt_chrome(bool suppress) {
 
 tuinator::Size ChatInputBar::preferred_size() const {
     const int width = bounds_.width > 0 ? bounds_.width : kChatStreamMaxCols;
+    const int bottom_pad = suppress_prompt_chrome_ ? 0 : 1;
     int height = suppress_prompt_chrome_ ? 0 : 3;
     if (column_ != nullptr) {
         height = std::max(height, column_->preferred_size().height);
     }
-    return {width, height};
+    return {width, height + bottom_pad};
 }
 
 void ChatInputBar::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
+    const int bottom_pad = (!suppress_prompt_chrome_ && bounds_.height > 1) ? 1 : 0;
+    const tuinator::Rect col_bounds{bounds_.x, bounds_.y, bounds_.width, std::max(0, bounds_.height - bottom_pad)};
     if (column_ != nullptr) {
-        column_->layout(bounds_);
+        column_->layout(col_bounds);
     }
     if (mic_ != nullptr) {
-        if (suppress_prompt_chrome_ || bounds_.width <= 0 || bounds_.height <= 0) {
+        QuestionComposer* question = column_ != nullptr ? active_question_in(column_.get()) : nullptr;
+        if (question != nullptr && question->is_active()) {
+            const int field_y = question->custom_field_local_y();
+            if (suppress_prompt_chrome_ || field_y < 0) {
+                mic_->layout({0, 0, 0, 0});
+            } else {
+                const tuinator::Size mic_size = mic_->preferred_size();
+                const int x = question->bounds().x + question->bounds().width - mic_size.width - 2;
+                const int y = question->bounds().y + field_y;
+                mic_->layout({std::max(question->bounds().x + 1, x), y, mic_size.width, 1});
+            }
+        } else if (suppress_prompt_chrome_ || bounds_.width <= 0 || bounds_.height <= 0) {
             mic_->layout({0, 0, 0, 0});
         } else {
             const tuinator::Rect inner = chat_stream_inner_abs(bounds_);
             if (inner.width > 2 && inner.height > 2) {
                 const tuinator::Size mic_size = mic_->preferred_size();
-                mic_->layout(mic_local_bounds(inner, mic_size));
+                MessageComposer* mc = nullptr;
+                if (column_ != nullptr) {
+                    column_->for_each_descendant([&](tuinator::Widget* w) {
+                        if (mc == nullptr) {
+                            mc = dynamic_cast<MessageComposer*>(w);
+                        }
+                    });
+                }
+                if (mc != nullptr) {
+                    const tuinator::Rect send_b = mc->submit_bounds();
+                    if (send_b.width > 0 && send_b.height > 0) {
+                        const int mic_x = std::max(inner.x + 2, send_b.x - mic_size.width - 1);
+                        mic_->layout({mic_x, send_b.y, mic_size.width, 1});
+                    } else {
+                        mic_->layout(mic_local_bounds(inner, mic_size));
+                    }
+                } else {
+                    mic_->layout(mic_local_bounds(inner, mic_size));
+                }
             } else {
                 mic_->layout({0, 0, 0, 0});
             }

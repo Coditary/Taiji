@@ -20,7 +20,12 @@ inline tuinator::Theme scene_theme() {
 }
 
 inline std::unique_ptr<MessageComposer> make_message_composer() {
-    tuinator::TextInputOptions opts{.min_width = 40, .placeholder = "Ask Taiji…"};
+    tuinator::TextInputOptions opts;
+    opts.min_width = 40;
+    opts.placeholder = "Ask Taiji…";
+    opts.chrome = tuinator::TextInputChrome::Framed;
+    opts.max_content_lines = 5;
+    opts.soft_wrap = true;
     tuinator::Style style = ui_composer_input_style();
     tuinator::Style focused = style;
     return std::make_unique<MessageComposer>(opts, style, focused, scene_theme());

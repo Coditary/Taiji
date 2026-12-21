@@ -72,7 +72,8 @@ void ChatTextInput::set_model_info(std::string model, std::string provider) {
 
 tuinator::Size ChatTextInput::preferred_size() const {
     tuinator::Size size = TextInput::preferred_size();
-    if (model_label_.empty() || options_.chrome != tuinator::TextInputChrome::Framed) {
+    size.height += std::max(0, bottom_toolbar_rows_);
+    if (!show_border_label_ || model_label_.empty() || options_.chrome != tuinator::TextInputChrome::Framed) {
         return size;
     }
     std::string border = std::string(kNfModel) + " " + model_label_;
@@ -113,6 +114,25 @@ void ChatTextInput::set_chrome_busy(bool busy) {
         return;
     }
     chrome_busy_ = busy;
+    mark_dirty();
+}
+
+void ChatTextInput::set_show_border_label(bool show) {
+    if (show_border_label_ == show) {
+        return;
+    }
+    show_border_label_ = show;
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void ChatTextInput::set_bottom_toolbar_rows(int rows) {
+    const int clamped = std::max(0, rows);
+    if (bottom_toolbar_rows_ == clamped) {
+        return;
+    }
+    bottom_toolbar_rows_ = clamped;
+    mark_layout_dirty();
     mark_dirty();
 }
 
@@ -185,7 +205,8 @@ bool ChatTextInput::handle_event(const tuinator::Event& event) {
 }
 
 void ChatTextInput::paint_border_label(tuinator::PaintContext& ctx) const {
-    if (model_label_.empty() || options_.chrome != tuinator::TextInputChrome::Framed || bounds_.width <= 4) {
+    if (!show_border_label_ || model_label_.empty() || options_.chrome != tuinator::TextInputChrome::Framed ||
+        bounds_.width <= 4) {
         return;
     }
 
@@ -324,10 +345,13 @@ void ChatTextInput::paint_caret(tuinator::PaintContext& ctx) const {
     const bool focused = true;
     const tuinator::Style field_style = composer_field_text_style(ctx, *this, focused);
 
+    const bool composer_mode = bottom_toolbar_rows_ > 0 && options_.chrome == tuinator::TextInputChrome::Framed;
+    const tuinator::Rgb surface_bg = (composer_mode && ui_corners_rounded()) ? ui_main_bg() : ui_input_chrome_fill();
+
     if (!caret_visible_) {
         if (value().empty()) {
             tuinator::Style fill = field_style;
-            fill.background_rgb = ui_input_chrome_fill();
+            fill.background_rgb = surface_bg;
             ctx.canvas.fill_rect({at.x, at.y, 1, 1}, ' ', fill);
             return;
         }
@@ -336,11 +360,11 @@ void ChatTextInput::paint_caret(tuinator::PaintContext& ctx) const {
         if (index < value().size()) {
             const int char_len = static_cast<int>(tuinator::utf8_char_length(value(), index));
             tuinator::Style glyph_style = field_style;
-            glyph_style.background_rgb = ui_input_chrome_fill();
+            glyph_style.background_rgb = surface_bg;
             ctx.canvas.draw_text({at.x, at.y}, value().substr(index, static_cast<std::size_t>(char_len)), glyph_style);
         } else {
             tuinator::Style fill = field_style;
-            fill.background_rgb = ui_input_chrome_fill();
+            fill.background_rgb = surface_bg;
             ctx.canvas.fill_rect({at.x, at.y, 1, 1}, ' ', fill);
         }
         return;
@@ -361,13 +385,87 @@ void ChatTextInput::paint_chrome_animation(tuinator::PaintContext& ctx) const {
                               ui_input_chrome_fill());
 }
 
+void paint_composer_frame_chrome(tuinator::PaintContext& ctx, int w, int h, bool focused) {
+    if (w < 3 || h < 3) {
+        return;
+    }
+    const tuinator::Rgb canvas_bg = ui_main_bg();
+    const tuinator::Rgb border_fg = ui_border_chrome();
+
+    if (ui_corners_flat()) {
+        tuinator::Style rail;
+        rail.background_rgb = ui_input_chrome_fill();
+        rail.foreground_rgb = focused ? ui_accent() : ui_secondary_text();
+        for (int y = 0; y < h; ++y) {
+            ctx.canvas.draw_text({0, y}, "▎", rail);
+        }
+        return;
+    }
+
+    tuinator::Style edge;
+    edge.background_rgb = canvas_bg;
+    edge.foreground_rgb = border_fg;
+
+    if (ui_corners_rounded()) {
+        ctx.canvas.draw_text({0, 0}, "╭", edge);
+        ctx.canvas.draw_text({w - 1, 0}, "╮", edge);
+        ctx.canvas.draw_text({0, h - 1}, "╰", edge);
+        ctx.canvas.draw_text({w - 1, h - 1}, "╯", edge);
+        for (int x = 1; x < w - 1; ++x) {
+            ctx.canvas.draw_text({x, 0}, "─", edge);
+            ctx.canvas.draw_text({x, h - 1}, "─", edge);
+        }
+        for (int y = 1; y < h - 1; ++y) {
+            ctx.canvas.draw_text({0, y}, "│", edge);
+            ctx.canvas.draw_text({w - 1, y}, "│", edge);
+        }
+        return;
+    }
+
+    // Square mode: outer eighth-block hairlines on canvas bg (zero bleed, chamfered corners).
+    tuinator::Style corner;
+    corner.background_rgb = canvas_bg;
+    ctx.canvas.draw_char({0, 0}, ' ', corner);
+    ctx.canvas.draw_char({w - 1, 0}, ' ', corner);
+    ctx.canvas.draw_char({0, h - 1}, ' ', corner);
+    ctx.canvas.draw_char({w - 1, h - 1}, ' ', corner);
+    for (int x = 1; x < w - 1; ++x) {
+        ctx.canvas.draw_text({x, 0}, "▁", edge);
+        ctx.canvas.draw_text({x, h - 1}, "▔", edge);
+    }
+    for (int y = 1; y < h - 1; ++y) {
+        ctx.canvas.draw_text({0, y}, "▕", edge);
+        ctx.canvas.draw_text({w - 1, y}, "▏", edge);
+    }
+}
+
 void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
     if (bounds_.width <= 0 || bounds_.height <= 0) {
         return;
     }
     const bool focused = is_focused();
-    tuinator::TextInput::paint(ctx);
+    const bool composer_mode = bottom_toolbar_rows_ > 0 && options_.chrome == tuinator::TextInputChrome::Framed;
+    const tuinator::Rgb surface_bg = (composer_mode && ui_corners_rounded()) ? ui_main_bg() : ui_input_chrome_fill();
+
+    if (composer_mode && ui_corners_rounded()) {
+        tuinator::Style flat_style = ui_composer_input_style();
+        flat_style.background_rgb = ui_main_bg();
+        flat_style.foreground_rgb = ui_text();
+        const_cast<ChatTextInput*>(this)->set_field_styles(flat_style, flat_style);
+    } else if (composer_mode) {
+        tuinator::Style card_style = ui_composer_input_style();
+        card_style.background_rgb = ui_input_chrome_fill();
+        card_style.foreground_rgb = ui_text();
+        const_cast<ChatTextInput*>(this)->set_field_styles(card_style, card_style);
+    }
+
+    tuinator::PaintContext input_ctx =
+        (composer_mode && ui_corners_rounded()) ? tuinator::PaintContext{ctx.canvas, ctx.theme, nullptr} : ctx;
+    tuinator::TextInput::paint(input_ctx);
     paint_border_label(ctx);
+    if (composer_mode) {
+        paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused);
+    }
     paint_chrome_animation(ctx);
 
     // Focused+empty: ghost placeholder to the right of the block caret (do not erase the caret cell).
@@ -381,10 +479,12 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
                                                   std::max(0, options_.content_pad_right));
 
             tuinator::Style placeholder_base;
-            placeholder_base.background_rgb = ui_input_chrome_fill();
+            placeholder_base.background_rgb = surface_bg;
             placeholder_base.foreground_rgb = ui_secondary_text();
             placeholder_base.dim = true;
-            const tuinator::Style placeholder_style = ctx.styles().text(*this, placeholder_base);
+            tuinator::Style placeholder_style =
+                (composer_mode && ui_corners_rounded()) ? placeholder_base : ctx.styles().text(*this, placeholder_base);
+            placeholder_style.background_rgb = surface_bg;
 
             const int placeholder_col = caret->x + 1;
             const int placeholder_w = std::max(0, col_start + inner_w - placeholder_col);

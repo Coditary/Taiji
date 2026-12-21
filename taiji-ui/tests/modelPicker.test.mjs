@@ -190,3 +190,56 @@ test('Composer renders inline model picker directly above the bottom prompt inpu
   assert.ok(pickerIdx < inputIdx, 'model picker list must render above the bottom prompt input');
   assert.match(html, /Filter or enter model/i, 'bottom prompt input should act as filter/custom model input');
 });
+
+test('Composer renders bottom toolbar with plus, model trigger, mic, Send ⏎, and multiline divider', async () => {
+  const { Composer } = await loadTsModule('src/components/Composer.tsx');
+
+  const baseProps = {
+    textareaRef: { current: null },
+    draft: '',
+    onDraftChange: () => {},
+    running: false,
+    onSend: () => {},
+    onCancel: () => {},
+    onOpenModelPicker: () => {},
+    modelLabel: 'qwen3.8_27b',
+    providerLabel: 'llama',
+    overlay: null,
+    onOverlay: () => {},
+    themes: ['dark'],
+    onPreviewTheme: () => {},
+    onPickTheme: () => {},
+    thinkingChoices: ['off', 'full'],
+    onPickThinking: () => {},
+    actorChoices: [],
+    onPickActor: () => {},
+    onPalette: () => {},
+    images: [],
+    onAddImages: () => {},
+    onRemoveImage: () => {},
+    onOpenImage: () => {},
+    chips: [],
+    onRemoveChip: () => {},
+    sttEnabled: true,
+    recording: false,
+    onToggleMic: () => {},
+  };
+
+  const singleHtml = renderToStaticMarkup(React.createElement(Composer, baseProps));
+  const inputIdx = singleHtml.indexOf('data-testid="composer.prompt.input"');
+  const toolbarIdx = singleHtml.indexOf('class="composer-toolbar"');
+  const plusIdx = singleHtml.indexOf('data-testid="composer.prompt.plus"');
+  const modelIdx = singleHtml.indexOf('data-testid="composer.model-trigger"');
+  const micIdx = singleHtml.indexOf('data-testid="composer.speech-mic"');
+  const submitIdx = singleHtml.indexOf('data-testid="composer.submit"');
+
+  assert.ok(toolbarIdx > inputIdx, 'toolbar should render below textarea');
+  assert.ok(plusIdx > toolbarIdx && modelIdx > plusIdx && micIdx > modelIdx && submitIdx > micIdx);
+  assert.match(singleHtml, /Send ⏎/);
+  assert.doesNotMatch(singleHtml, /is-multiline/);
+
+  const multiHtml = renderToStaticMarkup(
+    React.createElement(Composer, { ...baseProps, draft: 'hallo\ntest\ntest' }),
+  );
+  assert.match(multiHtml, /is-multiline/);
+});
