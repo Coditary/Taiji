@@ -37,7 +37,9 @@ type RunRequest struct {
 	History []provider.Message
 	// DisplayGoal is the raw composer text (may include @-mentions); persisted for the TUI.
 	DisplayGoal        string
-	ProviderID         string
+	// SystemPromptSections optionally overrides the base system prompt sections for this run (useful for tests/A-B evals).
+	SystemPromptSections *taijicfg.SystemPromptSections
+	ProviderID           string
 	SkillNames         []string
 	Session            *session.Session
 	Providers          *provider.Registry
@@ -107,6 +109,13 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		systemPrompt = strings.TrimSpace(req.SubRun.SystemPrompt)
 		if systemPrompt == "" {
 			systemPrompt = defaultSubAgentSystemPrompt
+		}
+	} else if req.SystemPromptSections != nil {
+		systemPrompt = req.SystemPromptSections.Build()
+		if req.Config != nil {
+			if appendix := cotMode.SystemPromptAppendix(); appendix != "" {
+				systemPrompt += appendix
+			}
 		}
 	} else if req.Config != nil {
 		if sp := strings.TrimSpace(req.Config.Agent.SystemPrompt); sp != "" {
