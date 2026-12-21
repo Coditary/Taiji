@@ -1,4 +1,5 @@
 #include "settings_modal.hpp"
+#include "settings_look_preview.hpp"
 #include "settings_visual_tokens.hpp"
 
 #include "ui_chat_spacing.hpp"
@@ -476,6 +477,12 @@ void SettingsModal::close(bool applied) {
 
 void SettingsModal::set_category(Category cat) {
     category_ = cat;
+    if (cat != Category::Appearance) {
+        focus_preview_ = false;
+        look_zone_filter_.clear();
+        look_narrow_preview_open_ = false;
+        look_preview_hover_zone_id_ = -1;
+    }
     nav_selected_section_row_ = -1;
     if (nav_expanded_category_ != static_cast<int>(cat)) {
         nav_expanded_category_ = -1;
@@ -550,6 +557,34 @@ void SettingsModal::rebuild_rows() {
     }
     sync_context_from_catalog();
     rows_ = rows_for_category();
+    if (category_ == Category::Appearance && !look_zone_filter_.empty()) {
+        settings_look::PreviewZone target_zone = settings_look::PreviewZone::GlobalChrome;
+        bool matched_zone = false;
+        for (int z = 0; z <= static_cast<int>(settings_look::PreviewZone::Prompt); ++z) {
+            const auto pz = static_cast<settings_look::PreviewZone>(z);
+            if (look_zone_filter_ == settings_look::preview_zone_id(pz)) {
+                target_zone = pz;
+                matched_zone = true;
+                break;
+            }
+        }
+        if (matched_zone) {
+            const auto allowed = settings_look::preview_zone_setting_keys(target_zone);
+            std::vector<Row> filtered;
+            filtered.reserve(rows_.size());
+            for (const Row& r : rows_) {
+                if (r.kind == Row::Kind::Section || r.kind == Row::Kind::Gap) {
+                    continue;
+                }
+                if (std::find(allowed.begin(), allowed.end(), r.enum_key) != allowed.end()) {
+                    filtered.push_back(r);
+                }
+            }
+            if (!filtered.empty()) {
+                rows_ = std::move(filtered);
+            }
+        }
+    }
     for (Row& row : rows_) {
         localize_settings_row(row);
     }
@@ -2903,6 +2938,161 @@ void SettingsModal::activate_row(int row, int direction) {
     note_dirty();
 }
 
+int SettingsModal::look_preview_height(const PanelRect& panel) const {
+    if (!is_look_studio_three_col()) {
+        return 0;
+    }
+    const int avail = std::max(0, footer_sep_y(panel) - 1);
+    return std::clamp((avail * 44) / 100, 8, 12);
+}
+
+int SettingsModal::content_row_start_y() const {
+    if (is_look_studio_three_col()) {
+        const PanelRect panel = panel_rect();
+        // 1 (top border) + preview_h + 1 (divider) + 1 (heading) + optional filter pill row
+        return 1 + look_preview_height(panel) + 1 + 1 + (look_zone_filter_.empty() ? 0 : 1);
+    }
+    return 3;
+}
+
+int SettingsModal::look_settings_pane_width(const PanelRect& panel) const {
+    return panel.w - nav_width() - 1;
+}
+
+int SettingsModal::content_right_x(const PanelRect& panel) const {
+    return panel.w - 1;
+}
+
+int SettingsModal::look_preview_x(const PanelRect&) const {
+    return nav_width() + 1;
+}
+
+int SettingsModal::look_preview_w(const PanelRect& panel) const {
+    if (!is_look_studio_three_col()) {
+        return 0;
+    }
+    return std::max(0, panel.w - 1 - look_preview_x(panel));
+}
+
+tuinator::Rect SettingsModal::look_preview_bounds_for_test() const {
+    const PanelRect panel = panel_rect();
+    if (is_look_studio_three_col()) {
+        const int px = look_preview_x(panel);
+        const int pw = look_preview_w(panel);
+        return {bounds_.x + panel.x + px, bounds_.y + panel.y + 1, pw, look_preview_height(panel)};
+    }
+    if (is_look_studio_narrow() && bounds_.height < 24 && look_narrow_preview_open_) {
+        const int px = nav_width() + 1;
+        const int pw = std::max(0, panel.w - 1 - px);
+        return {bounds_.x + panel.x + px, bounds_.y + panel.y + 1, pw, std::max(0, footer_sep_y(panel) - 1)};
+    }
+    return {};
+}
+
+void SettingsModal::select_look_setting_for_test(const std::string& enum_key) {
+    if (category_ != Category::Appearance) {
+        set_category(Category::Appearance);
+    }
+    focus_nav_ = false;
+    focus_preview_ = false;
+    for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+        if (rows_[static_cast<std::size_t>(i)].enum_key == enum_key) {
+            selected_row_ = i;
+            sync_content_scroll();
+            mark_dirty();
+            return;
+        }
+    }
+}
+
+void SettingsModal::clear_look_zone_filter() {
+    if (look_zone_filter_.empty()) {
+        return;
+    }
+    look_zone_filter_.clear();
+    rebuild_rows();
+    selected_row_ = first_interactive_row();
+    content_scroll_ = 0;
+    sync_content_scroll();
+    mark_dirty();
+}
+
+void SettingsModal::jump_or_filter_look_zone(const std::string& zone_id, int setting_count) {
+    settings_look::PreviewZone target_zone = settings_look::PreviewZone::GlobalChrome;
+    for (int z = 0; z <= static_cast<int>(settings_look::PreviewZone::Prompt); ++z) {
+        const auto pz = static_cast<settings_look::PreviewZone>(z);
+        if (zone_id == settings_look::preview_zone_id(pz)) {
+            target_zone = pz;
+            break;
+        }
+    }
+    const auto keys = settings_look::preview_zone_setting_keys(target_zone);
+    if (keys.empty()) {
+        return;
+    }
+    focus_nav_ = false;
+    focus_preview_ = false;
+    look_narrow_preview_open_ = false;
+    if (setting_count >= 3 || keys.size() >= 3) {
+        look_zone_filter_ = zone_id;
+        rebuild_rows();
+        selected_row_ = first_interactive_row();
+        content_scroll_ = 0;
+    } else {
+        look_zone_filter_.clear();
+        rebuild_rows();
+        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+            if (rows_[static_cast<std::size_t>(i)].enum_key == keys.front()) {
+                selected_row_ = i;
+                break;
+            }
+        }
+    }
+    sync_content_scroll();
+    mark_dirty();
+}
+
+bool SettingsModal::hit_look_preview_toggle(tuinator::Point local) const {
+    if (!is_look_studio_narrow()) {
+        return false;
+    }
+    const PanelRect panel = panel_rect();
+    if (local.y != panel.y) {
+        return false;
+    }
+    const std::string label = look_preview_enabled_ ? "Preview: On" : "Preview: Off";
+    const int pw = settings_ui::pill_width(label);
+    const int px = panel.x + std::max(nav_width() + 2, panel.w - pw - 2);
+    return local.x >= px && local.x < px + pw;
+}
+
+bool SettingsModal::hit_look_filter_pill(tuinator::Point local) const {
+    if (category_ != Category::Appearance || look_zone_filter_.empty()) {
+        return false;
+    }
+    const PanelRect panel = panel_rect();
+    const int left = panel.x + nav_width() + 2;
+    const int right = panel.x + content_right_x(panel) - 1;
+    const int pill_y = panel.y + (is_look_studio_three_col() ? (1 + look_preview_height(panel) + 2) : 2);
+    return local.y == pill_y && local.x >= left && local.x < right;
+}
+
+bool SettingsModal::hit_look_preview_pane(tuinator::Point local) const {
+    const PanelRect panel = panel_rect();
+    if (is_look_studio_three_col()) {
+        const int left = panel.x + look_preview_x(panel);
+        const int right = left + look_preview_w(panel);
+        const int ph = look_preview_height(panel);
+        return local.x >= left && local.x < right && local.y >= panel.y + 1 && local.y < panel.y + 1 + ph;
+    }
+    if (is_look_studio_narrow() && look_narrow_preview_open_) {
+        const int left = panel.x + nav_width() + 1;
+        const int right = panel.x + panel.w - 1;
+        return local.x >= left && local.x < right && local.y >= panel.y + 1 && local.y < panel.y + footer_sep_y(panel);
+    }
+    return false;
+}
+
 SettingsModal::PanelRect SettingsModal::panel_rect() const {
     PanelRect panel;
     if (!open_) {
@@ -2911,7 +3101,11 @@ SettingsModal::PanelRect SettingsModal::panel_rect() const {
     const int max_w = std::max(48, bounds_.width - 4);
     const int max_h = std::max(18, bounds_.height - 4);
     panel.w = std::min(86, max_w);
-    panel.h = std::min(26, max_h);
+    if (is_look_studio_three_col()) {
+        panel.h = std::min(34, max_h);
+    } else {
+        panel.h = std::min(26, max_h);
+    }
     panel.x = std::max(0, (bounds_.width - panel.w) / 2);
     panel.y = std::max(0, (bounds_.height - panel.h) / 2);
     return panel;
@@ -2956,6 +3150,14 @@ void SettingsModal::paint_frame(tuinator::Canvas& clipped, const PanelRect& pane
     }
     clipped.draw_text({nav_w, 0}, "┬", border);
     clipped.draw_text({nav_w, sep_y}, "┴", border);
+    if (is_look_studio_three_col()) {
+        const int div_y = 1 + look_preview_height(panel);
+        clipped.draw_text({nav_w, div_y}, "├", border);
+        for (int x = nav_w + 1; x < panel.w - 1; ++x) {
+            clipped.draw_text({x, div_y}, "─", border);
+        }
+        clipped.draw_text({panel.w - 1, div_y}, "┤", border);
+    }
 }
 
 void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row, int y, int content_x, int value_x,
@@ -3476,11 +3678,22 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
 
         const int nav_w = nav_width();
         const int content_x = nav_w + 2;
+        const int right_edge = content_right_x(panel);
         const int value_x = content_x + key_col_width();
-        const int value_w = std::max(0, panel.w - value_x - 2);
+        const int value_w = std::max(0, right_edge - value_x - 1);
         const int sep_y = footer_sep_y(panel);
         const int help_row = footer_help_y(panel);
         const int footer_row = footer_y(panel);
+
+        if (is_look_studio_narrow()) {
+            const std::string p_label = look_preview_enabled_ ? "Preview: On" : "Preview: Off";
+            const int pw = settings_ui::pill_width(p_label);
+            const int px = std::max(nav_w + 2, panel.w - pw - 2);
+            settings_ui::draw_pill(clipped, px, 0, p_label,
+                                   look_preview_enabled_ ? pal.accent_primary : pal.bg_chip,
+                                   look_preview_enabled_ ? pal.accent_on_fill : pal.text_primary,
+                                   pal.bg_panel, look_preview_enabled_);
+        }
 
         tuinator::Style nav_heading;
         nav_heading.foreground_rgb = (focus_nav_ && !any_child_overlay_open()) ? pal.text_primary : pal.text_muted;
@@ -3490,11 +3703,36 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
         clipped.draw_text({2, 1},
                           clip(nav_categories.empty() ? "Categories" : nav_categories, nav_w - 3), nav_heading);
 
-        tuinator::Style content_heading;
-        content_heading.foreground_rgb = (!focus_nav_ && !any_child_overlay_open()) ? pal.text_primary : pal.text_muted;
-        content_heading.background_rgb = pal.bg_panel;
-        content_heading.bold = !focus_nav_ && !any_child_overlay_open();
-        clipped.draw_text({content_x, 1}, clip(category_subtitle(), value_x + value_w - content_x), content_heading);
+        const int content_heading_y = is_look_studio_three_col() ? (1 + look_preview_height(panel) + 1) : 1;
+        const bool show_narrow_preview = is_look_studio_narrow() && bounds_.height < 24 && look_preview_enabled_;
+        if (!show_narrow_preview) {
+            tuinator::Style content_heading;
+            content_heading.foreground_rgb =
+                (!focus_nav_ && !focus_preview_ && !any_child_overlay_open()) ? pal.text_primary : pal.text_muted;
+            content_heading.background_rgb = pal.bg_panel;
+            content_heading.bold = !focus_nav_ && !focus_preview_ && !any_child_overlay_open();
+            clipped.draw_text({content_x, content_heading_y},
+                              clip(category_subtitle(), std::max(4, right_edge - content_x - 1)), content_heading);
+
+            if (category_ == Category::Appearance && !look_zone_filter_.empty()) {
+                const int filter_y = content_heading_y + 1;
+                settings_look::PreviewZone fz = settings_look::PreviewZone::GlobalChrome;
+                for (int z = 0; z <= static_cast<int>(settings_look::PreviewZone::Prompt); ++z) {
+                    const auto pz = static_cast<settings_look::PreviewZone>(z);
+                    if (look_zone_filter_ == settings_look::preview_zone_id(pz)) {
+                        fz = pz;
+                        break;
+                    }
+                }
+                tuinator::Style flbl;
+                flbl.foreground_rgb = pal.text_muted;
+                flbl.background_rgb = pal.bg_panel;
+                clipped.draw_text({content_x, filter_y}, "Filtered:", flbl);
+                const std::string pill_txt = std::string(settings_look::preview_zone_label(fz)) + " ✕";
+                settings_ui::draw_pill(clipped, content_x + 10, filter_y, pill_txt, pal.bg_chip, pal.accent_primary_tint,
+                                       pal.bg_panel, false);
+            }
+        }
 
         const std::vector<NavItem> nav_items = build_nav_items();
         const bool nav_focused = focus_nav_ && !any_child_overlay_open();
@@ -3538,39 +3776,99 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
 
         const int row_start_y = content_row_start_y();
         const int visible_rows = content_visible_row_count();
-        for (int vis = 0; vis < visible_rows; ++vis) {
-            const int row = content_scroll_ + vis;
-            if (row >= static_cast<int>(rows_.size())) {
-                break;
+        if (!show_narrow_preview) {
+            for (int vis = 0; vis < visible_rows; ++vis) {
+                const int row = content_scroll_ + vis;
+                if (row >= static_cast<int>(rows_.size())) {
+                    break;
+                }
+                const bool selected = !focus_nav_ && !focus_preview_ && row == selected_row_;
+                paint_content_row(clipped, rows_[row], row_start_y + vis, content_x, value_x, value_w, selected);
             }
-            const bool selected = !focus_nav_ && row == selected_row_;
-            paint_content_row(clipped, rows_[row], row_start_y + vis, content_x, value_x, value_w, selected);
+
+            if (static_cast<int>(rows_.size()) > visible_rows && visible_rows > 0) {
+                tuinator::Style scroll_mark;
+                scroll_mark.foreground_rgb = pal.text_muted;
+                scroll_mark.background_rgb = pal.bg_panel;
+                const int mark_x = right_edge - 1;
+                if (content_scroll_ > 0) {
+                    clipped.draw_text({mark_x, row_start_y}, "▲", scroll_mark);
+                }
+                if (content_scroll_ + visible_rows < static_cast<int>(rows_.size())) {
+                    clipped.draw_text({mark_x, sep_y - 1}, "▼", scroll_mark);
+                }
+            }
         }
 
-        if (static_cast<int>(rows_.size()) > visible_rows && visible_rows > 0) {
-            tuinator::Style scroll_mark;
-            scroll_mark.foreground_rgb = pal.text_muted;
-            scroll_mark.background_rgb = pal.bg_panel;
-            const int mark_x = panel.w - 2;
-            if (content_scroll_ > 0) {
-                clipped.draw_text({mark_x, row_start_y}, "▲", scroll_mark);
+        // Look Studio Live Preview Pane (stacked above Look settings inside the right pane)
+        if (is_look_studio_three_col() || show_narrow_preview) {
+            const int px = is_look_studio_three_col() ? look_preview_x(panel) : (nav_w + 1);
+            const int pw = is_look_studio_three_col() ? look_preview_w(panel) : std::max(0, panel.w - 1 - px);
+            const int ph = is_look_studio_three_col() ? look_preview_height(panel) : std::max(1, sep_y - 1);
+
+            settings_look::RenderOptions opts;
+            opts.width = pw;
+            opts.height = ph;
+            opts.scroll_y = look_preview_scroll_;
+            opts.panel_bg = pal.bg_panel;
+            opts.accent = pal.accent_primary;
+            opts.text_muted = pal.text_muted;
+            opts.hover_bg = pal.bg_row_focus_dim;
+
+            settings_look::PreviewZone active_zone = settings_look::PreviewZone::GlobalChrome;
+            if (selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size())) {
+                const std::string& ek = rows_[static_cast<std::size_t>(selected_row_)].enum_key;
+                active_zone = settings_look::preview_zone_for_setting(ek);
+                opts.force_expand_tools = settings_look::setting_auto_expands_tools(ek);
+                opts.presentation_focused = (ek == "presentation");
+                opts.turn_metrics_focused = (ek == "turn_metrics_preset");
+                opts.turn_actions_focused = (ek == "turn_metrics_show_actions");
             }
-            if (content_scroll_ + visible_rows < static_cast<int>(rows_.size())) {
-                clipped.draw_text({mark_x, sep_y - 1}, "▼", scroll_mark);
-            }
+            opts.single_zone_only = true;
+            opts.only_zone = active_zone;
+            opts.has_focused_zone = true;
+            opts.focused_zone = active_zone;
+
+            const settings_look::RenderResult rr = settings_look::paint_preview(clipped, px, 1, draft_, opts);
+            look_zone_rect_starts_.clear();
+            look_zone_rect_ends_.clear();
+            look_zone_rect_ids_.clear();
+
+            const std::string preview_title =
+                std::string(" Preview · ") + settings_look::preview_zone_label(active_zone) + " ";
+            tuinator::Style ptitle_style;
+            ptitle_style.foreground_rgb = pal.text_primary;
+            ptitle_style.background_rgb = pal.bg_panel;
+            const int ptitle_max = std::max(8, pw - 22);
+            clipped.draw_text({px + 1, 0}, clip(preview_title, ptitle_max), ptitle_style);
         }
 
         // Two-line Footer: Line 1 = Context Help / inline error, Line 2 = Keybind Bar
         std::string hint;
         int hint_row = -1;
-        if (!focus_nav_ && selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size()) &&
+        if (!focus_nav_ && !focus_preview_ && selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size()) &&
             row_is_interactive(selected_row_)) {
             hint_row = selected_row_;
         } else if (hover_row_ >= 0 && hover_row_ < static_cast<int>(rows_.size())) {
             hint_row = hover_row_;
         }
-        if (hint_row >= 0 && hint_row < static_cast<int>(rows_.size())) {
+        if (category_ == Category::Appearance && !look_zone_filter_.empty() && inline_error_.empty()) {
+            settings_look::PreviewZone fz = settings_look::PreviewZone::GlobalChrome;
+            for (int z = 0; z <= static_cast<int>(settings_look::PreviewZone::Prompt); ++z) {
+                const auto pz = static_cast<settings_look::PreviewZone>(z);
+                if (look_zone_filter_ == settings_look::preview_zone_id(pz)) {
+                    fz = pz;
+                    break;
+                }
+            }
+            const auto cnt = settings_look::preview_zone_setting_keys(fz).size();
+            hint = "Showing " + std::to_string(cnt) + " settings for " + settings_look::preview_zone_label(fz) +
+                   " · Esc clear filter";
+        } else if (hint_row >= 0 && hint_row < static_cast<int>(rows_.size())) {
             hint = row_hint_text(rows_[static_cast<std::size_t>(hint_row)]);
+            if (is_look_studio_three_col() && inline_error_.empty() && !hint.empty()) {
+                hint += " · Click preview to jump";
+            }
         }
         if (!hint.empty()) {
             tuinator::Style hint_style;
@@ -3579,7 +3877,12 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
             clipped.draw_text({2, help_row}, clip(hint, panel.w - 4), hint_style);
         }
 
-        const std::string footer = "Esc close · Tab pane · Enter activate · ←/→ cycle";
+        std::string footer = "Esc close · Tab pane · Enter activate · ←/→ cycle";
+        if (category_ == Category::Appearance) {
+            footer = look_preview_enabled_
+                         ? "Esc close · Ctrl+P hide preview · Tab pane · ←/→ cycle"
+                         : "Esc close · Ctrl+P preview · Tab pane · ←/→ cycle";
+        }
         tuinator::Style keybind_style;
         keybind_style.foreground_rgb = pal.text_muted;
         keybind_style.background_rgb = pal.bg_panel;
@@ -3622,9 +3925,12 @@ bool SettingsModal::content_row_click_on_value(tuinator::Point local) const {
 
 bool SettingsModal::hit_content_row(tuinator::Point local, int& row) const {
     row = -1;
+    if (is_look_studio_narrow() && look_narrow_preview_open_) {
+        return false;
+    }
     const PanelRect panel = panel_rect();
     const int content_x = panel.x + nav_width() + 2;
-    if (local.x < content_x || local.x >= panel.x + panel.w - 1) {
+    if (local.x < content_x || local.x >= panel.x + content_right_x(panel)) {
         return false;
     }
     const int row_start_y = panel.y + content_row_start_y();
@@ -3781,6 +4087,16 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
 
     if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
         if (key->key == tuinator::Key::Escape) {
+            if (category_ == Category::Appearance && !look_zone_filter_.empty()) {
+                clear_look_zone_filter();
+                return true;
+            }
+            if (focus_preview_) {
+                focus_preview_ = false;
+                focus_nav_ = false;
+                note_dirty();
+                return true;
+            }
             if (!focus_nav_) {
                 focus_nav_ = true;
                 inline_error_.clear();
@@ -3790,8 +4106,15 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             close(false);
             return true;
         }
+        if (key->ctrl && (key->character == 'p' || key->character == 'P') && category_ == Category::Appearance) {
+            look_preview_enabled_ = !look_preview_enabled_;
+            focus_preview_ = false;
+            mark_dirty();
+            return true;
+        }
         if (key->key == tuinator::Key::Tab || key->key == tuinator::Key::BackTab) {
             focus_nav_ = !focus_nav_;
+            focus_preview_ = false;
             inline_error_.clear();
             note_dirty();
             return true;
@@ -3799,6 +4122,36 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
         if (key->ctrl && (key->character == 's' || key->character == 'S')) {
             apply_settings();
             close(true);
+            return true;
+        }
+        if (focus_preview_) {
+            const auto& nav_zones = settings_look::navigable_preview_zones();
+            const int n = static_cast<int>(nav_zones.size());
+            if (n > 0) {
+                if (key->key == tuinator::Key::Down || key->character == 'j') {
+                    look_preview_zone_idx_ = (look_preview_zone_idx_ + 1) % n;
+                    mark_dirty();
+                    return true;
+                }
+                if (key->key == tuinator::Key::Up || key->character == 'k') {
+                    look_preview_zone_idx_ = (look_preview_zone_idx_ - 1 + n) % n;
+                    mark_dirty();
+                    return true;
+                }
+                if (key->key == tuinator::Key::Left || key->character == 'h') {
+                    focus_preview_ = false;
+                    focus_nav_ = false;
+                    mark_dirty();
+                    return true;
+                }
+                if (key->key == tuinator::Key::Enter || key->character == ' ') {
+                    const int idx = std::clamp(look_preview_zone_idx_, 0, n - 1);
+                    const settings_look::PreviewZone z = nav_zones[static_cast<std::size_t>(idx)];
+                    const int cnt = static_cast<int>(settings_look::preview_zone_setting_keys(z).size());
+                    jump_or_filter_look_zone(settings_look::preview_zone_id(z), cnt);
+                    return true;
+                }
+            }
             return true;
         }
         if (focus_nav_) {
@@ -3995,6 +4348,31 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
         pointer_local_ = local;
         pointer_valid_ = true;
         if (mouse->action == tuinator::MouseAction::Move && percent_bar_drag_row_ < 0) {
+            if (hit_look_preview_pane(local)) {
+                const PanelRect panel = panel_rect();
+                const int rel_y = local.y - (panel.y + 1);
+                std::vector<settings_look::PreviewZoneRect> rects;
+                rects.reserve(look_zone_rect_ids_.size());
+                for (std::size_t i = 0; i < look_zone_rect_ids_.size(); ++i) {
+                    rects.push_back({look_zone_rect_starts_[i], look_zone_rect_ends_[i],
+                                     static_cast<settings_look::PreviewZone>(look_zone_rect_ids_[i])});
+                }
+                const auto z = settings_look::hit_test_zone(rects, look_preview_scroll_, rel_y);
+                const int zid = static_cast<int>(z);
+                if (zid != look_preview_hover_zone_id_) {
+                    look_preview_hover_zone_id_ = zid;
+                    mark_dirty();
+                }
+                if (hover_row_ != -1) {
+                    hover_row_ = -1;
+                    note_dirty();
+                }
+                return true;
+            }
+            if (look_preview_hover_zone_id_ != -1) {
+                look_preview_hover_zone_id_ = -1;
+                mark_dirty();
+            }
             int row = -1;
             const int next_hover = hit_content_row_for_hint(local, row) ? row : -1;
             if (next_hover != hover_row_) {
@@ -4062,6 +4440,17 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             if (hit_scope_toggle(local) && mouse->action == tuinator::MouseAction::Release &&
                 mouse->button == tuinator::MouseButton::Left) {
                 toggle_scope();
+                return true;
+            }
+            if (hit_look_preview_toggle(local) && mouse->action == tuinator::MouseAction::Release &&
+                mouse->button == tuinator::MouseButton::Left) {
+                look_preview_enabled_ = !look_preview_enabled_;
+                focus_preview_ = false;
+                mark_dirty();
+                return true;
+            }
+            if (hit_look_preview_pane(local) && mouse->action == tuinator::MouseAction::Release &&
+                mouse->button == tuinator::MouseButton::Left) {
                 return true;
             }
             NavItem nav_item;

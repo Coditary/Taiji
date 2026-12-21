@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { webSettingsToDraft } from '../lib/settingsDraft';
 import { SettingsStringList } from './SettingsStringList';
 import { UsersSettingsTab } from './UsersSettingsTab';
+import { LookPreviewPane } from './LookPreviewPane';
+import { PREVIEW_ZONE_META, type PreviewZone } from '../lib/lookPreviewZones';
 
 type Tab = 'general' | 'model' | 'agent' | 'tools' | 'appearance' | 'audio' | 'shortcuts' | 'users';
 
@@ -43,6 +45,9 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelFilter, setModelFilter] = useState('');
   const [customModelMode, setCustomModelMode] = useState(false);
+  const [focusedSettingKey, setFocusedSettingKey] = useState<string | null>(null);
+  const [lookZoneFilter, setLookZoneFilter] = useState<PreviewZone | null>(null);
+  const [previewEnabled, setPreviewEnabled] = useState(false);
 
   useEffect(() => {
     if (!hasSession) {
@@ -75,11 +80,39 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p' && tab === 'appearance') {
+        e.preventDefault();
+        setPreviewEnabled((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (tab === 'appearance' && lookZoneFilter) {
+          setLookZoneFilter(null);
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, tab, lookZoneFilter]);
+
+  const isLookStudio = tab === 'appearance' && hasSession && Boolean(draft);
+  const isLookThreeCol = isLookStudio && previewEnabled;
+  const showLookPreview = isLookThreeCol;
+
+  const handleSelectTab = (next: Tab) => {
+    setTab(next);
+    if (next !== 'appearance') {
+      setLookZoneFilter(null);
+      setFocusedSettingKey(null);
+    }
+  };
+
+  const isSettingVisible = (key: string) => {
+    if (!lookZoneFilter) return true;
+    return PREVIEW_ZONE_META[lookZoneFilter].settingKeys.includes(key);
+  };
 
   const dirty = draft != null && settings != null;
 
@@ -154,7 +187,13 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div className="settings-modal" role="dialog" aria-labelledby="settings-title" data-testid="settings.modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`settings-modal ${isLookThreeCol ? 'is-look-studio' : ''}`}
+        role="dialog"
+        aria-labelledby="settings-title"
+        data-testid="settings.modal"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="settings-modal-header">
           <h2 id="settings-title">Settings</h2>
           {tab !== 'users' && hasSession && (
@@ -175,6 +214,17 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
               </button>
             </div>
           )}
+          {isLookStudio && (
+            <button
+              type="button"
+              className={`look-preview-toggle-pill ${previewEnabled ? 'is-active' : ''}`}
+              data-testid="settings.look.preview-toggle"
+              onClick={() => setPreviewEnabled((v) => !v)}
+              title="Toggle preview (Ctrl+P)"
+            >
+              {previewEnabled ? 'Preview: On' : 'Preview: Off'}
+            </button>
+          )}
           <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
             ✕
           </button>
@@ -187,14 +237,31 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                 key={t.id}
                 type="button"
                 className={tab === t.id ? 'is-active' : ''}
-                onClick={() => setTab(t.id)}
+                onClick={() => handleSelectTab(t.id)}
               >
                 {t.label}
               </button>
             ))}
           </nav>
 
-          <div className="settings-form">
+          <div className="settings-right-col">
+            {showLookPreview && draft && (
+              <LookPreviewPane draft={draft} focusedSettingKey={focusedSettingKey} />
+            )}
+            <div className="settings-form">
+            {tab === 'appearance' && lookZoneFilter && (
+              <div className="look-filter-pill-row">
+                <span className="look-filter-label">Filtered:</span>
+                <button
+                  type="button"
+                  className="look-filter-pill"
+                  data-testid="settings.look.filter-pill"
+                  onClick={() => setLookZoneFilter(null)}
+                >
+                  {PREVIEW_ZONE_META[lookZoneFilter].label} ✕
+                </button>
+              </div>
+            )}
             {tab === 'users' ? (
               <UsersSettingsTab />
             ) : (
@@ -556,283 +623,375 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
               </>
             )}
             {!loading && draft && tab === 'appearance' && (
-              <>
-                <label className="settings-field">
-                  UI locale
-                  <input
-                    value={draft.ui_locale ?? 'en'}
-                    onChange={(e) => patch({ ui_locale: e.target.value })}
-                  />
-                </label>
-                <label className="settings-field">
-                  Theme
-                  <select
-                    value={draft.ui_theme ?? 'dark'}
-                    onChange={(e) => patch({ ui_theme: e.target.value })}
-                  >
-                    {(settings?.theme_options ?? ['dark']).map((id) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="settings-field">
-                  Corners
-                  <select
-                    value={draft.ui_corners ?? 'square'}
-                    onChange={(e) => patch({ ui_corners: e.target.value })}
-                  >
-                    <option value="square">square</option>
-                    <option value="rounded">rounded</option>
-                    <option value="flat">flat</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  Tool call density
-                  <select
-                    value={draft.tool_call_density ?? 'normal'}
-                    onChange={(e) => patch({ tool_call_density: e.target.value })}
-                  >
-                    <option value="inline">inline</option>
-                    <option value="subtree">subtree</option>
-                    <option value="clustered">clustered</option>
-                    <option value="ignore">ignore</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  Chat width
-                  <select
-                    value={draft.chat_width ?? 'auto'}
-                    onChange={(e) => patch({ chat_width: e.target.value })}
-                  >
-                    <option value="auto">auto</option>
-                    <option value="narrow">narrow (88)</option>
-                    <option value="medium">medium (120)</option>
-                    <option value="wide">wide (160)</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  File diff layout
-                  <select
-                    value={draft.file_diff_layout ?? 'unified'}
-                    onChange={(e) => patch({ file_diff_layout: e.target.value })}
-                  >
-                    <option value="stacked">stacked</option>
-                    <option value="side_by_side">side_by_side</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  Activity spacing (lines)
-                  <input
-                    type="number"
-                    min={0}
-                    max={4}
-                    value={draft.activity_spacing_lines ?? 0}
-                    onChange={(e) => patch({ activity_spacing_lines: Number(e.target.value) })}
-                  />
-                </label>
-                <label className="settings-field">
-                  Message spacing (lines)
-                  <input
-                    type="number"
-                    min={0}
-                    max={4}
-                    value={draft.message_spacing_lines ?? 0}
-                    onChange={(e) => patch({ message_spacing_lines: Number(e.target.value) })}
-                  />
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.message_timestamps}
-                    onChange={(e) => patch({ message_timestamps: e.target.checked })}
-                  />
-                  Message timestamps
-                </label>
-                <label className="settings-field">
-                  Message time clock
-                  <select
-                    value={draft.message_time_clock ?? '24h'}
-                    onChange={(e) => patch({ message_time_clock: e.target.value })}
-                  >
-                    <option value="24h">24h</option>
-                    <option value="12h">12h</option>
-                  </select>
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.turn_metrics_show_actions}
-                    onChange={(e) => patch({ turn_metrics_show_actions: e.target.checked })}
-                  />
-                  Turn metrics: show actions
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={draft.code_block_wrap !== false}
-                    onChange={(e) => patch({ code_block_wrap: e.target.checked })}
-                  />
-                  Wrap code blocks
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.reduce_motion}
-                    onChange={(e) => patch({ reduce_motion: e.target.checked })}
-                  />
-                  Reduce motion
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.sticky_user_message}
-                    onChange={(e) => patch({ sticky_user_message: e.target.checked })}
-                  />
-                  Sticky user message
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.activity_show_pipeline_title}
-                    onChange={(e) => patch({ activity_show_pipeline_title: e.target.checked })}
-                  />
-                  Activity: pipeline title
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.tool_expand_show_parameters}
-                    onChange={(e) => patch({ tool_expand_show_parameters: e.target.checked })}
-                  />
-                  Tool expand: parameters
-                </label>
-                <label className="settings-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.tool_expand_show_result}
-                    onChange={(e) => patch({ tool_expand_show_result: e.target.checked })}
-                  />
-                  Tool expand: result
-                </label>
-                <label className="settings-field">
-                  Auto-compact context (%)
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={draft.auto_compact_context_pct ?? 0}
-                    onChange={(e) => patch({ auto_compact_context_pct: Number(e.target.value) })}
-                  />
-                </label>
-                <details className="settings-details">
-                  <summary>Message chrome</summary>
+              <div
+                className="look-settings-fields"
+                onFocusCapture={(e) => {
+                  const key = (e.target as HTMLElement).getAttribute('data-setting-key');
+                  if (key) setFocusedSettingKey(key);
+                }}
+              >
+                {isSettingVisible('ui_locale') && (
                   <label className="settings-field">
-                    User style
-                    <select
-                      value={draft.user_message_style ?? 'messenger'}
-                      onChange={(e) => patch({ user_message_style: e.target.value })}
-                    >
-                      <option value="messenger">messenger</option>
-                      <option value="plain">plain</option>
-                      <option value="cornered">cornered</option>
-                      <option value="header">header</option>
-                      <option value="terminal">terminal</option>
-                      <option value="card">card</option>
-                      <option value="block">block</option>
-                      <option value="section">section</option>
-                      <option value="log">log</option>
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    Assistant style
-                    <select
-                      value={draft.assistant_message_style ?? 'header'}
-                      onChange={(e) => patch({ assistant_message_style: e.target.value })}
-                    >
-                      <option value="header">header (frame)</option>
-                      <option value="messenger">messenger</option>
-                      <option value="plain">plain</option>
-                      <option value="cornered">cornered</option>
-                      <option value="terminal">terminal</option>
-                      <option value="card">card</option>
-                      <option value="block">block</option>
-                      <option value="section">section</option>
-                      <option value="log">log</option>
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    User align
-                    <select
-                      value={draft.user_message_align ?? 'end'}
-                      onChange={(e) => patch({ user_message_align: e.target.value })}
-                    >
-                      <option value="start">start</option>
-                      <option value="center">center</option>
-                      <option value="end">end</option>
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    Assistant align
-                    <select
-                      value={draft.assistant_message_align ?? 'start'}
-                      onChange={(e) => patch({ assistant_message_align: e.target.value })}
-                    >
-                      <option value="start">start</option>
-                      <option value="center">center</option>
-                      <option value="end">end</option>
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    User max width (%)
+                    UI locale
                     <input
+                      data-setting-key="ui_locale"
+                      value={draft.ui_locale ?? 'en'}
+                      onChange={(e) => patch({ ui_locale: e.target.value })}
+                    />
+                  </label>
+                )}
+                {isSettingVisible('ui_theme') && (
+                  <label className="settings-field">
+                    Theme
+                    <select
+                      data-setting-key="ui_theme"
+                      value={draft.ui_theme ?? 'dark'}
+                      onChange={(e) => patch({ ui_theme: e.target.value })}
+                    >
+                      {(settings?.theme_options ?? ['dark']).map((id) => (
+                        <option key={id} value={id}>
+                          {id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('ui_corners') && (
+                  <label className="settings-field">
+                    Corners
+                    <select
+                      data-setting-key="ui_corners"
+                      value={draft.ui_corners ?? 'square'}
+                      onChange={(e) => patch({ ui_corners: e.target.value })}
+                    >
+                      <option value="square">square</option>
+                      <option value="rounded">rounded</option>
+                      <option value="flat">flat</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('tool_call_density') && (
+                  <label className="settings-field">
+                    Tool call density
+                    <select
+                      data-setting-key="tool_call_density"
+                      value={draft.tool_call_density ?? 'normal'}
+                      onChange={(e) => patch({ tool_call_density: e.target.value })}
+                    >
+                      <option value="inline">inline</option>
+                      <option value="subtree">subtree</option>
+                      <option value="clustered">clustered</option>
+                      <option value="ignore">ignore</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('chat_width') && (
+                  <label className="settings-field">
+                    Chat width
+                    <select
+                      data-setting-key="chat_width"
+                      value={draft.chat_width ?? 'auto'}
+                      onChange={(e) => patch({ chat_width: e.target.value })}
+                    >
+                      <option value="auto">auto</option>
+                      <option value="narrow">narrow (88)</option>
+                      <option value="medium">medium (120)</option>
+                      <option value="wide">wide (160)</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('file_diff_layout') && (
+                  <label className="settings-field">
+                    File diff layout
+                    <select
+                      data-setting-key="file_diff_layout"
+                      value={draft.file_diff_layout ?? 'unified'}
+                      onChange={(e) => patch({ file_diff_layout: e.target.value })}
+                    >
+                      <option value="stacked">stacked</option>
+                      <option value="side_by_side">side_by_side</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('activity_spacing_lines') && (
+                  <label className="settings-field">
+                    Activity spacing (lines)
+                    <input
+                      data-setting-key="activity_spacing_lines"
                       type="number"
-                      min={20}
-                      max={100}
-                      value={draft.user_message_max_width_pct ?? 85}
-                      onChange={(e) => patch({ user_message_max_width_pct: Number(e.target.value) })}
+                      min={0}
+                      max={4}
+                      value={draft.activity_spacing_lines ?? 0}
+                      onChange={(e) => patch({ activity_spacing_lines: Number(e.target.value) })}
                     />
                   </label>
+                )}
+                {isSettingVisible('message_spacing_lines') && (
                   <label className="settings-field">
-                    Assistant max width (%)
+                    Message spacing (lines)
                     <input
+                      data-setting-key="message_spacing_lines"
                       type="number"
-                      min={20}
+                      min={0}
+                      max={4}
+                      value={draft.message_spacing_lines ?? 0}
+                      onChange={(e) => patch({ message_spacing_lines: Number(e.target.value) })}
+                    />
+                  </label>
+                )}
+                {isSettingVisible('message_timestamps') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="message_timestamps"
+                      type="checkbox"
+                      checked={!!draft.message_timestamps}
+                      onChange={(e) => patch({ message_timestamps: e.target.checked })}
+                    />
+                    Message timestamps
+                  </label>
+                )}
+                {isSettingVisible('message_time_clock') && (
+                  <label className="settings-field">
+                    Message time clock
+                    <select
+                      data-setting-key="message_time_clock"
+                      value={draft.message_time_clock ?? '24h'}
+                      onChange={(e) => patch({ message_time_clock: e.target.value })}
+                    >
+                      <option value="24h">24h</option>
+                      <option value="12h">12h</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('turn_metrics_show_actions') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="turn_metrics_show_actions"
+                      type="checkbox"
+                      checked={!!draft.turn_metrics_show_actions}
+                      onChange={(e) => patch({ turn_metrics_show_actions: e.target.checked })}
+                    />
+                    Turn metrics: show actions
+                  </label>
+                )}
+                {isSettingVisible('code_block_wrap') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="code_block_wrap"
+                      type="checkbox"
+                      checked={draft.code_block_wrap !== false}
+                      onChange={(e) => patch({ code_block_wrap: e.target.checked })}
+                    />
+                    Wrap code blocks
+                  </label>
+                )}
+                {isSettingVisible('reduce_motion') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="reduce_motion"
+                      type="checkbox"
+                      checked={!!draft.reduce_motion}
+                      onChange={(e) => patch({ reduce_motion: e.target.checked })}
+                    />
+                    Reduce motion
+                  </label>
+                )}
+                {isSettingVisible('sticky_user_message') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="sticky_user_message"
+                      type="checkbox"
+                      checked={!!draft.sticky_user_message}
+                      onChange={(e) => patch({ sticky_user_message: e.target.checked })}
+                    />
+                    Sticky user message
+                  </label>
+                )}
+                {isSettingVisible('activity_show_pipeline_title') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="activity_show_pipeline_title"
+                      type="checkbox"
+                      checked={!!draft.activity_show_pipeline_title}
+                      onChange={(e) => patch({ activity_show_pipeline_title: e.target.checked })}
+                    />
+                    Activity: pipeline title
+                  </label>
+                )}
+                {isSettingVisible('tool_expand_show_parameters') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="tool_expand_show_parameters"
+                      type="checkbox"
+                      checked={!!draft.tool_expand_show_parameters}
+                      onChange={(e) => patch({ tool_expand_show_parameters: e.target.checked })}
+                    />
+                    Tool expand: parameters
+                  </label>
+                )}
+                {isSettingVisible('tool_expand_show_result') && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="tool_expand_show_result"
+                      type="checkbox"
+                      checked={!!draft.tool_expand_show_result}
+                      onChange={(e) => patch({ tool_expand_show_result: e.target.checked })}
+                    />
+                    Tool expand: result
+                  </label>
+                )}
+                {isSettingVisible('auto_compact_context_pct') && (
+                  <label className="settings-field">
+                    Auto-compact context (%)
+                    <input
+                      data-setting-key="auto_compact_context_pct"
+                      type="number"
+                      min={0}
                       max={100}
-                      value={draft.assistant_message_max_width_pct ?? 100}
-                      onChange={(e) =>
-                        patch({ assistant_message_max_width_pct: Number(e.target.value) })
-                      }
+                      value={draft.auto_compact_context_pct ?? 0}
+                      onChange={(e) => patch({ auto_compact_context_pct: Number(e.target.value) })}
                     />
                   </label>
-                  <label className="settings-toggle">
-                    <input
-                      type="checkbox"
-                      checked={!!draft.message_fill_background}
-                      onChange={(e) => patch({ message_fill_background: e.target.checked })}
-                    />
-                    Message fill background
-                  </label>
-                  <label className="settings-toggle">
-                    <input
-                      type="checkbox"
-                      checked={!!draft.user_message_fill_background}
-                      onChange={(e) => patch({ user_message_fill_background: e.target.checked })}
-                    />
-                    User fill background
-                  </label>
-                  <label className="settings-toggle">
-                    <input
-                      type="checkbox"
-                      checked={!!draft.assistant_message_fill_background}
-                      onChange={(e) => patch({ assistant_message_fill_background: e.target.checked })}
-                    />
-                    Assistant fill background
-                  </label>
-                </details>
-              </>
+                )}
+                {(!lookZoneFilter ||
+                  lookZoneFilter === 'chat.user_message' ||
+                  lookZoneFilter === 'chat.assistant_message') && (
+                  <details className="settings-details" open={Boolean(lookZoneFilter)}>
+                    <summary>Message chrome</summary>
+                    {isSettingVisible('user_message_style') && (
+                      <label className="settings-field">
+                        User style
+                        <select
+                          data-setting-key="user_message_style"
+                          value={draft.user_message_style ?? 'messenger'}
+                          onChange={(e) => patch({ user_message_style: e.target.value })}
+                        >
+                          <option value="messenger">messenger</option>
+                          <option value="plain">plain</option>
+                          <option value="cornered">cornered</option>
+                          <option value="header">header</option>
+                          <option value="terminal">terminal</option>
+                          <option value="card">card</option>
+                          <option value="block">block</option>
+                          <option value="section">section</option>
+                          <option value="log">log</option>
+                        </select>
+                      </label>
+                    )}
+                    {isSettingVisible('assistant_message_style') && (
+                      <label className="settings-field">
+                        Assistant style
+                        <select
+                          data-setting-key="assistant_message_style"
+                          value={draft.assistant_message_style ?? 'header'}
+                          onChange={(e) => patch({ assistant_message_style: e.target.value })}
+                        >
+                          <option value="header">header (frame)</option>
+                          <option value="messenger">messenger</option>
+                          <option value="plain">plain</option>
+                          <option value="cornered">cornered</option>
+                          <option value="terminal">terminal</option>
+                          <option value="card">card</option>
+                          <option value="block">block</option>
+                          <option value="section">section</option>
+                          <option value="log">log</option>
+                        </select>
+                      </label>
+                    )}
+                    {isSettingVisible('user_message_align') && (
+                      <label className="settings-field">
+                        User align
+                        <select
+                          data-setting-key="user_message_align"
+                          value={draft.user_message_align ?? 'end'}
+                          onChange={(e) => patch({ user_message_align: e.target.value })}
+                        >
+                          <option value="start">start</option>
+                          <option value="center">center</option>
+                          <option value="end">end</option>
+                        </select>
+                      </label>
+                    )}
+                    {isSettingVisible('assistant_message_align') && (
+                      <label className="settings-field">
+                        Assistant align
+                        <select
+                          data-setting-key="assistant_message_align"
+                          value={draft.assistant_message_align ?? 'start'}
+                          onChange={(e) => patch({ assistant_message_align: e.target.value })}
+                        >
+                          <option value="start">start</option>
+                          <option value="center">center</option>
+                          <option value="end">end</option>
+                        </select>
+                      </label>
+                    )}
+                    {isSettingVisible('user_message_max_width_pct') && (
+                      <label className="settings-field">
+                        User max width (%)
+                        <input
+                          data-setting-key="user_message_max_width_pct"
+                          type="number"
+                          min={20}
+                          max={100}
+                          value={draft.user_message_max_width_pct ?? 85}
+                          onChange={(e) => patch({ user_message_max_width_pct: Number(e.target.value) })}
+                        />
+                      </label>
+                    )}
+                    {isSettingVisible('assistant_message_max_width_pct') && (
+                      <label className="settings-field">
+                        Assistant max width (%)
+                        <input
+                          data-setting-key="assistant_message_max_width_pct"
+                          type="number"
+                          min={20}
+                          max={100}
+                          value={draft.assistant_message_max_width_pct ?? 100}
+                          onChange={(e) =>
+                            patch({ assistant_message_max_width_pct: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                    )}
+                    {isSettingVisible('message_fill_background') && (
+                      <label className="settings-toggle">
+                        <input
+                          data-setting-key="message_fill_background"
+                          type="checkbox"
+                          checked={!!draft.message_fill_background}
+                          onChange={(e) => patch({ message_fill_background: e.target.checked })}
+                        />
+                        Message fill background
+                      </label>
+                    )}
+                    {isSettingVisible('user_message_fill_background') && (
+                      <label className="settings-toggle">
+                        <input
+                          data-setting-key="user_message_fill_background"
+                          type="checkbox"
+                          checked={!!draft.user_message_fill_background}
+                          onChange={(e) => patch({ user_message_fill_background: e.target.checked })}
+                        />
+                        User fill background
+                      </label>
+                    )}
+                    {isSettingVisible('assistant_message_fill_background') && (
+                      <label className="settings-toggle">
+                        <input
+                          data-setting-key="assistant_message_fill_background"
+                          type="checkbox"
+                          checked={!!draft.assistant_message_fill_background}
+                          onChange={(e) => patch({ assistant_message_fill_background: e.target.checked })}
+                        />
+                        Assistant fill background
+                      </label>
+                    )}
+                  </details>
+                )}
+              </div>
             )}
+            </div>
           </div>
         </div>
 

@@ -184,6 +184,13 @@ class SettingsModal : public tuinator::Widget {
     bool manage_user_overlay_open() const { return manage_user_open_; }
     const WebAdminState& web_admin_state() const { return web_admin_; }
     const std::string& last_web_admin_action_for_test() const { return last_web_admin_action_; }
+    bool look_preview_focused_for_test() const { return focus_preview_; }
+    bool look_preview_enabled_for_test() const { return look_preview_enabled_; }
+    int look_preview_selected_zone_index_for_test() const { return look_preview_zone_idx_; }
+    const std::string& look_active_zone_filter_for_test() const { return look_zone_filter_; }
+    tuinator::Rect look_preview_bounds_for_test() const;
+    void select_look_setting_for_test(const std::string& enum_key);
+    const Draft& draft_for_test() const { return draft_; }
     void persist_chat_ui_theme(const std::string& theme_id);
     void sync_pointer_from_screen(tuinator::Point root_point);
     /// Periodically refreshes live state (e.g. pending web profile requests) while open.
@@ -277,11 +284,30 @@ class SettingsModal : public tuinator::Widget {
     std::vector<Row> rows_for_category() const;
     int nav_width() const { return 18; }
     int key_col_width() const { return 24; }
+    bool is_look_studio_category() const { return category_ == Category::Appearance; }
+    bool is_look_studio_three_col() const {
+        return open_ && category_ == Category::Appearance && look_preview_enabled_ && bounds_.height >= 24;
+    }
+    bool is_look_studio_narrow() const {
+        return open_ && category_ == Category::Appearance;
+    }
+    int look_preview_height(const PanelRect& panel) const;
+    int look_settings_pane_width(const PanelRect& panel) const;
+    int content_right_x(const PanelRect& panel) const;
+    int look_preview_x(const PanelRect& panel) const;
+    int look_preview_w(const PanelRect& panel) const;
+    bool hit_look_preview_toggle(tuinator::Point local) const;
+    bool hit_look_filter_pill(tuinator::Point local) const;
+    bool hit_look_preview_pane(tuinator::Point local) const;
+    void jump_or_filter_look_zone(const std::string& zone_id, int setting_count);
+    void clear_look_zone_filter();
+    void preview_look_fuzzy_selection();
+    void revert_look_fuzzy_selection();
     int category_count() const { return static_cast<int>(Category::Count); }
     int footer_sep_y(const PanelRect& panel) const { return panel.h - 4; }
     int footer_help_y(const PanelRect& panel) const { return panel.h - 3; }
     int footer_y(const PanelRect& panel) const { return panel.h - 2; }
-    int content_row_start_y() const { return 3; }
+    int content_row_start_y() const;
     bool any_child_overlay_open() const {
         return fuzzy_open_ || model_detail_open_ || qr_overlay_open_ || create_user_open_ || manage_user_open_;
     }
@@ -378,6 +404,18 @@ class SettingsModal : public tuinator::Widget {
     bool open_ = false;
     Category category_ = Category::General;
     bool focus_nav_ = true;
+    bool focus_preview_ = false;
+    bool look_preview_enabled_ = false;
+    int look_preview_zone_idx_ = 0;
+    int look_preview_scroll_ = 0;
+    int look_preview_hover_zone_id_ = -1; // settings_look::PreviewZone cast to int, -1 = none
+    bool look_narrow_preview_open_ = false;
+    std::string look_zone_filter_;
+    mutable std::vector<int> look_zone_rect_starts_;
+    mutable std::vector<int> look_zone_rect_ends_;
+    mutable std::vector<int> look_zone_rect_ids_;
+    bool look_popup_has_revert_ = false;
+    Draft look_popup_revert_draft_{};
     int nav_selected_section_row_ = -1;
     int nav_expanded_category_ = -1;
     int selected_row_ = 0;

@@ -232,6 +232,23 @@ categories:
 
   - id: appearance
     label: "Appearance"
+    look_studio:
+      layout: "three_column_when_wide"
+      wide_breakpoint_tui_cols: 124
+      wide_breakpoint_web_px: 1024
+      narrow_fallback: "two_column_with_preview_toggle"
+      preview_test_id: settings.look.preview
+      filter_pill_test_id: settings.look.filter-pill
+      preview_toggle_test_id: settings.look.preview-toggle
+      zones:
+        - { id: "global.chrome", label: "Chrome & Theme" }
+        - { id: "chat.user_message", label: "Your messages" }
+        - { id: "chat.tool_activity", label: "Tool activity" }
+        - { id: "chat.file_diff", label: "File diff" }
+        - { id: "chat.assistant_message", label: "Assistant messages" }
+        - { id: "chat.turn_metrics", label: "Turn metrics" }
+        - { id: "chat.turn_actions", label: "Turn actions" }
+        - { id: "chat.prompt", label: "Prompt composer" }
     sections:
       - id: language
         title: "Language"

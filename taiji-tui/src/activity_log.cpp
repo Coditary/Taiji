@@ -2665,6 +2665,21 @@ void ActivityLog::set_file_diff_layout(FileDiffLayout layout) {
     rebuild_file_diff_entries();
 }
 
+void ActivityLog::expand_all_tools() {
+    bool changed = false;
+    for (Entry& entry : entries_) {
+        if (entry.scope != Scope::FileDiff && !entry.expanded && entry_has_expandable_body(entry)) {
+            entry.expanded = true;
+            invalidate_body_cache(entry);
+            changed = true;
+        }
+    }
+    if (changed) {
+        mark_dirty();
+        mark_layout_dirty();
+    }
+}
+
 void ActivityLog::set_layout_row_gap(int lines) {
     const int clamped = std::clamp(lines, 0, 4);
     if (layout_row_gap_ == clamped) {

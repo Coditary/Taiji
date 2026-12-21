@@ -56,6 +56,7 @@ class ActivityLog : public tuinator::Widget {
     void set_trace_mode(ActivityTraceMode mode);
     void set_file_diff_layout(FileDiffLayout layout);
     void set_layout_row_gap(int lines);
+    void expand_all_tools();
     static std::string format_duration(int64_t ms);
     /// True while the reply itself is not on screen yet.
     static bool show_generating_status(const std::string& visible_reply);

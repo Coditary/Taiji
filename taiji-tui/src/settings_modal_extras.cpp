@@ -14,13 +14,23 @@
 
 SettingsModal::FuzzyOverlayLayout SettingsModal::fuzzy_overlay_layout(const PanelRect& panel) const {
     FuzzyOverlayLayout layout;
-    layout.w = std::min(panel.w - 4, 72);
     const int filter_rows = (fuzzy_show_filter_ || !fuzzy_query_.empty()) ? 2 : 0;
     const int item_rows = std::max(1, std::min(10, static_cast<int>(fuzzy_filtered_.size())));
     const int desired_h = std::max(7, item_rows + 4 + filter_rows);
     layout.h = std::min(desired_h, panel.h - 4);
-    layout.x = (panel.w - layout.w) / 2;
-    layout.y = (panel.h - layout.h) / 2;
+    if (is_look_studio_three_col()) {
+        // Anchor over the bottom settings area so the Preview ABOVE stays 100% unobstructed.
+        const int area_top = 1 + look_preview_height(panel) + 1;
+        const int area_h = std::max(5, footer_sep_y(panel) - area_top);
+        layout.w = std::min(panel.w - 4, 62);
+        layout.x = (panel.w - layout.w) / 2;
+        layout.h = std::min(desired_h, area_h);
+        layout.y = area_top + std::max(0, (area_h - layout.h) / 2);
+    } else {
+        layout.w = std::min(panel.w - 4, 72);
+        layout.x = (panel.w - layout.w) / 2;
+        layout.y = (panel.h - layout.h) / 2;
+    }
     layout.list_y = layout.y + 1 + filter_rows;
     layout.max_rows = std::max(1, layout.h - 3 - filter_rows);
     return layout;
@@ -837,6 +847,40 @@ void SettingsModal::clear_keybind_row(int row) {
     note_dirty();
 }
 
+void SettingsModal::preview_look_fuzzy_selection() {
+    if (!fuzzy_open_ || category_ != Category::Appearance) {
+        return;
+    }
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
+        preview_theme_fuzzy_selection();
+        return;
+    }
+    if (fuzzy_picker_mode_ != FuzzyPickerMode::EnumOption || fuzzy_filtered_.empty() ||
+        fuzzy_cursor_ < 0 || fuzzy_cursor_ >= static_cast<int>(fuzzy_filtered_.size())) {
+        return;
+    }
+    const FuzzyEntry& pick = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[fuzzy_cursor_])];
+    apply_fuzzy_pick(pick);
+    if (on_preview_) {
+        on_preview_(draft_);
+    }
+}
+
+void SettingsModal::revert_look_fuzzy_selection() {
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
+        draft_.ui_theme = fuzzy_theme_revert_id_;
+        if (on_preview_) {
+            on_preview_(draft_);
+        }
+    } else if (look_popup_has_revert_) {
+        draft_ = look_popup_revert_draft_;
+        if (on_preview_) {
+            on_preview_(draft_);
+        }
+    }
+    look_popup_has_revert_ = false;
+}
+
 void SettingsModal::open_enum_fuzzy(int row) {
     if (row < 0 || row >= static_cast<int>(rows_.size())) {
         return;
@@ -849,6 +893,12 @@ void SettingsModal::open_enum_fuzzy(int row) {
     fuzzy_target_row_ = row;
     fuzzy_target_enum_key_ = r.enum_key;
     fuzzy_title_ = "Select " + r.label;
+    if (category_ == Category::Appearance) {
+        look_popup_has_revert_ = true;
+        look_popup_revert_draft_ = draft_;
+    } else {
+        look_popup_has_revert_ = false;
+    }
     fuzzy_entries_.clear();
 
     int cur_idx = 0;
@@ -1275,8 +1325,16 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
     tuinator::Style hint;
     hint.foreground_rgb = pal.text_muted;
     hint.background_rgb = pal.bg_panel;
+    const std::string footer_hint =
+        is_look_studio_three_col()
+            ? " ↑/↓ live preview · Enter apply · Esc cancel "
+            : " Type to filter · ↑/↓ move · Enter select · Esc cancel ";
+    const int hint_max = std::max(4, w - 4);
     clipped.draw_text({x + 2, y + h - 1},
-                      " Type to filter · ↑/↓ move · Enter select · Esc cancel ", hint);
+                      tuinator::text_display_width(footer_hint) > hint_max
+                          ? footer_hint.substr(0, static_cast<std::size_t>(hint_max))
+                          : footer_hint,
+                      hint);
 }
 
 bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
@@ -1341,12 +1399,7 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
     const auto* key = std::get_if<tuinator::KeyPress>(&event);
     if (key != nullptr) {
         if (key->key == tuinator::Key::Escape) {
-            if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
-                draft_.ui_theme = fuzzy_theme_revert_id_;
-                if (on_preview_) {
-                    on_preview_(draft_);
-                }
-            }
+            revert_look_fuzzy_selection();
             fuzzy_open_ = false;
             mark_dirty();
             return true;
@@ -1357,6 +1410,7 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
                 apply_fuzzy_pick(pick);
                 note_dirty();
             }
+            look_popup_has_revert_ = false;
             fuzzy_open_ = false;
             mark_dirty();
             return true;
@@ -1364,7 +1418,7 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
         if (key->key == tuinator::Key::Up || (key->ctrl && (key->character == 'p' || key->character == 'P'))) {
             fuzzy_cursor_ = std::max(0, fuzzy_cursor_ - 1);
             sync_fuzzy_list_scroll(fuzzy_visible_rows);
-            preview_theme_fuzzy_selection();
+            preview_look_fuzzy_selection();
             mark_dirty();
             return true;
         }
@@ -1372,7 +1426,7 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
             if (!fuzzy_filtered_.empty()) {
                 fuzzy_cursor_ = std::min(static_cast<int>(fuzzy_filtered_.size()) - 1, fuzzy_cursor_ + 1);
                 sync_fuzzy_list_scroll(fuzzy_visible_rows);
-                preview_theme_fuzzy_selection();
+                preview_look_fuzzy_selection();
                 mark_dirty();
             }
             return true;
@@ -1661,6 +1715,7 @@ void SettingsModal::set_web_admin_state_for_test(const WebAdminState& state) {
 void SettingsModal::select_category_for_test(Category cat) {
     set_category(cat);
     focus_nav_ = false;
+    focus_preview_ = false;
 }
 
 void SettingsModal::open_qr_overlay_for_test() {
