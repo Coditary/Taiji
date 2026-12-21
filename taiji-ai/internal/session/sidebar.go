@@ -80,9 +80,37 @@ func BuildSidebar(currentRoot string, currentSessionID string) (config.ProjectsS
 	if err != nil {
 		return config.ProjectsSidebar{}, err
 	}
-	appendGroup(&out.Projects, projects, false)
+	appendGroup(&out.Projects, projects, true)
 
 	return out, nil
+}
+
+// BuildUserSidebar assembles an isolated single-group chat sidebar for a non-admin web user.
+// It never touches the global projects registry or exposes host filesystem paths.
+func BuildUserSidebar(userRoot, displayRoot, displayName, currentSessionID string) (config.ProjectsSidebar, error) {
+	sessions, err := listSessionsForRoot(userRoot)
+	if err != nil {
+		return config.ProjectsSidebar{}, err
+	}
+	if sessions == nil {
+		sessions = []config.SessionEntry{}
+	}
+	if strings.TrimSpace(displayName) == "" {
+		displayName = "Chats"
+	}
+	return config.ProjectsSidebar{
+		CurrentProject: displayRoot,
+		CurrentSession: strings.TrimSpace(currentSessionID),
+		Folders:        []config.ProjectSessions{},
+		Projects: []config.ProjectSessions{
+			{
+				Root:     displayRoot,
+				Name:     displayName,
+				Local:    false,
+				Sessions: sessions,
+			},
+		},
+	}, nil
 }
 
 // TurnsFromMessages extracts user/assistant pairs from persisted messages.

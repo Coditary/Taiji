@@ -53,6 +53,11 @@ func projectsRegistryPath() string {
 
 // RegisterProject records or updates a project root in the global registry.
 func RegisterProject(root string, local bool) error {
+	return RegisterProjectNamed(root, "", local)
+}
+
+// RegisterProjectNamed records or updates a project root with an explicit display name.
+func RegisterProjectNamed(root, name string, local bool) error {
 	root = cleanProjectRoot(root)
 	if root == "" {
 		return nil
@@ -61,6 +66,7 @@ func RegisterProject(root string, local bool) error {
 	if path == "" {
 		return nil
 	}
+	displayName := strings.TrimSpace(name)
 
 	entries, _ := loadProjectsRegistry()
 	found := false
@@ -71,7 +77,9 @@ func RegisterProject(root string, local bool) error {
 			if local {
 				entries[i].Local = true
 			}
-			if strings.TrimSpace(entries[i].Name) == "" {
+			if displayName != "" {
+				entries[i].Name = displayName
+			} else if strings.TrimSpace(entries[i].Name) == "" {
 				entries[i].Name = projectDisplayName(root)
 			}
 			found = true
@@ -79,9 +87,12 @@ func RegisterProject(root string, local bool) error {
 		}
 	}
 	if !found {
+		if displayName == "" {
+			displayName = projectDisplayName(root)
+		}
 		entries = append(entries, ProjectEntry{
 			Root:         root,
-			Name:         projectDisplayName(root),
+			Name:         displayName,
 			Local:        local,
 			LastAccessed: now,
 		})
@@ -205,9 +216,6 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 		if entry.Local != wantLocal {
 			return
 		}
-		if !folders && !projectHasSessions(root) {
-			return
-		}
 		seen[root] = struct{}{}
 		if strings.TrimSpace(entry.Name) == "" {
 			entry.Name = projectDisplayName(root)
@@ -221,11 +229,21 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 	}
 
 	if folders && currentRoot != "" {
-		add(ProjectEntry{
-			Root:  currentRoot,
-			Name:  projectDisplayName(currentRoot),
-			Local: true,
-		})
+		// Never duplicate a root that is already registered as a non-local Project.
+		alreadyProject := false
+		for _, entry := range entries {
+			if cleanProjectRoot(entry.Root) == currentRoot && !entry.Local {
+				alreadyProject = true
+				break
+			}
+		}
+		if !alreadyProject {
+			add(ProjectEntry{
+				Root:  currentRoot,
+				Name:  projectDisplayName(currentRoot),
+				Local: true,
+			})
+		}
 	}
 
 	sort.Slice(visible, func(i, j int) bool {

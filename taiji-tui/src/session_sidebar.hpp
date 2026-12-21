@@ -34,11 +34,12 @@ class SessionSidebar : public tuinator::Widget {
 
     SessionSidebar(tuinator::Theme theme, SessionSelectHandler on_select, NewSessionHandler on_new,
                    SessionContextHandler on_context, std::function<void()> on_settings = nullptr,
-                   AddFolderHandler on_add_folder = nullptr);
+                   AddFolderHandler on_add_folder = nullptr, AddFolderHandler on_add_project = nullptr);
 
     void refresh(uint64_t taiji_handle);
     /// Load sidebar rows from the same JSON shape as `taiji_projects_list` (for tests and fixtures).
     void apply_list_json(const std::string& json);
+    void set_draft_title(const std::string& title);
     void expand_project(const std::string& project_root);
     void set_width_hint(int cols);
     void set_session_generating(const std::string& session_id, bool generating);
@@ -89,8 +90,12 @@ class SessionSidebar : public tuinator::Widget {
     SessionContextHandler on_context_;
     std::function<void()> on_settings_;
     AddFolderHandler on_add_folder_;
+    AddFolderHandler on_add_project_;
     std::vector<ProjectGroup> folders_;
     std::vector<ProjectGroup> projects_;
+    std::string current_project_;
+    std::string current_session_;
+    std::string draft_title_;
     std::vector<Row> rows_;
     std::unordered_set<std::string> collapsed_projects_;
     int width_hint_ = 26;

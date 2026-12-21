@@ -17,7 +17,6 @@ struct QuickAction {
     const char* icon;
     const char* label_key;
     const char* key_digit;
-    char key_letter;
 };
 
 constexpr int kQuickActionPillWidth = 32;
@@ -25,9 +24,9 @@ constexpr int kQuickActionRowGap = 1;
 constexpr int kQuickActionPadX = 2;
 
 constexpr QuickAction kQuickActions[] = {
-    {kNfFile, "empty.quick_index_codebase", "1", 'c'},
-    {kNfTest, "empty.quick_generate_tests", "2", 't'},
-    {kNfGit, "empty.quick_analyze_git", "3", 'g'},
+    {kNfFile, "empty.quick_index_codebase", "1"},
+    {kNfTest, "empty.quick_generate_tests", "2"},
+    {kNfGit, "empty.quick_analyze_git", "3"},
 };
 
 tuinator::Rgb quick_action_icon_color(std::size_t index) {
@@ -119,13 +118,7 @@ bool matches_quick_action(const tuinator::KeyPress& key, const QuickAction& acti
     if (key.ctrl || key.alt || key.shift) {
         return false;
     }
-    if (key.character == action.key_digit[0]) {
-        return true;
-    }
-    if (key.character != '\0') {
-        return static_cast<char>(std::tolower(static_cast<unsigned char>(key.character))) == action.key_letter;
-    }
-    return false;
+    return key.character == action.key_digit[0];
 }
 
 } // namespace

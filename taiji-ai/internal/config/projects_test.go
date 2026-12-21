@@ -53,6 +53,27 @@ func TestVisibleFoldersIncludesRegisteredFolderWithoutSessions(t *testing.T) {
 	}
 }
 
+func TestVisibleProjectsIncludesRegisteredProjectWithoutSessions(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	proj := filepath.Join(t.TempDir(), "notebooks", "test")
+	if err := RegisterProjectNamed(proj, "Test", false); err != nil {
+		t.Fatal(err)
+	}
+
+	projects, err := VisibleProjects(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || cleanProjectRoot(projects[0].Root) != cleanProjectRoot(proj) {
+		t.Fatalf("projects = %#v, want registered empty project %q", projects, proj)
+	}
+	if projects[0].Name != "Test" {
+		t.Fatalf("project name = %q, want %q", projects[0].Name, "Test")
+	}
+}
+
 func TestVisibleProjectsHidesLocalFromOtherRoots(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

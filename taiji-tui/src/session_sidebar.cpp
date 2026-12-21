@@ -124,6 +124,32 @@ std::vector<std::string> json_split_objects(const std::string& array_json) {
 
 constexpr const char* kProjectNewGlyph = u8"󰐕";
 
+std::string normalize_draft_title(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    bool last_space = true;
+    for (char ch : raw) {
+        const unsigned char uch = static_cast<unsigned char>(ch);
+        if (ch == '\n' || ch == '\r' || ch == '\t' || uch == ' ') {
+            if (!last_space) {
+                out.push_back(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        out.push_back(ch);
+        last_space = false;
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool is_placeholder_session_name(const std::string& name) {
+    return name.empty() || name == "New Chat" || name == "Neue Session" || name == "New Session";
+}
+
 class SidebarHitRegion : public tuinator::Widget {
   public:
     explicit SidebarHitRegion(std::string id) { set_test_id(std::move(id)); }
@@ -137,13 +163,14 @@ class SidebarHitRegion : public tuinator::Widget {
 
 SessionSidebar::SessionSidebar(tuinator::Theme theme, SessionSelectHandler on_select, NewSessionHandler on_new,
                                SessionContextHandler on_context, std::function<void()> on_settings,
-                               AddFolderHandler on_add_folder)
+                               AddFolderHandler on_add_folder, AddFolderHandler on_add_project)
     : theme_(theme),
       on_select_(std::move(on_select)),
       on_new_(std::move(on_new)),
       on_context_(std::move(on_context)),
       on_settings_(std::move(on_settings)),
-      on_add_folder_(std::move(on_add_folder)) {
+      on_add_folder_(std::move(on_add_folder)),
+      on_add_project_(std::move(on_add_project)) {
     set_test_id(taiji::ui::test_id::kSessionSidebar);
 }
 
@@ -242,9 +269,13 @@ void SessionSidebar::parse_project_groups(const std::string& json, const std::st
 }
 
 void SessionSidebar::refresh(uint64_t taiji_handle) {
+    const std::string prev_session = current_session_;
     folders_.clear();
     projects_.clear();
+    current_project_.clear();
+    current_session_.clear();
     if (taiji_handle == 0) {
+        draft_title_.clear();
         rebuild_rows();
         mark_dirty();
         return;
@@ -259,6 +290,11 @@ void SessionSidebar::refresh(uint64_t taiji_handle) {
     const std::string json(raw);
     std::free(raw);
 
+    current_project_ = json_extract_string(json, "current_project");
+    current_session_ = json_extract_string(json, "current_session");
+    if (!prev_session.empty() && prev_session != current_session_) {
+        draft_title_.clear();
+    }
     parse_project_groups(json, "folders", folders_);
     parse_project_groups(json, "projects", projects_);
 
@@ -267,10 +303,26 @@ void SessionSidebar::refresh(uint64_t taiji_handle) {
 }
 
 void SessionSidebar::apply_list_json(const std::string& json) {
+    const std::string prev_session = current_session_;
     folders_.clear();
     projects_.clear();
+    current_project_ = json_extract_string(json, "current_project");
+    current_session_ = json_extract_string(json, "current_session");
+    if (!prev_session.empty() && prev_session != current_session_) {
+        draft_title_.clear();
+    }
     parse_project_groups(json, "folders", folders_);
     parse_project_groups(json, "projects", projects_);
+    rebuild_rows();
+    mark_dirty();
+}
+
+void SessionSidebar::set_draft_title(const std::string& title) {
+    std::string normalized = normalize_draft_title(title);
+    if (draft_title_ == normalized) {
+        return;
+    }
+    draft_title_ = std::move(normalized);
     rebuild_rows();
     mark_dirty();
 }
@@ -349,6 +401,25 @@ void SessionSidebar::toggle_project_collapsed(const std::string& project_root) {
 
 void SessionSidebar::rebuild_rows() {
     rows_.clear();
+
+    bool current_session_listed = false;
+    if (!current_session_.empty()) {
+        const auto check_groups = [&](const std::vector<ProjectGroup>& groups) {
+            for (const ProjectGroup& project : groups) {
+                for (const SessionItem& session : project.sessions) {
+                    if (session.session_id == current_session_) {
+                        current_session_listed = true;
+                        return;
+                    }
+                }
+            }
+        };
+        check_groups(folders_);
+        if (!current_session_listed) {
+            check_groups(projects_);
+        }
+    }
+
     const auto append_section = [&](const std::string& title, const std::string& section_key,
                                     const std::vector<ProjectGroup>& groups, bool section_add) {
         Row section;
@@ -363,17 +434,33 @@ void SessionSidebar::rebuild_rows() {
             if (is_project_collapsed(project.root)) {
                 continue;
             }
+            const bool insert_draft_row =
+                !current_session_listed && !current_session_.empty() && project.root == current_project_;
+            if (insert_draft_row) {
+                rows_.push_back(Row{
+                    .kind = Row::Kind::Session,
+                    .project_root = project.root,
+                    .session_id = current_session_,
+                    .label = draft_title_.empty() ? "New Chat" : draft_title_,
+                    .suffix = "",
+                    .active = true,
+                });
+            }
             for (const SessionItem& session : project.sessions) {
+                std::string label = session.name;
+                if (session.active && is_placeholder_session_name(label) && !draft_title_.empty()) {
+                    label = draft_title_;
+                }
                 rows_.push_back(Row{
                     .kind = Row::Kind::Session,
                     .project_root = project.root,
                     .session_id = session.session_id,
-                    .label = session.name,
+                    .label = std::move(label),
                     .suffix = format_relative_time(session.created_at),
                     .active = session.active,
                 });
             }
-            if (project.sessions.empty()) {
+            if (project.sessions.empty() && !insert_draft_row) {
                 const std::string hint = ui_shell("sidebar.no_sessions");
                 rows_.push_back(Row{.kind = Row::Kind::EmptyHint,
                                      .project_root = project.root,
@@ -385,7 +472,7 @@ void SessionSidebar::rebuild_rows() {
     const std::string folders_title = ui_shell("sidebar.folders");
     append_section(folders_title.empty() ? "FOLDERS" : folders_title, "folders", folders_, true);
     const std::string projects_title = ui_shell("sidebar.projects");
-    append_section(projects_title.empty() ? "PROJECTS" : projects_title, "projects", projects_, false);
+    append_section(projects_title.empty() ? "PROJECTS" : projects_title, "projects", projects_, true);
 
     if (scroll_offset_ > static_cast<int>(rows_.size())) {
         scroll_offset_ = 0;
@@ -677,8 +764,14 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             text = truncate_label(text, label_cols);
         }
 
-        const tuinator::Style draw_style = ui_resolve_sidebar_text(ctx, *this, style);
-        const tuinator::Style left_draw_style = ui_resolve_sidebar_text(ctx, *this, left_style);
+        const auto resolve_row_text = [&](const tuinator::Style& s) {
+            if (session_complete_ms > 0 && row_fill.background_rgb.has_value()) {
+                return ui_resolve_panel_text(s, *row_fill.background_rgb);
+            }
+            return ui_resolve_sidebar_text(ctx, *this, s);
+        };
+        const tuinator::Style draw_style = resolve_row_text(style);
+        const tuinator::Style left_draw_style = resolve_row_text(left_style);
         if (row.active) {
             tuinator::Style indent = draw_style;
             ctx.canvas.draw_text({pad, paint_y}, "  ", indent);
@@ -716,7 +809,7 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             }
             const int suffix_x =
                 std::max(pad, bounds_.width - pad - new_btn_cols - tuinator::text_display_width(suffix_draw));
-            ctx.canvas.draw_text({suffix_x, paint_y}, suffix_draw, ui_resolve_sidebar_text(ctx, *this, suffix_style));
+            ctx.canvas.draw_text({suffix_x, paint_y}, suffix_draw, resolve_row_text(suffix_style));
         }
     }
 
@@ -803,7 +896,9 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
 
             if (row.kind == Row::Kind::SectionHeader) {
                 if (is_trailing_action_click(local.x, local.y)) {
-                    if (on_add_folder_) {
+                    if (row.section_key == "projects" && on_add_project_) {
+                        on_add_project_();
+                    } else if (on_add_folder_) {
                         on_add_folder_();
                     }
                 }
