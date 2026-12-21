@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "बंद",
       "compact": "संक्षिप्त",
-      "dev": "देव"
+      "dev": "देव",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "वर्ग",

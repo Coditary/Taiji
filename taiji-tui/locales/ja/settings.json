@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "オフ",
       "compact": "簡潔",
-      "dev": "開発者"
+      "dev": "開発者",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "四角",

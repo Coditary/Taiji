@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "Wyłączone",
       "compact": "Kompaktowy",
-      "dev": "Przetłumacz tę etykietę z interfejsu użytkownika oprogramowania na język docelowy: \"Dev\""
+      "dev": "Przetłumacz tę etykietę z interfejsu użytkownika oprogramowania na język docelowy: \"Dev\"",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "Kwadrat",

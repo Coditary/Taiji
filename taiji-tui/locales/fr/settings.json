@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "Désactivé",
       "compact": "...",
-      "dev": "..."
+      "dev": "...",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "Carré",

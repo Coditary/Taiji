@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "Spento",
       "compact": "Compatto",
-      "dev": "..."
+      "dev": "...",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "Quadrato",

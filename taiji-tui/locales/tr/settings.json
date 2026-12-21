@@ -280,7 +280,8 @@
     "turn_metrics_preset": {
       "off": "Kapalı",
       "compact": "Özet",
-      "dev": "Geliştirici"
+      "dev": "Geliştirici",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "Kare",

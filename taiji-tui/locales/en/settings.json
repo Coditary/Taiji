@@ -361,7 +361,8 @@
     "turn_metrics_preset": {
       "off": "Off",
       "compact": "Compact",
-      "dev": "Dev"
+      "dev": "Dev",
+      "agent_model_time": "Agent - model - time"
     },
     "ui_corners": {
       "square": "Square",
