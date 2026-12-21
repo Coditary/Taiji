@@ -7,6 +7,8 @@ import (
 
 // TurnMetricsValues is the numeric input for formatting a turn metrics line.
 type TurnMetricsValues struct {
+	Agent                string
+	Model                string
 	TotalDurationMs      int64
 	WaitDurationMs       int64
 	ThinkingDurationMs   int64
@@ -113,6 +115,10 @@ func displayWidth(text string) int {
 
 func formatTurnMetricField(field string, values TurnMetricsValues, compact bool, labels TurnMetricsLabels) string {
 	switch field {
+	case TurnMetricFieldAgent:
+		return strings.TrimSpace(values.Agent)
+	case TurnMetricFieldModel:
+		return strings.TrimSpace(values.Model)
 	case TurnMetricFieldTotal:
 		if values.TotalDurationMs <= 0 {
 			return ""

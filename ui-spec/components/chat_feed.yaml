@@ -78,10 +78,11 @@ modes:
             content: [spinner, label("Working…")]
 
           - id: assistant_message
-            parts: [optional_lead_preamble, markdown_body]
-            frame_header: [author_or_model_label]
+            parts: [optional_lead_preamble, persona_segments_or_markdown_body]
+            frame_header: [optional_persona_label]
+            persona_syntax: "[[[PERSONA]]] ... [[[END]]]"
 
           - id: turn_metrics_row
             visible_when: "turn.done"
-            left: formatted_metrics
+            left: colored_agent_and_model_plus_formatted_metrics
             right_on_hover: [redo, copy, branch, optional_version_pager("< i/N >")]

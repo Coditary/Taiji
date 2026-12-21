@@ -92,3 +92,17 @@ func TestFormatTurnMetricsWrapByWidth(t *testing.T) {
 		t.Fatalf("expected wrap, got %#v", lines)
 	}
 }
+
+func TestFormatTurnMetricsPresetAgentModelTime(t *testing.T) {
+	cfg := TurnMetricsUIConfig{Preset: "agent_model_time"}
+	cfg.normalize()
+	text := FormatTurnMetrics(TurnMetricsValues{
+		Agent:           "Taiji",
+		Model:           "gemma4_27b-128k",
+		TotalDurationMs: 2400,
+	}, cfg, "en")
+	want := "Taiji · gemma4_27b-128k · 2.4s total"
+	if text != want {
+		t.Fatalf("text = %q want %q", text, want)
+	}
+}

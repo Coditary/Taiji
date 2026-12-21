@@ -4,6 +4,8 @@ import { useAppearance } from '../lib/appearanceContext';
 
 interface TurnMetricsRowProps {
   metrics?: TurnMetrics;
+  agentLabel?: string;
+  modelLabel?: string;
   actionsDisabled?: boolean;
   onRedo?: () => void;
   onCopy?: () => void;
@@ -12,6 +14,8 @@ interface TurnMetricsRowProps {
 
 export function TurnMetricsRow({
   metrics,
+  agentLabel,
+  modelLabel,
   actionsDisabled,
   onRedo,
   onCopy,
@@ -19,14 +23,27 @@ export function TurnMetricsRow({
 }: TurnMetricsRowProps) {
   const prefs = useAppearance();
   const line = formatTurnMetricsLine(metrics);
+  const agent = agentLabel?.trim() || '';
+  const model = modelLabel?.trim() || '';
+  const hasIdentity = Boolean(agent || model);
   const showActions =
     prefs.turn_metrics_show_actions && !actionsDisabled && (onRedo || onCopy || onBranch);
 
-  if (!line && !showActions) return null;
+  if (!line && !hasIdentity && !showActions) return null;
 
   return (
     <div className="turn-metrics-row">
-      {line ? <span className="turn-metrics-text">{line}</span> : <span />}
+      {line || hasIdentity ? (
+        <span className="turn-metrics-text">
+          {agent ? <span className="turn-metrics-agent">{agent}</span> : null}
+          {agent && model ? <span className="turn-metrics-sep"> · </span> : null}
+          {model ? <span className="turn-metrics-model">{model}</span> : null}
+          {hasIdentity && line ? <span className="turn-metrics-sep"> · </span> : null}
+          {line}
+        </span>
+      ) : (
+        <span />
+      )}
       {showActions ? (
         <div className="turn-metrics-actions">
           {onRedo ? (

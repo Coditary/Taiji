@@ -23,7 +23,7 @@ export function AssistantMessage({ title, children, footer, streaming }: Assista
   if (style === 'messenger' || style === 'card') {
     return (
       <div className={`asst-bubble ${streaming ? 'is-streaming' : ''}`}>
-        <div className="asst-bubble-label">{title}</div>
+        {title ? <div className="asst-bubble-label">{title}</div> : null}
         {children}
         {footer}
       </div>
@@ -53,9 +53,11 @@ export function AssistantMessage({ title, children, footer, streaming }: Assista
   if (style === 'section') {
     return (
       <div className={`asst-section ${streaming ? 'is-streaming' : ''}`}>
-        <div className="asst-section-rule" aria-hidden>
-          ─── {title} ───
-        </div>
+        {title ? (
+          <div className="asst-section-rule" aria-hidden>
+            ─── {title} ───
+          </div>
+        ) : null}
         {children}
         {footer}
       </div>

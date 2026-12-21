@@ -47,10 +47,13 @@ TurnMetricsNote::TurnMetricsNote(tuinator::Theme theme, std::function<void(Actio
     : theme_(theme), style_(theme.muted), on_action_(std::move(on_action)) {}
 
 void TurnMetricsNote::set_content(std::string metrics_text, bool actions_visible, std::size_t version_index,
-                                  std::size_t version_count) {
+                                  std::size_t version_count, std::string agent_label, std::string model_label) {
     const bool changed = metrics_text_ != metrics_text || actions_enabled_ != actions_visible ||
-                         version_index_ != version_index || version_count_ != version_count;
+                         version_index_ != version_index || version_count_ != version_count ||
+                         agent_label_ != agent_label || model_label_ != model_label;
     metrics_text_ = std::move(metrics_text);
+    agent_label_ = std::move(agent_label);
+    model_label_ = std::move(model_label);
     actions_enabled_ = actions_visible;
     version_index_ = version_index;
     version_count_ = version_count;
@@ -61,10 +64,12 @@ void TurnMetricsNote::set_content(std::string metrics_text, bool actions_visible
 }
 
 void TurnMetricsNote::clear() {
-    if (!actions_enabled_ && metrics_text_.empty()) {
+    if (!actions_enabled_ && metrics_text_.empty() && agent_label_.empty() && model_label_.empty()) {
         return;
     }
     metrics_text_.clear();
+    agent_label_.clear();
+    model_label_.clear();
     actions_enabled_ = false;
     actions_hover_ = false;
     version_index_ = 0;
@@ -228,7 +233,8 @@ int TurnMetricsNote::metrics_max_width() const {
 
 tuinator::Size TurnMetricsNote::preferred_size() const {
     const auto lines = metric_lines();
-    if (!actions_enabled_ && lines.empty()) {
+    const bool has_identity = !agent_label_.empty() || !model_label_.empty();
+    if (!actions_enabled_ && lines.empty() && !has_identity) {
         return {0, 0};
     }
     const int line_count = std::max(1, static_cast<int>(lines.empty() ? 1 : lines.size()));
@@ -243,22 +249,65 @@ void TurnMetricsNote::layout(tuinator::Rect bounds) {
 
 void TurnMetricsNote::paint(tuinator::PaintContext& ctx) const {
     const auto lines = metric_lines();
-    if ((!actions_enabled_ && lines.empty()) || bounds_.width <= 0 || bounds_.height <= 0) {
+    const bool has_identity = !agent_label_.empty() || !model_label_.empty();
+    if ((!actions_enabled_ && lines.empty() && !has_identity) || bounds_.width <= 0 || bounds_.height <= 0) {
         return;
     }
 
     ui_fill_widget_bounds(ctx, *this, ui_main_bg());
 
     tuinator::Style body_style = ui_resolve_main_text(ui_secondary_style(theme_));
+    tuinator::Style agent_style = ui_accent_on_main();
+    tuinator::Style model_style = ui_resolve_main_text(ui_thinking_style());
+    constexpr char kSep[] = " · ";
+    const int sep_w = tuinator::text_display_width(kSep);
 
     const int max_columns = metrics_max_width();
+    int x = metrics_x();
+    int remaining = max_columns;
+
+    const auto draw_piece = [&](const std::string& text, const tuinator::Style& st) {
+        if (text.empty() || remaining <= 0) {
+            return;
+        }
+        const std::size_t bytes = tuinator::text_byte_length_for_width(text, remaining);
+        if (bytes == 0) {
+            return;
+        }
+        const std::string slice = text.substr(0, bytes);
+        ctx.canvas.draw_text({x, 0}, slice, st);
+        const int drawn_w = tuinator::text_display_width(slice);
+        x += drawn_w;
+        remaining -= drawn_w;
+    };
+
+    bool wrote_prefix = false;
+    if (!agent_label_.empty()) {
+        draw_piece(agent_label_, agent_style);
+        wrote_prefix = true;
+    }
+    if (!model_label_.empty()) {
+        if (wrote_prefix) {
+            draw_piece(kSep, body_style);
+        }
+        draw_piece(model_label_, model_style);
+        wrote_prefix = true;
+    }
+
     for (std::size_t i = 0; i < lines.size() && static_cast<int>(i) < bounds_.height; ++i) {
         if (lines[i].empty()) {
             continue;
         }
-        const std::size_t bytes = tuinator::text_byte_length_for_width(lines[i], max_columns);
-        if (bytes > 0) {
-            ctx.canvas.draw_text({metrics_x(), static_cast<int>(i)}, lines[i].substr(0, bytes), body_style);
+        if (i == 0) {
+            if (wrote_prefix && remaining > sep_w) {
+                draw_piece(kSep, body_style);
+            }
+            draw_piece(lines[i], body_style);
+        } else {
+            const std::size_t bytes = tuinator::text_byte_length_for_width(lines[i], max_columns);
+            if (bytes > 0) {
+                ctx.canvas.draw_text({metrics_x(), static_cast<int>(i)}, lines[i].substr(0, bytes), body_style);
+            }
         }
     }
 

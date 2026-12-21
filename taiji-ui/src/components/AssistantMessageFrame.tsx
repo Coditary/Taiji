@@ -15,7 +15,7 @@ export function AssistantMessageFrame({
 }: AssistantMessageFrameProps) {
   return (
     <div className={`tui-msg is-assistant ${streaming ? 'is-streaming' : ''}`}>
-      <div className="tui-msg-label">🤖 {title}</div>
+      {title ? <div className="tui-msg-label">◈ {title}</div> : null}
       <div className="tui-msg-box">
         {children}
         {streaming ? <span className="stream-block-cursor" aria-hidden /> : null}

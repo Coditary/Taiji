@@ -100,3 +100,14 @@ The ball costs **5 cents**.
 
 Remember: one ` + open + ` block per message, then ` + cont + ` OR the final answer.`
 }
+
+// MultiPersonaPromptAppendix returns a minimal instruction enabling single-chat
+// multi-persona responses via [[[PERSONA]]] ... [[[END]]] blocks.
+func MultiPersonaPromptAppendix() string {
+	return `## Multi-persona format
+When asked for multiple perspectives, roles, a debate, or named personas in one reply, wrap each persona's part with tags on their own lines:
+[[[ROLE]]]
+text
+[[[END]]]
+Use short uppercase role names (e.g. [[[ARCHITECT]]], [[[CRITIC]]]). Always close each block with [[[END]]] on its own line before starting the next role or plain text. Outside these tags, answer normally without tags.`
+}

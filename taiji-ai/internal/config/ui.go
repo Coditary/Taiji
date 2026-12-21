@@ -371,6 +371,8 @@ func (c UIConfig) MessageTimeClockOrDefault() string {
 }
 
 const (
+	TurnMetricFieldAgent        = "agent"
+	TurnMetricFieldModel        = "model"
 	TurnMetricFieldTotal        = "total"
 	TurnMetricFieldWait         = "wait"
 	TurnMetricFieldThought      = "thought"
@@ -390,11 +392,23 @@ var turnMetricsPresets = map[string][]string{
 	"minimal": {
 		TurnMetricFieldTotal,
 	},
+	"compact": {
+		TurnMetricFieldTotal,
+		TurnMetricFieldOutputTokens,
+		TurnMetricFieldTokensPerSec,
+	},
+	"agent_model_time": {
+		TurnMetricFieldAgent,
+		TurnMetricFieldModel,
+		TurnMetricFieldTotal,
+	},
 	"tokens": {
 		TurnMetricFieldOutputTokens,
 		TurnMetricFieldTokensPerSec,
 	},
 	"dev": {
+		TurnMetricFieldAgent,
+		TurnMetricFieldModel,
 		TurnMetricFieldTotal,
 		TurnMetricFieldWait,
 		TurnMetricFieldThought,
@@ -654,6 +668,10 @@ func normalizeTurnMetricField(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "none", "off", "disabled":
 		return ""
+	case "agent", "persona":
+		return TurnMetricFieldAgent
+	case "model_name", "model_id":
+		return TurnMetricFieldModel
 	case "total", "duration", "time":
 		return TurnMetricFieldTotal
 	case "wait", "waiting", "loading", "load", "ttft", "latency", "model":

@@ -16,7 +16,7 @@ class TurnMetricsNote : public tuinator::Widget {
     TurnMetricsNote(tuinator::Theme theme, std::function<void(Action)> on_action);
 
     void set_content(std::string metrics_text, bool actions_visible, std::size_t version_index,
-                     std::size_t version_count);
+                     std::size_t version_count, std::string agent_label = "", std::string model_label = "");
     void clear();
     void set_wrap_width(int width);
     void set_right_inset(int columns);
@@ -53,6 +53,8 @@ class TurnMetricsNote : public tuinator::Widget {
     tuinator::Style style_;
     std::function<void(Action)> on_action_;
     std::string metrics_text_;
+    std::string agent_label_;
+    std::string model_label_;
     bool actions_enabled_ = false;
     bool actions_hover_ = false;
     std::size_t version_index_ = 0;

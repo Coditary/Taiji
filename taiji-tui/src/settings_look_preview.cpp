@@ -153,6 +153,9 @@ std::string mock_metrics_line(const SettingsModal::Draft& draft) {
     if (draft.turn_metrics_preset == "compact") {
         return "12s · 18 tok · 42.5 tok/s";
     }
+    if (draft.turn_metrics_preset == "agent_model_time") {
+        return "Taiji · gemma4_27b-128k · 12s total";
+    }
     return "12s total · 2.1s loading · 0.4s generating · 18 tok · 42.5 tok/s";
 }
 

@@ -3,6 +3,7 @@ import type { ChatTurn, InFlightTurn } from '../types/protocol';
 import { visibleActivityEvents } from '../lib/activityVisibility';
 import { isNearBottom, shouldAutoScroll } from '../lib/autoScroll';
 import { renderMarkdown } from '../lib/markdown';
+import { parsePersonaSegments } from '../lib/personaSegments';
 import { TaijiLogo } from './TaijiLogo';
 import { ActivityTrace } from './ActivityTrace';
 import { ThinkingIndicator } from './ThinkingIndicator';
@@ -50,6 +51,22 @@ function assistantTitle(author?: string, modelLabel?: string): string {
   const base = author?.trim() || 'Taiji';
   if (!modelLabel?.trim() || base.includes(modelLabel)) return base;
   return `${base} (${modelLabel})`;
+}
+
+function splitAgentAndModel(author?: string, modelLabel?: string): { agent: string; model: string } {
+  const raw = (author || '').trim();
+  const parenStart = raw.indexOf(' (');
+  const parenEnd = raw.lastIndexOf(')');
+  if (parenStart > 0 && parenEnd > parenStart + 2) {
+    return {
+      agent: raw.slice(0, parenStart).trim(),
+      model: raw.slice(parenStart + 2, parenEnd).trim(),
+    };
+  }
+  return {
+    agent: raw || 'Taiji',
+    model: (modelLabel || '').trim(),
+  };
 }
 
 function MarkdownView({ text }: { text: string }) {
@@ -152,6 +169,22 @@ export function ChatFeed({
           const activity = visibleActivityEvents(turn.activity);
           const hasAssistantBody = Boolean(turn.assistant?.trim());
           const title = assistantTitle(turn.assistant_author_label, modelLabel);
+          const identity = splitAgentAndModel(turn.assistant_author_label, modelLabel);
+          const segments = hasAssistantBody ? parsePersonaSegments(turn.assistant) : [];
+          const metricsNode = (
+            <TurnMetricsRow
+              metrics={turn.metrics}
+              agentLabel={identity.agent}
+              modelLabel={identity.model}
+              onRedo={
+                onRedoTurn && turn.user
+                  ? () => onRedoTurn(turn.user)
+                  : undefined
+              }
+              onCopy={() => void copyText(turn.assistant)}
+              onBranch={onBranchTurn}
+            />
+          );
 
           return (
             <div key={idx} className="turn-pair">
@@ -181,25 +214,30 @@ export function ChatFeed({
                       />
                     ) : null}
                     {hasAssistantBody ? (
-                      <AssistantMessage
-                        title={title}
-                        footer={
-                          <TurnMetricsRow
-                            metrics={turn.metrics}
-                            onRedo={
-                              onRedoTurn && turn.user
-                                ? () => onRedoTurn(turn.user)
-                                : undefined
-                            }
-                            onCopy={() => void copyText(turn.assistant)}
-                            onBranch={onBranchTurn}
-                          />
-                        }
-                      >
-                        <MarkdownView text={turn.assistant} />
-                      </AssistantMessage>
+                      segments.length > 1 || (segments.length === 1 && segments[0].persona) ? (
+                        <div className="persona-stack">
+                          {segments.map((seg, sIdx) => (
+                            <AssistantMessage
+                              key={sIdx}
+                              title={seg.persona}
+                              footer={sIdx === segments.length - 1 ? metricsNode : undefined}
+                            >
+                              <MarkdownView text={seg.content} />
+                            </AssistantMessage>
+                          ))}
+                        </div>
+                      ) : (
+                        <AssistantMessage title="" footer={metricsNode}>
+                          <MarkdownView text={turn.assistant} />
+                        </AssistantMessage>
+                      )
                     ) : (
-                      <TurnMetricsRow metrics={turn.metrics} actionsDisabled />
+                      <TurnMetricsRow
+                        metrics={turn.metrics}
+                        agentLabel={identity.agent}
+                        modelLabel={identity.model}
+                        actionsDisabled
+                      />
                     )}
                   </div>
                 </div>
@@ -236,11 +274,29 @@ export function ChatFeed({
                     <pre className="thinking-pre">{inFlight.thinking_text}</pre>
                   </details>
                 ) : null}
-                {inFlight.answer_text?.trim() ? (
-                  <AssistantMessage title={assistantTitle('Taiji', modelLabel)} streaming>
-                    <MarkdownView text={inFlight.answer_text} />
-                  </AssistantMessage>
-                ) : null}
+                {inFlight.answer_text?.trim() ? (() => {
+                  const streamSegments = parsePersonaSegments(inFlight.answer_text);
+                  if (streamSegments.length > 1 || (streamSegments.length === 1 && streamSegments[0].persona)) {
+                    return (
+                      <div className="persona-stack">
+                        {streamSegments.map((seg, sIdx) => (
+                          <AssistantMessage
+                            key={sIdx}
+                            title={seg.persona}
+                            streaming={sIdx === streamSegments.length - 1}
+                          >
+                            <MarkdownView text={seg.content} />
+                          </AssistantMessage>
+                        ))}
+                      </div>
+                    );
+                  }
+                  return (
+                    <AssistantMessage title="" streaming>
+                      <MarkdownView text={inFlight.answer_text} />
+                    </AssistantMessage>
+                  );
+                })() : null}
               </div>
             </div>
           </div>

@@ -2,8 +2,10 @@
 
 #include <tuinator/widgets/display/markdown_view.hpp>
 
+#include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 /// MarkdownView sized for a vertical chat log (full content height, outer scroll).
 class AssistantMarkdown : public tuinator::Widget {
@@ -33,9 +35,22 @@ class AssistantMarkdown : public tuinator::Widget {
     int markdown_inner_width() const;
     void relayout_content();
     void refresh_measure_cache(int inner_width) const;
+    void sync_persona_views(const std::string& text);
     void paint_stream_glow(tuinator::PaintContext& ctx, const tuinator::Rect& inner, tuinator::Rgb bg) const;
 
+    struct PersonaView {
+        std::string persona;
+        std::string source;
+        std::unique_ptr<tuinator::MarkdownView> view;
+        int cached_height = 1;
+    };
+
+    tuinator::MarkdownViewOptions options_;
+    tuinator::MarkdownStyleSet styles_;
+    bool has_custom_styles_ = false;
     tuinator::MarkdownView view_;
+    std::string raw_source_;
+    std::vector<PersonaView> persona_views_;
     int wrap_width_hint_ = 0;
     mutable int cached_inner_width_ = 0;
     mutable int cached_height_ = 1;
