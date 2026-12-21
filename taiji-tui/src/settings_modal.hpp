@@ -275,18 +275,33 @@ class SettingsModal : public tuinator::Widget {
     void rebuild_rows();
     void localize_settings_row(Row& row);
     std::vector<Row> rows_for_category() const;
-    int nav_width() const { return 22; }
+    int nav_width() const { return 18; }
     int key_col_width() const { return 24; }
     int category_count() const { return static_cast<int>(Category::Count); }
-    int footer_sep_y(const PanelRect& panel) const { return panel.h - 3; }
+    int footer_sep_y(const PanelRect& panel) const { return panel.h - 4; }
+    int footer_help_y(const PanelRect& panel) const { return panel.h - 3; }
     int footer_y(const PanelRect& panel) const { return panel.h - 2; }
     int content_row_start_y() const { return 3; }
+    bool any_child_overlay_open() const {
+        return fuzzy_open_ || model_detail_open_ || qr_overlay_open_ || create_user_open_ || manage_user_open_;
+    }
+
+    struct NavItem {
+        bool is_category = true;
+        Category category = Category::General;
+        int section_row_index = -1;
+        std::string label;
+        bool is_last_child = false;
+    };
+    std::vector<NavItem> build_nav_items() const;
+    void move_nav_selection(int delta);
+    bool hit_nav_item(tuinator::Point local, NavItem& out) const;
+    bool hit_scope_toggle(tuinator::Point local) const;
     void set_category(Category cat);
     void activate_row(int row, int direction = 1);
     void cycle_row_value(int row, int direction);
     /// -1 when the click is on the left ◂, +1 on the value or the right ▸.
     int arrow_cycle_direction(tuinator::Point local, int row) const;
-    void begin_value_edit(int row);
     void commit_text_edit();
     void cancel_text_edit();
     bool row_is_interactive(int row) const;
@@ -297,6 +312,7 @@ class SettingsModal : public tuinator::Widget {
     int first_interactive_row() const;
     std::string category_title(Category cat, bool short_nav) const;
     std::string category_subtitle() const;
+    std::string enum_option_display_label(const Row& row, const std::string& raw) const;
     std::string row_value_text(const Row& row) const;
     bool row_bool_toggle_on(const Row& row) const;
     std::string row_hint_text(const Row& row) const;
@@ -307,10 +323,18 @@ class SettingsModal : public tuinator::Widget {
     std::string model_display_text(const std::string& model) const;
     std::string current_model_id() const;
     void toggle_scope();
-    enum class FuzzyPickerMode { Model, Provider, Theme };
+    enum class FuzzyPickerMode { Model, Provider, Theme, EnumOption };
 
     void open_model_fuzzy();
     void open_provider_fuzzy(bool project_scope);
+    void open_enum_fuzzy(int row);
+    bool enum_option_index_and_count(const Row& row, int& out_index, int& out_count) const;
+    bool numeric_at_min(const Row& row) const;
+    bool numeric_at_max(const Row& row) const;
+    void begin_keybind_record(int row);
+    void apply_keybind_record_key(const tuinator::KeyPress& key);
+    void clear_keybind_row(int row);
+    void begin_value_edit(int row, const std::string& initial_buffer = "", bool replace_buffer = false);
     void apply_draft_to_backend();
     void preview_theme_fuzzy_selection();
     void cycle_provider_row(int row, int direction);
@@ -354,12 +378,17 @@ class SettingsModal : public tuinator::Widget {
     bool open_ = false;
     Category category_ = Category::General;
     bool focus_nav_ = true;
+    int nav_selected_section_row_ = -1;
+    int nav_expanded_category_ = -1;
     int selected_row_ = 0;
     int content_scroll_ = 0;
     bool editing_text_ = false;
     int text_edit_row_ = -1;
     std::string text_edit_buffer_;
     std::string text_edit_target_;
+    std::string inline_error_;
+    bool recording_keybind_ = false;
+    std::string recording_keybind_target_;
     Draft draft_;
     std::vector<Row> rows_;
     std::vector<std::string> mcp_expanded_servers_;
@@ -371,6 +400,8 @@ class SettingsModal : public tuinator::Widget {
         std::string model;
         std::string line;
         std::string meta;
+        bool is_header = false;
+        bool is_active = false;
     };
     void apply_fuzzy_pick(const FuzzyEntry& pick);
     void sync_fuzzy_list_scroll(int max_visible_rows);
@@ -416,7 +447,7 @@ class SettingsModal : public tuinator::Widget {
     bool web_accounts_expanded_ = false;
     bool qr_overlay_open_ = false;
     bool create_user_open_ = false;
-    int create_user_field_ = 0; // 0: username, 1: password, 2: confirm, 3: role
+    int create_user_field_ = 0; // 0: username, 1: password, 2: confirm, 3: role, 4: Cancel, 5: Create
     std::string create_user_username_;
     std::string create_user_password_;
     std::string create_user_password_confirm_;
@@ -424,7 +455,7 @@ class SettingsModal : public tuinator::Widget {
     std::string create_user_error_;
     bool manage_user_open_ = false;
     bool manage_user_confirm_delete_ = false;
-    int manage_user_field_ = 0; // 0: username, 1: password (opt), 2: confirm, 3: role
+    int manage_user_field_ = 0; // 0: username, 1: password (opt), 2: confirm, 3: role, 4: Delete, 5: Cancel, 6: Save
     std::string manage_user_id_;
     std::string manage_user_orig_username_;
     std::string manage_user_username_;
@@ -435,6 +466,10 @@ class SettingsModal : public tuinator::Widget {
     bool fuzzy_open_ = false;
     FuzzyPickerMode fuzzy_picker_mode_ = FuzzyPickerMode::Model;
     std::string fuzzy_theme_revert_id_;
+    std::string fuzzy_title_;
+    int fuzzy_target_row_ = -1;
+    std::string fuzzy_target_enum_key_;
+    bool fuzzy_show_filter_ = false;
     bool fuzzy_provider_project_ = false;
     std::vector<FuzzyEntry> fuzzy_entries_;
     std::vector<int> fuzzy_filtered_;

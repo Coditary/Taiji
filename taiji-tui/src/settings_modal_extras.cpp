@@ -1,4 +1,5 @@
 #include "settings_modal.hpp"
+#include "settings_visual_tokens.hpp"
 #include "model_display.hpp"
 #include "skim_fuzzy.hpp"
 #include "ui_locale.hpp"
@@ -14,12 +15,14 @@
 SettingsModal::FuzzyOverlayLayout SettingsModal::fuzzy_overlay_layout(const PanelRect& panel) const {
     FuzzyOverlayLayout layout;
     layout.w = std::min(panel.w - 4, 72);
-    const int max_h = 22;
-    layout.h = std::min(max_h, panel.h - 4);
+    const int filter_rows = (fuzzy_show_filter_ || !fuzzy_query_.empty()) ? 2 : 0;
+    const int item_rows = std::max(1, std::min(10, static_cast<int>(fuzzy_filtered_.size())));
+    const int desired_h = std::max(7, item_rows + 4 + filter_rows);
+    layout.h = std::min(desired_h, panel.h - 4);
     layout.x = (panel.w - layout.w) / 2;
     layout.y = (panel.h - layout.h) / 2;
-    layout.list_y = layout.y + 4;
-    layout.max_rows = std::max(1, layout.h - 6);
+    layout.list_y = layout.y + 1 + filter_rows;
+    layout.max_rows = std::max(1, layout.h - 3 - filter_rows);
     return layout;
 }
 
@@ -403,6 +406,129 @@ void SettingsModal::cycle_skill_state(const std::string& name) {
 }
 
 void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::EnumOption) {
+        if (fuzzy_target_enum_key_ == "web_qr_mode") {
+            web_admin_.qr_mode = pick.model;
+            web_admin_.status_message.clear();
+            mark_dirty();
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "tool_expand_sections") {
+            if (pick.model == "parameters_only") {
+                draft_.tool_expand_show_parameters = true;
+                draft_.tool_expand_show_result = false;
+            } else if (pick.model == "response_only") {
+                draft_.tool_expand_show_parameters = false;
+                draft_.tool_expand_show_result = true;
+            } else if (pick.model == "none") {
+                draft_.tool_expand_show_parameters = false;
+                draft_.tool_expand_show_result = false;
+            } else {
+                draft_.tool_expand_show_parameters = true;
+                draft_.tool_expand_show_result = true;
+            }
+            note_dirty();
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "auto_compact_context_pct") {
+            draft_.auto_compact_context_pct = (pick.model == "off") ? 0 : std::atoi(pick.model.c_str());
+            note_dirty();
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "activity_spacing_lines") {
+            draft_.activity_spacing_lines = std::clamp(std::atoi(pick.model.c_str()), 0, 4);
+            note_dirty();
+            if (on_preview_) {
+                on_preview_(draft_);
+            }
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "message_spacing_lines") {
+            draft_.message_spacing_lines = std::clamp(std::atoi(pick.model.c_str()), 0, 4);
+            note_dirty();
+            if (on_preview_) {
+                on_preview_(draft_);
+            }
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "preset_combo") {
+            if (pick.model.rfind("template:", 0) == 0) {
+                const std::string id = pick.model.substr(9);
+                if (handle_ != 0) {
+                    std::vector<char> buf(id.begin(), id.end());
+                    buf.push_back('\0');
+                    taiji_template_apply(handle_, buf.data());
+                    reload_from_backend();
+                    note_dirty();
+                    return;
+                }
+                draft_.template_id = id;
+                draft_.preset.clear();
+            } else if (pick.model.rfind("preset:", 0) == 0) {
+                draft_.preset = pick.model.substr(7);
+                draft_.template_id.clear();
+                if (!draft_.preset.empty()) {
+                    draft_.presentation = draft_.preset;
+                }
+            } else if (pick.model.rfind("presentation:", 0) == 0) {
+                draft_.presentation = pick.model.substr(13);
+                draft_.preset.clear();
+                draft_.template_id.clear();
+            }
+            note_dirty();
+            return;
+        }
+        if (fuzzy_target_enum_key_ == "chain_of_thought") {
+            draft_.chain_of_thought = pick.model;
+            rebuild_rows();
+        } else if (fuzzy_target_enum_key_ == "stream_pacing") {
+            draft_.stream_pacing = pick.model;
+        } else if (fuzzy_target_enum_key_ == "turn_metrics_preset") {
+            draft_.turn_metrics_preset = pick.model;
+        } else if (fuzzy_target_enum_key_ == "ui_locale") {
+            draft_.ui_locale = pick.model;
+            draft_.tool_labels_locale = pick.model;
+            ui_set_locale(draft_.ui_locale);
+            refresh_translated_content();
+        } else if (fuzzy_target_enum_key_ == "ui_corners") {
+            draft_.ui_corners = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tool_call_density") {
+            draft_.tool_call_density = pick.model;
+        } else if (fuzzy_target_enum_key_ == "file_diff_layout") {
+            draft_.file_diff_layout = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tool_expand_args_format") {
+            draft_.tool_expand_args_format = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tool_expand_result_format") {
+            draft_.tool_expand_result_format = pick.model;
+        } else if (fuzzy_target_enum_key_ == "presentation") {
+            draft_.presentation = pick.model;
+        } else if (fuzzy_target_enum_key_ == "user_message_style") {
+            draft_.user_message_style = (pick.model == "chat") ? "messenger" : pick.model;
+        } else if (fuzzy_target_enum_key_ == "assistant_message_style") {
+            draft_.assistant_message_style = (pick.model == "chat") ? "messenger" : pick.model;
+        } else if (fuzzy_target_enum_key_ == "user_message_align") {
+            draft_.user_message_align = pick.model;
+        } else if (fuzzy_target_enum_key_ == "assistant_message_align") {
+            draft_.assistant_message_align = pick.model;
+        } else if (fuzzy_target_enum_key_ == "chat_width") {
+            draft_.chat_width = pick.model;
+        } else if (fuzzy_target_enum_key_ == "keybinding_style") {
+            draft_.keybinding_style = pick.model;
+        } else if (fuzzy_target_enum_key_ == "message_time_clock") {
+            draft_.message_time_clock = pick.model;
+        } else if (fuzzy_target_enum_key_ == "stt_driver") {
+            draft_.stt_driver = pick.model;
+        } else if (fuzzy_target_enum_key_ == "stt_language") {
+            draft_.stt_language = pick.model;
+        } else if (fuzzy_target_enum_key_ == "stt_quality") {
+            draft_.stt_quality = pick.model;
+        }
+        note_dirty();
+        if (on_preview_) {
+            on_preview_(draft_);
+        }
+        return;
+    }
     if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
         if (!pick.model.empty()) {
             draft_.ui_theme = pick.model;
@@ -502,6 +628,248 @@ void SettingsModal::open_provider_fuzzy(bool project_scope) {
             break;
         }
     }
+    sync_fuzzy_viewport_to_cursor();
+    fuzzy_show_filter_ = fuzzy_entries_.size() >= 6;
+    fuzzy_title_ = "Select Provider";
+    fuzzy_open_ = true;
+    mark_dirty();
+}
+
+bool SettingsModal::enum_option_index_and_count(const Row& row, int& out_index, int& out_count) const {
+    out_index = 0;
+    out_count = 0;
+    if (row.kind == Row::Kind::ProviderCycle) {
+        out_count = static_cast<int>(draft_.provider_options.size());
+        const std::string cur =
+            row.enum_key == "project_provider" ? draft_.project_default_provider : provider_display_id();
+        for (int i = 0; i < out_count; ++i) {
+            if (draft_.provider_options[static_cast<std::size_t>(i)] == cur) {
+                out_index = i;
+                break;
+            }
+        }
+        return out_count > 0;
+    }
+    if (row.kind == Row::Kind::Text && row.enum_key == "model") {
+        return false;
+    }
+    if (row.kind == Row::Kind::EnumCycle) {
+        out_count = static_cast<int>(row.enum_values.size());
+        if (out_count == 0) {
+            return false;
+        }
+        std::string cur;
+        if (row.enum_key == "web_qr_mode") {
+            cur = web_admin_.qr_mode == "admin_pair" ? "admin_pair" : "login";
+        } else if (row.enum_key == "chain_of_thought") {
+            cur = draft_.chain_of_thought;
+        } else if (row.enum_key == "stream_pacing") {
+            cur = draft_.stream_pacing;
+        } else if (row.enum_key == "turn_metrics_preset") {
+            cur = draft_.turn_metrics_preset;
+        } else if (row.enum_key == "ui_theme") {
+            cur = draft_.ui_theme;
+        } else if (row.enum_key == "ui_locale") {
+            cur = draft_.ui_locale;
+        } else if (row.enum_key == "ui_corners") {
+            cur = draft_.ui_corners;
+        } else if (row.enum_key == "tool_call_density") {
+            cur = draft_.tool_call_density;
+        } else if (row.enum_key == "file_diff_layout") {
+            cur = draft_.file_diff_layout;
+        } else if (row.enum_key == "tool_expand_sections") {
+            if (draft_.tool_expand_show_parameters && draft_.tool_expand_show_result) {
+                cur = "both";
+            } else if (draft_.tool_expand_show_parameters) {
+                cur = "parameters_only";
+            } else if (draft_.tool_expand_show_result) {
+                cur = "response_only";
+            } else {
+                cur = "none";
+            }
+        } else if (row.enum_key == "tool_expand_args_format") {
+            cur = draft_.tool_expand_args_format;
+        } else if (row.enum_key == "tool_expand_result_format") {
+            cur = draft_.tool_expand_result_format;
+        } else if (row.enum_key == "activity_spacing_lines") {
+            cur = std::to_string(draft_.activity_spacing_lines);
+        } else if (row.enum_key == "message_spacing_lines") {
+            cur = std::to_string(draft_.message_spacing_lines);
+        } else if (row.enum_key == "presentation") {
+            cur = draft_.presentation;
+        } else if (row.enum_key == "user_message_style") {
+            cur = draft_.user_message_style == "messenger" ? "chat" : draft_.user_message_style;
+        } else if (row.enum_key == "assistant_message_style") {
+            cur = draft_.assistant_message_style == "messenger" ? "chat" : draft_.assistant_message_style;
+        } else if (row.enum_key == "user_message_align") {
+            cur = draft_.user_message_align;
+        } else if (row.enum_key == "assistant_message_align") {
+            cur = draft_.assistant_message_align;
+        } else if (row.enum_key == "auto_compact_context_pct") {
+            cur = draft_.auto_compact_context_pct <= 0 ? "off" : std::to_string(draft_.auto_compact_context_pct);
+        } else if (row.enum_key == "chat_width") {
+            cur = draft_.chat_width;
+        } else if (row.enum_key == "keybinding_style") {
+            cur = draft_.keybinding_style;
+        } else if (row.enum_key == "message_time_clock") {
+            cur = draft_.message_time_clock;
+        } else if (row.enum_key == "stt_driver") {
+            cur = draft_.stt_driver;
+        } else if (row.enum_key == "stt_language") {
+            cur = draft_.stt_language;
+        } else if (row.enum_key == "stt_quality") {
+            cur = draft_.stt_quality;
+        }
+        for (int i = 0; i < out_count; ++i) {
+            if (row.enum_values[static_cast<std::size_t>(i)] == cur) {
+                out_index = i;
+                break;
+            }
+        }
+        return true;
+    }
+    if (row.kind == Row::Kind::PresetCombo) {
+        out_count = static_cast<int>(row.enum_values.size());
+        std::string cur;
+        if (!draft_.preset.empty()) {
+            cur = "preset:" + draft_.preset;
+        } else if (!draft_.template_id.empty()) {
+            cur = "template:" + draft_.template_id;
+        } else {
+            cur = "presentation:" + draft_.presentation;
+        }
+        for (int i = 0; i < out_count; ++i) {
+            if (row.enum_values[static_cast<std::size_t>(i)] == cur) {
+                out_index = i;
+                break;
+            }
+        }
+        return out_count > 0;
+    }
+    return false;
+}
+
+bool SettingsModal::numeric_at_min(const Row& row) const {
+    if (row.enum_key == "max_steps") return draft_.max_steps <= row.int_min;
+    if (row.enum_key == "max_tokens") return draft_.max_tokens <= 0;
+    if (row.enum_key == "context_window") return draft_.context_window <= row.int_min;
+    if (row.enum_key == "thought_max_chars") return draft_.thought_max_chars <= 0;
+    if (row.enum_key == "stt_sample_rate") return draft_.stt_sample_rate <= row.int_min;
+    if (row.enum_key == "stt_silence_level") return draft_.stt_silence_level <= 0.f;
+    if (row.enum_key == "temperature") return draft_.temperature <= 0.0;
+    return false;
+}
+
+bool SettingsModal::numeric_at_max(const Row& row) const {
+    if (row.enum_key == "max_steps") return draft_.max_steps >= row.int_max;
+    if (row.enum_key == "max_tokens") return draft_.max_tokens >= row.int_max;
+    if (row.enum_key == "context_window") return draft_.context_window >= row.int_max;
+    if (row.enum_key == "thought_max_chars") return draft_.thought_max_chars >= row.int_max;
+    if (row.enum_key == "stt_sample_rate") return draft_.stt_sample_rate >= row.int_max;
+    if (row.enum_key == "stt_silence_level") return draft_.stt_silence_level >= 1.f;
+    if (row.enum_key == "temperature") return draft_.temperature >= 2.0;
+    return false;
+}
+
+void SettingsModal::begin_keybind_record(int row) {
+    if (!row_is_interactive(row)) {
+        return;
+    }
+    recording_keybind_ = true;
+    recording_keybind_target_ = rows_[static_cast<std::size_t>(row)].enum_key;
+    inline_error_.clear();
+    mark_dirty();
+}
+
+void SettingsModal::apply_keybind_record_key(const tuinator::KeyPress& key) {
+    if (key.key == tuinator::Key::Escape) {
+        recording_keybind_ = false;
+        recording_keybind_target_.clear();
+        mark_dirty();
+        return;
+    }
+    std::string binding;
+    if (key.ctrl) binding += "Ctrl+";
+    if (key.alt) binding += "Alt+";
+    if (key.shift && key.character == 0) binding += "Shift+";
+    if (key.key == tuinator::Key::Enter) {
+        binding += "Enter";
+    } else if (key.key == tuinator::Key::Tab) {
+        binding += "Tab";
+    } else if (key.key == tuinator::Key::Backspace) {
+        binding += "Backspace";
+    } else if (key.character == ' ') {
+        binding += "Space";
+    } else if (key.character >= 33 && key.character < 127) {
+        char c = key.character;
+        if (key.ctrl && c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+        binding.push_back(c);
+    }
+    if (binding.empty()) {
+        return;
+    }
+    if (recording_keybind_target_ == "key_open_theme_picker") {
+        draft_.key_open_theme_picker = binding;
+    } else if (recording_keybind_target_ == "vim_escape_sequence") {
+        draft_.vim_escape_sequence = binding;
+    } else if (recording_keybind_target_ == "leader_key") {
+        draft_.leader_key = binding;
+    }
+    recording_keybind_ = false;
+    recording_keybind_target_.clear();
+    note_dirty();
+}
+
+void SettingsModal::clear_keybind_row(int row) {
+    if (!row_is_interactive(row)) {
+        return;
+    }
+    const std::string& key = rows_[static_cast<std::size_t>(row)].enum_key;
+    if (key == "key_open_theme_picker") {
+        draft_.key_open_theme_picker = "(unbound)";
+    } else if (key == "vim_escape_sequence") {
+        draft_.vim_escape_sequence = "(unbound)";
+    } else if (key == "leader_key") {
+        draft_.leader_key = "(unbound)";
+    }
+    note_dirty();
+}
+
+void SettingsModal::open_enum_fuzzy(int row) {
+    if (row < 0 || row >= static_cast<int>(rows_.size())) {
+        return;
+    }
+    const Row& r = rows_[static_cast<std::size_t>(row)];
+    if (r.enum_values.empty()) {
+        return;
+    }
+    fuzzy_picker_mode_ = FuzzyPickerMode::EnumOption;
+    fuzzy_target_row_ = row;
+    fuzzy_target_enum_key_ = r.enum_key;
+    fuzzy_title_ = "Select " + r.label;
+    fuzzy_entries_.clear();
+
+    int cur_idx = 0;
+    int total = 0;
+    enum_option_index_and_count(r, cur_idx, total);
+
+    for (int i = 0; i < static_cast<int>(r.enum_values.size()); ++i) {
+        const std::string& raw = r.enum_values[static_cast<std::size_t>(i)];
+        FuzzyEntry entry;
+        entry.model = raw;
+        entry.is_active = (i == cur_idx);
+        entry.line = enum_option_display_label(r, raw);
+        entry.meta = raw + " " + entry.line;
+        fuzzy_entries_.push_back(std::move(entry));
+    }
+
+    fuzzy_query_.clear();
+    fuzzy_list_scroll_ = 0;
+    fuzzy_show_filter_ = fuzzy_entries_.size() >= 6;
+    rebuild_fuzzy_filter();
+    fuzzy_cursor_ = std::clamp(cur_idx, 0, std::max(0, static_cast<int>(fuzzy_filtered_.size()) - 1));
     sync_fuzzy_viewport_to_cursor();
     fuzzy_open_ = true;
     mark_dirty();
@@ -660,9 +1028,12 @@ void SettingsModal::open_theme_fuzzy() {
         }
     }
     sync_fuzzy_viewport_to_cursor();
+    fuzzy_show_filter_ = fuzzy_entries_.size() >= 6;
+    fuzzy_title_ = "Select Provider";
     fuzzy_open_ = true;
     mark_dirty();
 }
+
 
 void SettingsModal::open_model_fuzzy() {
     fuzzy_picker_mode_ = FuzzyPickerMode::Model;
@@ -741,9 +1112,12 @@ void SettingsModal::open_model_fuzzy() {
         }
     }
     sync_fuzzy_viewport_to_cursor();
+    fuzzy_show_filter_ = fuzzy_entries_.size() >= 6;
+    fuzzy_title_ = "Select Provider";
     fuzzy_open_ = true;
     mark_dirty();
 }
+
 
 void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRect& panel) const {
     if (!fuzzy_open_) {
@@ -754,44 +1128,83 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
     const int h = layout.h;
     const int x = layout.x;
     const int y = layout.y;
-    const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style border = theme.muted;
-    border.foreground_rgb = ui_border_chrome();
-    tuinator::Style bg = ui_overlay_panel_style();
+    const settings_ui::Palette pal = settings_ui::palette(false);
+
+    tuinator::Style bg;
+    bg.background_rgb = pal.bg_panel;
+    bg.foreground_rgb = pal.text_primary;
+    tuinator::Style border;
+    border.foreground_rgb = pal.border_default;
+    border.background_rgb = pal.bg_panel;
+
     clipped.fill_rect({x, y, w, h}, ' ', bg);
-    clipped.draw_box({x, y, w, h}, border, theme.glyphs);
-    tuinator::Style title = theme.heading;
+    // Rounded border: ╭─ ... ─╮ │ ╰─ ... ─╯
+    clipped.draw_text({x, y}, "╭", border);
+    clipped.draw_text({x + w - 1, y}, "╮", border);
+    clipped.draw_text({x, y + h - 1}, "╰", border);
+    clipped.draw_text({x + w - 1, y + h - 1}, "╯", border);
+    for (int cx = x + 1; cx < x + w - 1; ++cx) {
+        clipped.draw_text({cx, y}, "─", border);
+        clipped.draw_text({cx, y + h - 1}, "─", border);
+    }
+    for (int cy = y + 1; cy < y + h - 1; ++cy) {
+        clipped.draw_text({x, cy}, "│", border);
+        clipped.draw_text({x + w - 1, cy}, "│", border);
+    }
+
+    tuinator::Style title;
+    title.foreground_rgb = pal.text_primary;
+    title.background_rgb = pal.bg_panel;
     title.bold = true;
-    std::string title_text = " Select Model ";
+    std::string title_text = " " + (fuzzy_title_.empty() ? std::string("Select") : fuzzy_title_) + " ";
     if (fuzzy_picker_mode_ == FuzzyPickerMode::Provider) {
         title_text = " Select Provider ";
     } else if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
         title_text = " Select Color Theme ";
     } else if (fuzzy_picker_mode_ == FuzzyPickerMode::Model) {
-        title_text = " Model · " + provider_display_label() + " ";
+        title_text = " Select Model · " + provider_display_label() + " ";
     }
-    if (static_cast<int>(title_text.size()) > w - 4) {
-        title_text = title_text.substr(0, static_cast<std::size_t>(w - 4));
+    if (tuinator::text_display_width(title_text) > w - 12) {
+        title_text = title_text.substr(0, static_cast<std::size_t>(std::max(1, w - 12)));
     }
     clipped.draw_text({x + 2, y}, title_text, title);
-    const std::string query_line = "> " + fuzzy_query_ + "_";
-    clipped.draw_text({x + 2, y + 2}, query_line.substr(0, static_cast<std::size_t>(w - 4)), theme.label);
+
+    const std::string count_txt =
+        " " + std::to_string(fuzzy_filtered_.empty() ? 0 : (fuzzy_cursor_ + 1)) + "/" +
+        std::to_string(fuzzy_entries_.size()) + " ";
+    tuinator::Style cnt_style;
+    cnt_style.foreground_rgb = pal.text_muted;
+    cnt_style.background_rgb = pal.bg_panel;
+    clipped.draw_text({x + w - 2 - tuinator::text_display_width(count_txt), y}, count_txt, cnt_style);
+
+    const bool show_filter = fuzzy_show_filter_ || !fuzzy_query_.empty();
+    if (show_filter) {
+        tuinator::Style well;
+        well.background_rgb = pal.bg_well;
+        well.foreground_rgb = pal.text_primary;
+        clipped.fill_rect({x + 1, y + 1, w - 2, 1}, ' ', well);
+        tuinator::Style prompt;
+        prompt.foreground_rgb = pal.accent_primary;
+        prompt.background_rgb = pal.bg_well;
+        clipped.draw_text({x + 2, y + 1}, "› ", prompt);
+        clipped.draw_text({x + 4, y + 1}, fuzzy_query_ + "█", well);
+        clipped.draw_text({x, y + 2}, "├", border);
+        clipped.draw_text({x + w - 1, y + 2}, "┤", border);
+        for (int cx = x + 1; cx < x + w - 1; ++cx) {
+            clipped.draw_text({cx, y + 2}, "─", border);
+        }
+    }
+
     const int list_y = layout.list_y;
     const int max_rows = layout.max_rows;
+    const bool need_scrollbar = static_cast<int>(fuzzy_filtered_.size()) > max_rows;
+    const int inner_w = w - 2 - (need_scrollbar ? 1 : 0);
+
     if (fuzzy_filtered_.empty()) {
-        tuinator::Style empty_style = theme.label;
-        empty_style.dim = true;
-        const char* msg = " (no matches)";
-        if (fuzzy_entries_.empty()) {
-            if (fuzzy_picker_mode_ == FuzzyPickerMode::Provider) {
-                msg = " (no providers — run: taiji providers refresh)";
-            } else if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
-                msg = " (no themes — run: taiji theme init)";
-            } else {
-                msg = " (no models)";
-            }
-        }
-        clipped.draw_text({x + 2, list_y}, msg, empty_style);
+        tuinator::Style empty_style;
+        empty_style.foreground_rgb = pal.text_muted;
+        empty_style.background_rgb = pal.bg_panel;
+        clipped.draw_text({x + 3, list_y}, "(no matches)", empty_style);
     }
     for (int row = 0; row < max_rows; ++row) {
         const int idx = fuzzy_list_scroll_ + row;
@@ -799,24 +1212,71 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
             break;
         }
         const FuzzyEntry& entry = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[idx])];
-        tuinator::Style line_style = theme.label;
-        if (idx == fuzzy_cursor_) {
-            line_style = ui_list_selection_style(true);
+        const bool is_cur = (idx == fuzzy_cursor_);
+        const tuinator::Rgb row_bg = is_cur ? pal.bg_row_focus : pal.bg_panel;
+        if (is_cur) {
+            tuinator::Style fill;
+            fill.background_rgb = row_bg;
+            clipped.fill_rect({x + 1, list_y + row, inner_w, 1}, ' ', fill);
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = row_bg;
+            clipped.draw_text({x + 1, list_y + row}, "▎", bar);
         }
-        std::string prefix = idx == fuzzy_cursor_ ? "> " : "  ";
-        std::string line = prefix + entry.line;
-        if (static_cast<int>(line.size()) > w - 4) {
-            line = line.substr(0, static_cast<std::size_t>(w - 5)) + "…";
+        tuinator::Style dot;
+        dot.foreground_rgb = entry.is_active ? pal.semantic_on : pal.text_muted;
+        dot.background_rgb = row_bg;
+        clipped.draw_text({x + 3, list_y + row}, entry.is_active ? "● " : "○ ", dot);
+
+        tuinator::Style line_style;
+        line_style.foreground_rgb = is_cur ? pal.text_primary : (entry.is_active ? pal.text_primary : pal.text_label);
+        line_style.background_rgb = row_bg;
+        const std::string active_tag = entry.is_active ? "(active)" : "";
+        const int tag_w = active_tag.empty() ? 0 : tuinator::text_display_width(active_tag) + 2;
+        const int text_budget = std::max(1, inner_w - 5 - tag_w);
+        std::string line = entry.line;
+        if (tuinator::text_display_width(line) > text_budget) {
+            const std::size_t b = tuinator::text_byte_length_for_width(line, std::max(1, text_budget - 1));
+            line = line.substr(0, b) + "…";
         }
-        clipped.draw_text({x + 2, list_y + row}, line, line_style);
+        clipped.draw_text({x + 5, list_y + row}, line, line_style);
+        if (!active_tag.empty()) {
+            tuinator::Style tag_style;
+            tag_style.foreground_rgb = pal.text_muted;
+            tag_style.background_rgb = row_bg;
+            clipped.draw_text({x + 1 + inner_w - tuinator::text_display_width(active_tag) - 1, list_y + row},
+                              active_tag, tag_style);
+        }
     }
-    if (static_cast<int>(fuzzy_filtered_.size()) > max_rows) {
-        tuinator::Style scroll_hint = theme.label;
-        scroll_hint.dim = true;
-        const std::string hint = std::to_string(fuzzy_cursor_ + 1) + "/" +
-                                 std::to_string(fuzzy_filtered_.size()) + "  ↑↓";
-        clipped.draw_text({x + w - static_cast<int>(hint.size()) - 2, y + h - 2}, hint, scroll_hint);
+
+    if (need_scrollbar && max_rows > 0) {
+        const int total = static_cast<int>(fuzzy_filtered_.size());
+        const int thumb_h = std::max(1, max_rows * max_rows / total);
+        const int max_scroll = std::max(1, total - max_rows);
+        const int thumb_pos = (max_rows - thumb_h) * fuzzy_list_scroll_ / max_scroll;
+        tuinator::Style track;
+        track.foreground_rgb = pal.border_dim;
+        track.background_rgb = pal.bg_panel;
+        tuinator::Style thumb;
+        thumb.foreground_rgb = pal.text_muted;
+        thumb.background_rgb = pal.bg_panel;
+        for (int r = 0; r < max_rows; ++r) {
+            const bool is_thumb = (r >= thumb_pos && r < thumb_pos + thumb_h);
+            clipped.draw_text({x + w - 2, list_y + r}, is_thumb ? "█" : "│", is_thumb ? thumb : track);
+        }
     }
+
+    const int sep_y = y + h - 2;
+    clipped.draw_text({x, sep_y}, "├", border);
+    clipped.draw_text({x + w - 1, sep_y}, "┤", border);
+    for (int cx = x + 1; cx < x + w - 1; ++cx) {
+        clipped.draw_text({cx, sep_y}, "─", border);
+    }
+    tuinator::Style hint;
+    hint.foreground_rgb = pal.text_muted;
+    hint.background_rgb = pal.bg_panel;
+    clipped.draw_text({x + 2, y + h - 1},
+                      " Type to filter · ↑/↓ move · Enter select · Esc cancel ", hint);
 }
 
 bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
@@ -901,20 +1361,28 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Up) {
+        if (key->key == tuinator::Key::Up || (key->ctrl && (key->character == 'p' || key->character == 'P'))) {
             fuzzy_cursor_ = std::max(0, fuzzy_cursor_ - 1);
             sync_fuzzy_list_scroll(fuzzy_visible_rows);
             preview_theme_fuzzy_selection();
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Down) {
+        if (key->key == tuinator::Key::Down || (key->ctrl && (key->character == 'n' || key->character == 'N'))) {
             if (!fuzzy_filtered_.empty()) {
                 fuzzy_cursor_ = std::min(static_cast<int>(fuzzy_filtered_.size()) - 1, fuzzy_cursor_ + 1);
                 sync_fuzzy_list_scroll(fuzzy_visible_rows);
                 preview_theme_fuzzy_selection();
                 mark_dirty();
             }
+            return true;
+        }
+        if (key->ctrl && (key->character == 'u' || key->character == 'U')) {
+            fuzzy_query_.clear();
+            rebuild_fuzzy_filter();
+            fuzzy_cursor_ = 0;
+            fuzzy_list_scroll_ = 0;
+            mark_dirty();
             return true;
         }
         if (key->key == tuinator::Key::PageUp) {
@@ -1663,9 +2131,17 @@ std::string clip_dialog_text(const std::string& text, int max_cols) {
 }
 
 std::string format_dialog_input_value(const std::string& raw, bool masked, bool focused, int inner_w) {
-    std::string shown = masked ? std::string(utf8_codepoint_count(raw), '*') : raw;
+    std::string shown;
+    if (masked) {
+        const std::size_t n = utf8_codepoint_count(raw);
+        for (std::size_t i = 0; i < n; ++i) {
+            shown += "\xE2\x80\xA2"; // U+2022 •
+        }
+    } else {
+        shown = raw;
+    }
     if (focused) {
-        shown.push_back('|');
+        shown += "█";
     }
     if (inner_w <= 0) {
         return {};
@@ -1754,86 +2230,54 @@ void SettingsModal::paint_create_user_overlay(tuinator::Canvas& canvas) const {
         return;
     }
     const CreateUserDialogBox box = create_user_dialog_box(bounds_);
-    const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style bg = ui_overlay_panel_style();
-    tuinator::Style border = theme.muted;
-    border.foreground_rgb = ui_accent();
-    border.bold = true;
+    const settings_ui::Palette pal = settings_ui::palette(false);
+    tuinator::Style bg;
+    bg.background_rgb = pal.bg_panel;
+    bg.foreground_rgb = pal.text_primary;
+    tuinator::Style border;
+    border.foreground_rgb = pal.border_default;
+    border.background_rgb = pal.bg_panel;
 
     canvas.fill_rect({box.x, box.y, box.w, box.h}, ' ', bg);
-    canvas.draw_box({box.x, box.y, box.w, box.h}, border, theme.glyphs);
+    canvas.draw_box({box.x, box.y, box.w, box.h}, border, ui_app_theme().glyphs);
 
     const std::string title =
         " " + create_user_tr(ui_tr("settings", "create_user_dialog.title"), "Create account") + " ";
-    tuinator::Style title_style = theme.heading;
+    tuinator::Style title_style;
+    title_style.foreground_rgb = pal.text_primary;
+    title_style.background_rgb = pal.bg_panel;
     title_style.bold = true;
-    title_style.background_rgb = bg.background_rgb;
     canvas.draw_text({box.x + 2, box.y}, clip_dialog_text(title, box.w - 4), title_style);
-
-    if (manage_user_confirm_delete_) {
-        const std::string prompt =
-            create_user_tr(ui_tr("settings", "manage_user_dialog.confirm_delete_prompt"),
-                           "Delete this account? This cannot be undone.");
-        const std::string acct = manage_user_orig_username_;
-        tuinator::Style warn_style = theme.heading;
-        warn_style.bold = true;
-        warn_style.foreground_rgb = tuinator::Rgb{235, 96, 102};
-        warn_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.y + 3}, clip_dialog_text(acct, box.w - 4), warn_style);
-
-        tuinator::Style msg_style = theme.label;
-        msg_style.foreground_rgb = ui_text();
-        msg_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.y + 5}, clip_dialog_text(prompt, box.w - 4), msg_style);
-
-        const std::string delete_txt =
-            " " + create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete") + " ";
-        const std::string cancel_txt =
-            " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-        tuinator::Style delete_style = theme.label;
-        delete_style.bold = true;
-        delete_style.background_rgb = tuinator::Rgb{208, 62, 68};
-        delete_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
-        tuinator::Style cancel_style = theme.label;
-        cancel_style.background_rgb = ui_list_active_bg();
-        cancel_style.foreground_rgb = ui_text();
-
-        const int by = box.y + 8;
-        int bx = box.x + 2;
-        canvas.draw_text({bx, by}, delete_txt, delete_style);
-        bx += tuinator::text_display_width(delete_txt) + 2;
-        canvas.draw_text({bx, by}, cancel_txt, cancel_style);
-
-        const std::string hint =
-            create_user_tr(ui_tr("settings", "manage_user_dialog.confirm_delete_hint"),
-                           "Enter: delete · Esc: cancel");
-        tuinator::Style hint_style = theme.muted;
-        hint_style.dim = true;
-        hint_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.hint_y}, clip_dialog_text(hint, box.w - 4), hint_style);
-        return;
-    }
 
     auto draw_field = [&](int idx, int y, const std::string& label, const std::string& raw, bool masked) {
         const bool focused = (create_user_field_ == idx);
-        tuinator::Style lbl_style = theme.label;
-        lbl_style.foreground_rgb = focused ? ui_text() : ui_secondary_text();
-        lbl_style.background_rgb = bg.background_rgb;
+        tuinator::Style lbl_style;
+        lbl_style.foreground_rgb = focused ? pal.text_primary : pal.text_label;
+        lbl_style.background_rgb = pal.bg_panel;
         if (focused) {
-            lbl_style.bold = true;
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_panel;
+            canvas.draw_text({box.x + 1, y}, "▎", bar);
         }
-        const std::string prefix = focused ? "▸ " : "  ";
-        canvas.draw_text({box.x + 2, y}, clip_dialog_text(prefix + label, box.label_w - 1), lbl_style);
+        canvas.draw_text({box.x + 3, y}, clip_dialog_text(label, box.label_w - 2), lbl_style);
 
-        tuinator::Style input_style = theme.label;
-        input_style.foreground_rgb = ui_text();
-        input_style.background_rgb = focused ? ui_list_active_bg() : tuinator::Rgb{30, 34, 42};
+        tuinator::Style well;
+        well.foreground_rgb = pal.text_primary;
+        well.background_rgb = pal.bg_well;
         const int inner_w = std::max(4, box.field_w - 2);
         const std::string val = format_dialog_input_value(raw, masked, focused, inner_w);
         std::string padded = val;
         const int pad_cols = std::max(0, inner_w - tuinator::text_display_width(val));
         padded.append(static_cast<std::size_t>(pad_cols), ' ');
-        canvas.draw_text({box.field_x, y}, " " + padded + " ", input_style);
+        canvas.fill_rect({box.field_x, y, box.field_w, 1}, ' ', well);
+        if (focused) {
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_well;
+            canvas.draw_text({box.field_x, y}, "▎", bar);
+        }
+        canvas.draw_text({box.field_x + 2, y}, padded, well);
     };
 
     draw_field(0, box.username_y,
@@ -1849,58 +2293,76 @@ void SettingsModal::paint_create_user_overlay(tuinator::Canvas& canvas) const {
     // Role selector row (field 3)
     {
         const bool focused = (create_user_field_ == 3);
-        tuinator::Style lbl_style = theme.label;
-        lbl_style.foreground_rgb = focused ? ui_text() : ui_secondary_text();
-        lbl_style.background_rgb = bg.background_rgb;
+        tuinator::Style lbl_style;
+        lbl_style.foreground_rgb = focused ? pal.text_primary : pal.text_label;
+        lbl_style.background_rgb = pal.bg_panel;
         if (focused) {
-            lbl_style.bold = true;
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_panel;
+            canvas.draw_text({box.x + 1, box.role_y}, "▎", bar);
         }
-        const std::string role_lbl =
-            (focused ? "▸ " : "  ") + create_user_tr(ui_tr("settings", "create_user_dialog.role"), "Role");
-        canvas.draw_text({box.x + 2, box.role_y}, clip_dialog_text(role_lbl, box.label_w - 1), lbl_style);
+        canvas.draw_text({box.x + 3, box.role_y},
+                         clip_dialog_text(create_user_tr(ui_tr("settings", "create_user_dialog.role"), "Role"),
+                                          box.label_w - 2),
+                         lbl_style);
 
         const std::string role_val =
             (create_user_role_ == "admin")
                 ? create_user_tr(ui_tr("settings", "create_user_dialog.role_admin"), "Admin")
                 : create_user_tr(ui_tr("settings", "create_user_dialog.role_user"), "Chats only");
-        tuinator::Style val_style = focused ? theme.accent : theme.label;
-        val_style.background_rgb = focused ? ui_list_active_bg() : bg.background_rgb;
+        tuinator::Style val_style;
+        val_style.foreground_rgb = pal.text_primary;
+        val_style.background_rgb = focused ? pal.bg_row_focus : pal.bg_panel;
+        tuinator::Style chev;
+        chev.foreground_rgb = focused ? pal.accent_primary : pal.text_muted;
+        chev.background_rgb = val_style.background_rgb;
         if (focused) {
-            val_style.bold = true;
+            canvas.draw_text({box.field_x, box.role_y}, "‹ ", chev);
+            canvas.draw_text({box.field_x + 2, box.role_y}, role_val, val_style);
+            canvas.draw_text({box.field_x + 2 + tuinator::text_display_width(role_val), box.role_y}, " ›", chev);
+        } else {
+            canvas.draw_text({box.field_x + 2, box.role_y}, role_val, val_style);
         }
-        canvas.draw_text({box.field_x, box.role_y}, clip_dialog_text("◂ " + role_val + " ▸", box.field_w), val_style);
     }
 
     if (!create_user_error_.empty() && box.error_y < box.hint_y) {
-        tuinator::Style err_style = theme.accent;
-        err_style.bold = true;
-        err_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.error_y}, clip_dialog_text("! " + create_user_error_, box.w - 4), err_style);
+        tuinator::Style err_style;
+        err_style.foreground_rgb = pal.semantic_danger_fill;
+        err_style.background_rgb = pal.bg_panel;
+        canvas.draw_text({box.x + 3, box.error_y}, clip_dialog_text("! " + create_user_error_, box.w - 6), err_style);
     }
 
+    // Spatial footer buttons: right-aligned Cancel + Create (fields 4 & 5)
     if (box.buttons_y < box.hint_y) {
-        const std::string submit_txt =
-            " " + create_user_tr(ui_tr("settings", "create_user_dialog.submit"), "Create") + " ";
-        const std::string cancel_txt =
-            " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-        tuinator::Style submit_style = theme.accent;
-        submit_style.bold = true;
-        submit_style.background_rgb = ui_accent();
-        submit_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
-        tuinator::Style cancel_style = theme.label;
-        cancel_style.background_rgb = ui_list_active_bg();
-        cancel_style.foreground_rgb = ui_text();
-        canvas.draw_text({box.field_x, box.buttons_y}, submit_txt, submit_style);
-        canvas.draw_text({box.field_x + tuinator::text_display_width(submit_txt) + 2, box.buttons_y}, cancel_txt,
-                         cancel_style);
+        const std::string submit_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.submit"), "Create");
+        const std::string cancel_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel");
+        const int submit_w = settings_ui::pill_width(submit_lbl);
+        const int cancel_w = settings_ui::pill_width(cancel_lbl);
+        const int submit_x = box.x + box.w - 2 - submit_w;
+        const int cancel_x = submit_x - 2 - cancel_w;
+
+        const bool cancel_focus = (create_user_field_ == 4);
+        const bool submit_focus = (create_user_field_ == 5);
+        settings_ui::draw_pill(canvas, cancel_x, box.buttons_y, cancel_lbl,
+                               cancel_focus ? pal.text_primary : pal.bg_chip,
+                               cancel_focus ? pal.accent_on_fill : pal.text_label, pal.bg_panel, cancel_focus);
+        settings_ui::draw_pill(canvas, submit_x, box.buttons_y, submit_lbl,
+                               submit_focus ? pal.accent_primary : pal.bg_chip,
+                               submit_focus ? pal.accent_on_fill : pal.accent_primary_tint, pal.bg_panel, submit_focus);
     }
 
+    for (int cx = box.x + 1; cx < box.x + box.w - 1; ++cx) {
+        canvas.draw_text({cx, box.hint_y - 1}, "─", border);
+    }
+    canvas.draw_text({box.x, box.hint_y - 1}, "├", border);
+    canvas.draw_text({box.x + box.w - 1, box.hint_y - 1}, "┤", border);
     const std::string hint =
         create_user_tr(ui_tr("settings", "create_user_dialog.hint"),
-                       "Tab/↑↓: field · ←/→: role · Enter: next/create · Esc: cancel");
-    tuinator::Style hint_style = theme.muted;
-    hint_style.dim = true;
-    hint_style.background_rgb = bg.background_rgb;
+                       "Tab/↑↓ field · ←/→ role/button · Enter confirm · Esc cancel");
+    tuinator::Style hint_style;
+    hint_style.foreground_rgb = pal.text_muted;
+    hint_style.background_rgb = pal.bg_panel;
     canvas.draw_text({box.x + 2, box.hint_y}, clip_dialog_text(hint, box.w - 4), hint_style);
 }
 
@@ -1913,23 +2375,52 @@ bool SettingsModal::handle_create_user_overlay_event(const tuinator::Event& even
             close_create_user_overlay();
             return true;
         }
-        if (key->key == tuinator::Key::Tab) {
-            create_user_field_ = (create_user_field_ + (key->shift ? 3 : 1)) % 4;
+        if (key->key == tuinator::Key::Tab || key->key == tuinator::Key::BackTab) {
+            const bool back = (key->key == tuinator::Key::BackTab) || key->shift;
+            if (back) {
+                create_user_field_ = (create_user_field_ == 0) ? 5 : (create_user_field_ - 1);
+            } else if (create_user_field_ == 3) {
+                create_user_field_ = 5; // default button = Create (5)
+            } else {
+                create_user_field_ = (create_user_field_ + 1) % 6;
+            }
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Up) {
-            create_user_field_ = (create_user_field_ + 3) % 4;
+        const bool is_vim_up = (key->ctrl && (key->character == 'k' || key->character == 'p')) ||
+                               (create_user_field_ >= 3 && !key->ctrl && !key->alt && key->character == 'k');
+        const bool is_vim_down = (key->ctrl && (key->character == 'j' || key->character == 'n')) ||
+                                 (create_user_field_ >= 3 && !key->ctrl && !key->alt && key->character == 'j');
+        if (key->key == tuinator::Key::Up || is_vim_up) {
+            create_user_field_ = (create_user_field_ >= 4) ? 3 : ((create_user_field_ + 3) % 4);
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Down) {
-            create_user_field_ = (create_user_field_ + 1) % 4;
+        if (key->key == tuinator::Key::Down || is_vim_down) {
+            create_user_field_ = (create_user_field_ == 3) ? 5 : ((create_user_field_ >= 4) ? 0 : create_user_field_ + 1);
             mark_dirty();
+            return true;
+        }
+        if (create_user_field_ >= 4) {
+            if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Right ||
+                (!key->ctrl && !key->alt && (key->character == 'h' || key->character == 'l'))) {
+                create_user_field_ = (create_user_field_ == 4) ? 5 : 4;
+                mark_dirty();
+                return true;
+            }
+            if (key->key == tuinator::Key::Enter || key->character == ' ') {
+                if (create_user_field_ == 4) {
+                    close_create_user_overlay();
+                } else {
+                    submit_create_user_overlay();
+                }
+                return true;
+            }
             return true;
         }
         if (create_user_field_ == 3) {
-            if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Right || key->character == ' ') {
+            if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Right || key->character == ' ' ||
+                (!key->ctrl && !key->alt && (key->character == 'h' || key->character == 'l'))) {
                 create_user_role_ = (create_user_role_ == "admin") ? "user" : "admin";
                 mark_dirty();
                 return true;
@@ -2028,14 +2519,13 @@ bool SettingsModal::handle_create_user_overlay_event(const tuinator::Event& even
                 create_user_role_ = (create_user_role_ == "admin") ? "user" : "admin";
             }
         } else if (my == box.buttons_y) {
-            const std::string submit_txt =
-                " " + create_user_tr(ui_tr("settings", "create_user_dialog.submit"), "Create") + " ";
-            const std::string cancel_txt =
-                " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-            const int submit_w = tuinator::text_display_width(submit_txt);
-            const int cancel_x = box.field_x + submit_w + 2;
-            const int cancel_w = tuinator::text_display_width(cancel_txt);
-            if (mx >= box.field_x && mx < box.field_x + submit_w) {
+            const std::string submit_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.submit"), "Create");
+            const std::string cancel_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel");
+            const int submit_w = settings_ui::pill_width(submit_lbl);
+            const int cancel_w = settings_ui::pill_width(cancel_lbl);
+            const int submit_x = box.x + box.w - 2 - submit_w;
+            const int cancel_x = submit_x - 2 - cancel_w;
+            if (mx >= submit_x && mx < submit_x + submit_w) {
                 submit_create_user_overlay();
                 return true;
             }
@@ -2179,166 +2669,160 @@ void SettingsModal::paint_manage_user_overlay(tuinator::Canvas& canvas) const {
         return;
     }
     const CreateUserDialogBox box = create_user_dialog_box(bounds_);
-    const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style bg = ui_overlay_panel_style();
-    tuinator::Style border = theme.muted;
-    border.foreground_rgb = ui_accent();
-    border.bold = true;
+    const settings_ui::Palette pal = settings_ui::palette(false);
+    tuinator::Style bg;
+    bg.background_rgb = pal.bg_panel;
+    bg.foreground_rgb = pal.text_primary;
+    tuinator::Style border;
+    border.foreground_rgb = pal.border_default;
+    border.background_rgb = pal.bg_panel;
 
     canvas.fill_rect({box.x, box.y, box.w, box.h}, ' ', bg);
-    canvas.draw_box({box.x, box.y, box.w, box.h}, border, theme.glyphs);
+    canvas.draw_box({box.x, box.y, box.w, box.h}, border, ui_app_theme().glyphs);
 
     const std::string title =
         " " + create_user_tr(ui_tr("settings", "manage_user_dialog.title"), "Manage account") +
         " · " + manage_user_orig_username_ + " ";
-    tuinator::Style title_style = theme.heading;
+    tuinator::Style title_style;
+    title_style.foreground_rgb = pal.text_primary;
+    title_style.background_rgb = pal.bg_panel;
     title_style.bold = true;
-    title_style.background_rgb = bg.background_rgb;
     canvas.draw_text({box.x + 2, box.y}, clip_dialog_text(title, box.w - 4), title_style);
 
-    if (manage_user_confirm_delete_) {
-        const std::string prompt =
-            create_user_tr(ui_tr("settings", "manage_user_dialog.confirm_delete_prompt"),
-                           "Delete this account? This cannot be undone.");
-        const std::string acct = manage_user_orig_username_;
-        tuinator::Style warn_style = theme.heading;
-        warn_style.bold = true;
-        warn_style.foreground_rgb = tuinator::Rgb{235, 96, 102};
-        warn_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.y + 3}, clip_dialog_text(acct, box.w - 4), warn_style);
-
-        tuinator::Style msg_style = theme.label;
-        msg_style.foreground_rgb = ui_text();
-        msg_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.y + 5}, clip_dialog_text(prompt, box.w - 4), msg_style);
-
-        const std::string delete_txt =
-            " " + create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete") + " ";
-        const std::string cancel_txt =
-            " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-        tuinator::Style delete_style = theme.label;
-        delete_style.bold = true;
-        delete_style.background_rgb = tuinator::Rgb{208, 62, 68};
-        delete_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
-        tuinator::Style cancel_style = theme.label;
-        cancel_style.background_rgb = ui_list_active_bg();
-        cancel_style.foreground_rgb = ui_text();
-
-        const int by = box.y + 8;
-        int bx = box.x + 2;
-        canvas.draw_text({bx, by}, delete_txt, delete_style);
-        bx += tuinator::text_display_width(delete_txt) + 2;
-        canvas.draw_text({bx, by}, cancel_txt, cancel_style);
-
-        const std::string hint =
-            create_user_tr(ui_tr("settings", "manage_user_dialog.confirm_delete_hint"),
-                           "Enter: delete · Esc: cancel");
-        tuinator::Style hint_style = theme.muted;
-        hint_style.dim = true;
-        hint_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.hint_y}, clip_dialog_text(hint, box.w - 4), hint_style);
-        return;
-    }
-
-    auto draw_field = [&](int idx, int y, const std::string& label, const std::string& raw, bool masked) {
+    auto draw_field = [&](int idx, int y, const std::string& label, const std::string& raw, bool masked,
+                          const char* placeholder = "") {
         const bool focused = (manage_user_field_ == idx);
-        tuinator::Style lbl_style = theme.label;
-        lbl_style.foreground_rgb = focused ? ui_text() : ui_secondary_text();
-        lbl_style.background_rgb = bg.background_rgb;
+        tuinator::Style lbl_style;
+        lbl_style.foreground_rgb = focused ? pal.text_primary : pal.text_label;
+        lbl_style.background_rgb = pal.bg_panel;
         if (focused) {
-            lbl_style.bold = true;
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_panel;
+            canvas.draw_text({box.x + 1, y}, "▎", bar);
         }
-        const std::string prefix = focused ? "▸ " : "  ";
-        canvas.draw_text({box.x + 2, y}, clip_dialog_text(prefix + label, box.label_w - 1), lbl_style);
+        canvas.draw_text({box.x + 3, y}, clip_dialog_text(label, box.label_w - 2), lbl_style);
 
-        tuinator::Style input_style = theme.label;
-        input_style.foreground_rgb = ui_text();
-        input_style.background_rgb = focused ? ui_list_active_bg() : tuinator::Rgb{30, 34, 42};
+        tuinator::Style well;
+        well.background_rgb = pal.bg_well;
+        well.foreground_rgb = (!focused && raw.empty() && placeholder[0] != '\0') ? pal.text_muted : pal.text_primary;
         const int inner_w = std::max(4, box.field_w - 2);
-        const std::string val = format_dialog_input_value(raw, masked, focused, inner_w);
+        const std::string val =
+            (!focused && raw.empty() && placeholder[0] != '\0')
+                ? std::string(placeholder)
+                : format_dialog_input_value(raw, masked, focused, inner_w);
         std::string padded = val;
         const int pad_cols = std::max(0, inner_w - tuinator::text_display_width(val));
         padded.append(static_cast<std::size_t>(pad_cols), ' ');
-        canvas.draw_text({box.field_x, y}, " " + padded + " ", input_style);
+        canvas.fill_rect({box.field_x, y, box.field_w, 1}, ' ', well);
+        if (focused) {
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_well;
+            canvas.draw_text({box.field_x, y}, "▎", bar);
+        }
+        canvas.draw_text({box.field_x + 2, y}, padded, well);
     };
 
     draw_field(0, box.username_y,
                create_user_tr(ui_tr("settings", "create_user_dialog.username"), "Username"),
                manage_user_username_, false);
     draw_field(1, box.password_y,
-               create_user_tr(ui_tr("settings", "manage_user_dialog.password_optional"), "New password (opt.)"),
-               manage_user_password_, true);
+               create_user_tr(ui_tr("settings", "manage_user_dialog.password_optional"), "New password"),
+               manage_user_password_, true, "(optional)");
     draw_field(2, box.confirm_y,
                create_user_tr(ui_tr("settings", "create_user_dialog.password_confirm"), "Confirm password"),
                manage_user_password_confirm_, true);
 
+    // Role selector row (field 3)
     {
         const bool focused = (manage_user_field_ == 3);
-        tuinator::Style lbl_style = theme.label;
-        lbl_style.foreground_rgb = focused ? ui_text() : ui_secondary_text();
-        lbl_style.background_rgb = bg.background_rgb;
+        tuinator::Style lbl_style;
+        lbl_style.foreground_rgb = focused ? pal.text_primary : pal.text_label;
+        lbl_style.background_rgb = pal.bg_panel;
         if (focused) {
-            lbl_style.bold = true;
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_panel;
+            canvas.draw_text({box.x + 1, box.role_y}, "▎", bar);
         }
-        const std::string role_lbl =
-            (focused ? "▸ " : "  ") + create_user_tr(ui_tr("settings", "create_user_dialog.role"), "Role");
-        canvas.draw_text({box.x + 2, box.role_y}, clip_dialog_text(role_lbl, box.label_w - 1), lbl_style);
+        canvas.draw_text({box.x + 3, box.role_y},
+                         clip_dialog_text(create_user_tr(ui_tr("settings", "create_user_dialog.role"), "Role"),
+                                          box.label_w - 2),
+                         lbl_style);
 
         const std::string role_val =
             (manage_user_role_ == "admin")
                 ? create_user_tr(ui_tr("settings", "create_user_dialog.role_admin"), "Admin")
                 : create_user_tr(ui_tr("settings", "create_user_dialog.role_user"), "Chats only");
-        tuinator::Style val_style = focused ? theme.accent : theme.label;
-        val_style.background_rgb = focused ? ui_list_active_bg() : bg.background_rgb;
+        tuinator::Style val_style;
+        val_style.foreground_rgb = pal.text_primary;
+        val_style.background_rgb = focused ? pal.bg_row_focus : pal.bg_panel;
+        tuinator::Style chev;
+        chev.foreground_rgb = focused ? pal.accent_primary : pal.text_muted;
+        chev.background_rgb = val_style.background_rgb;
         if (focused) {
-            val_style.bold = true;
+            canvas.draw_text({box.field_x, box.role_y}, "‹ ", chev);
+            canvas.draw_text({box.field_x + 2, box.role_y}, role_val, val_style);
+            canvas.draw_text({box.field_x + 2 + tuinator::text_display_width(role_val), box.role_y}, " ›", chev);
+        } else {
+            canvas.draw_text({box.field_x + 2, box.role_y}, role_val, val_style);
         }
-        canvas.draw_text({box.field_x, box.role_y}, clip_dialog_text("◂ " + role_val + " ▸", box.field_w), val_style);
     }
 
     if (!manage_user_error_.empty() && box.error_y < box.hint_y) {
-        tuinator::Style err_style = theme.accent;
-        err_style.bold = true;
-        err_style.background_rgb = bg.background_rgb;
-        canvas.draw_text({box.x + 2, box.error_y}, clip_dialog_text("! " + manage_user_error_, box.w - 4), err_style);
+        tuinator::Style err_style;
+        err_style.foreground_rgb = pal.semantic_danger_fill;
+        err_style.background_rgb = pal.bg_panel;
+        canvas.draw_text({box.x + 3, box.error_y}, clip_dialog_text("! " + manage_user_error_, box.w - 6), err_style);
     }
 
+    // 3.4 Spatial Hierarchy: Delete left-aligned; Cancel + Save right-aligned with 2-space gap
     if (box.buttons_y < box.hint_y) {
-        const std::string save_txt =
-            " " + create_user_tr(ui_tr("settings", "manage_user_dialog.save"), "Save") + " ";
-        const std::string delete_txt =
-            " " + create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete") + " ";
-        const std::string cancel_txt =
-            " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
+        const std::string delete_lbl =
+            manage_user_confirm_delete_
+                ? std::string("Confirm Delete?")
+                : create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete");
+        const std::string cancel_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel");
+        const std::string save_lbl = create_user_tr(ui_tr("settings", "manage_user_dialog.save"), "Save");
 
-        tuinator::Style save_style = theme.accent;
-        save_style.bold = true;
-        save_style.background_rgb = ui_accent();
-        save_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
+        const int del_x = box.x + 2;
+        const int save_w = settings_ui::pill_width(save_lbl);
+        const int cancel_w = settings_ui::pill_width(cancel_lbl);
+        const int save_x = box.x + box.w - 2 - save_w;
+        const int cancel_x = save_x - 2 - cancel_w;
 
-        tuinator::Style delete_style = theme.label;
-        delete_style.bold = true;
-        delete_style.background_rgb = tuinator::Rgb{140, 46, 52};
-        delete_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
+        const bool del_focus = (manage_user_field_ == 4);
+        const bool cancel_focus = (manage_user_field_ == 5);
+        const bool save_focus = (manage_user_field_ == 6);
 
-        tuinator::Style cancel_style = theme.label;
-        cancel_style.background_rgb = ui_list_active_bg();
-        cancel_style.foreground_rgb = ui_text();
-
-        int bx = box.field_x;
-        canvas.draw_text({bx, box.buttons_y}, save_txt, save_style);
-        bx += tuinator::text_display_width(save_txt) + 2;
-        canvas.draw_text({bx, box.buttons_y}, delete_txt, delete_style);
-        bx += tuinator::text_display_width(delete_txt) + 2;
-        canvas.draw_text({bx, box.buttons_y}, cancel_txt, cancel_style);
+        settings_ui::draw_pill(canvas, del_x, box.buttons_y, delete_lbl,
+                               (del_focus || manage_user_confirm_delete_) ? pal.semantic_danger_fill : pal.bg_chip,
+                               (del_focus || manage_user_confirm_delete_) ? pal.accent_on_fill : pal.semantic_danger_idle,
+                               pal.bg_panel, del_focus || manage_user_confirm_delete_);
+        settings_ui::draw_pill(canvas, cancel_x, box.buttons_y, cancel_lbl,
+                               cancel_focus ? pal.text_primary : pal.bg_chip,
+                               cancel_focus ? pal.accent_on_fill : pal.text_label,
+                               pal.bg_panel, cancel_focus);
+        settings_ui::draw_pill(canvas, save_x, box.buttons_y, save_lbl,
+                               save_focus ? pal.accent_primary : pal.bg_chip,
+                               save_focus ? pal.accent_on_fill : pal.accent_primary_tint,
+                               pal.bg_panel, save_focus);
     }
 
+    for (int cx = box.x + 1; cx < box.x + box.w - 1; ++cx) {
+        canvas.draw_text({cx, box.hint_y - 1}, "─", border);
+    }
+    canvas.draw_text({box.x, box.hint_y - 1}, "├", border);
+    canvas.draw_text({box.x + box.w - 1, box.hint_y - 1}, "┤", border);
     const std::string hint =
-        create_user_tr(ui_tr("settings", "manage_user_dialog.hint"),
-                       "Tab/↑↓: field · ←/→: role · Enter: save · Esc: cancel");
-    tuinator::Style hint_style = theme.muted;
-    hint_style.dim = true;
-    hint_style.background_rgb = bg.background_rgb;
+        manage_user_confirm_delete_
+            ? std::string("Press Enter again to permanently delete · ←/→ or Esc cancel")
+            : create_user_tr(ui_tr("settings", "manage_user_dialog.hint"),
+                             "Tab/↑↓ field · ←/→ cycle · Enter confirm · Esc cancel");
+    tuinator::Style hint_style;
+    hint_style.foreground_rgb = manage_user_confirm_delete_ ? pal.semantic_danger_idle : pal.text_muted;
+    hint_style.background_rgb = pal.bg_panel;
     canvas.draw_text({box.x + 2, box.hint_y}, clip_dialog_text(hint, box.w - 4), hint_style);
 }
 
@@ -2346,77 +2830,80 @@ bool SettingsModal::handle_manage_user_overlay_event(const tuinator::Event& even
     if (!manage_user_open_) {
         return false;
     }
-    if (manage_user_confirm_delete_) {
-        if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
-            if (key->key == tuinator::Key::Escape) {
+    if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+        if (key->key == tuinator::Key::Escape) {
+            if (manage_user_confirm_delete_) {
                 manage_user_confirm_delete_ = false;
                 mark_dirty();
                 return true;
             }
-            if (key->key == tuinator::Key::Enter) {
-                delete_from_manage_user_overlay();
-                return true;
-            }
-            return true;
-        }
-        if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
-            if (mouse->action != tuinator::MouseAction::Release || mouse->button != tuinator::MouseButton::Left) {
-                return true;
-            }
-            const CreateUserDialogBox box = create_user_dialog_box(bounds_);
-            const int mx = mouse->position.x;
-            const int my = mouse->position.y;
-            const bool inside = mx >= box.x && mx < box.x + box.w && my >= box.y && my < box.y + box.h;
-            if (!inside) {
-                close_manage_user_overlay();
-                return true;
-            }
-            const int by = box.y + 8;
-            if (my == by) {
-                const std::string delete_txt =
-                    " " + create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete") + " ";
-                const std::string cancel_txt =
-                    " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-                const int del_x = box.x + 2;
-                const int del_w = tuinator::text_display_width(delete_txt);
-                const int cancel_x = del_x + del_w + 2;
-                const int cancel_w = tuinator::text_display_width(cancel_txt);
-                if (mx >= del_x && mx < del_x + del_w) {
-                    delete_from_manage_user_overlay();
-                    return true;
-                }
-                if (mx >= cancel_x && mx < cancel_x + cancel_w) {
-                    manage_user_confirm_delete_ = false;
-                    mark_dirty();
-                    return true;
-                }
-            }
-            return true;
-        }
-        return true;
-    }
-    if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
-        if (key->key == tuinator::Key::Escape) {
             close_manage_user_overlay();
             return true;
         }
-        if (key->key == tuinator::Key::Tab) {
-            manage_user_field_ = (manage_user_field_ + (key->shift ? 3 : 1)) % 4;
+        if (key->key == tuinator::Key::Tab || key->key == tuinator::Key::BackTab) {
+            manage_user_confirm_delete_ = false;
+            const bool back = (key->key == tuinator::Key::BackTab) || key->shift;
+            if (back) {
+                manage_user_field_ = (manage_user_field_ == 0) ? 6 : (manage_user_field_ - 1);
+            } else if (manage_user_field_ == 3) {
+                manage_user_field_ = 6; // default button = Save (6)
+            } else {
+                manage_user_field_ = (manage_user_field_ + 1) % 7;
+            }
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Up) {
-            manage_user_field_ = (manage_user_field_ + 3) % 4;
+        const bool is_vim_up = (key->ctrl && (key->character == 'k' || key->character == 'p')) ||
+                               (manage_user_field_ >= 3 && !key->ctrl && !key->alt && key->character == 'k');
+        const bool is_vim_down = (key->ctrl && (key->character == 'j' || key->character == 'n')) ||
+                                 (manage_user_field_ >= 3 && !key->ctrl && !key->alt && key->character == 'j');
+        if (key->key == tuinator::Key::Up || is_vim_up) {
+            manage_user_confirm_delete_ = false;
+            manage_user_field_ = (manage_user_field_ >= 4) ? 3 : ((manage_user_field_ + 3) % 4);
             mark_dirty();
             return true;
         }
-        if (key->key == tuinator::Key::Down) {
-            manage_user_field_ = (manage_user_field_ + 1) % 4;
+        if (key->key == tuinator::Key::Down || is_vim_down) {
+            manage_user_confirm_delete_ = false;
+            manage_user_field_ = (manage_user_field_ == 3) ? 6 : ((manage_user_field_ >= 4) ? 0 : manage_user_field_ + 1);
             mark_dirty();
+            return true;
+        }
+        if (manage_user_field_ >= 4) {
+            if (key->key == tuinator::Key::Left || (!key->ctrl && !key->alt && key->character == 'h')) {
+                manage_user_confirm_delete_ = false;
+                manage_user_field_ = std::max(4, manage_user_field_ - 1);
+                mark_dirty();
+                return true;
+            }
+            if (key->key == tuinator::Key::Right || (!key->ctrl && !key->alt && key->character == 'l')) {
+                manage_user_confirm_delete_ = false;
+                manage_user_field_ = std::min(6, manage_user_field_ + 1);
+                mark_dirty();
+                return true;
+            }
+            if (key->key == tuinator::Key::Enter || key->character == ' ') {
+                if (manage_user_field_ == 4) {
+                    if (!manage_user_confirm_delete_) {
+                        manage_user_confirm_delete_ = true;
+                        mark_dirty();
+                    } else {
+                        delete_from_manage_user_overlay();
+                    }
+                } else if (manage_user_field_ == 5) {
+                    manage_user_confirm_delete_ = false;
+                    close_manage_user_overlay();
+                } else {
+                    manage_user_confirm_delete_ = false;
+                    submit_manage_user_overlay();
+                }
+                return true;
+            }
             return true;
         }
         if (manage_user_field_ == 3) {
-            if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Right || key->character == ' ') {
+            if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Right || key->character == ' ' ||
+                (!key->ctrl && !key->alt && (key->character == 'h' || key->character == 'l'))) {
                 manage_user_role_ = (manage_user_role_ == "admin") ? "user" : "admin";
                 mark_dirty();
                 return true;
@@ -2480,38 +2967,52 @@ bool SettingsModal::handle_manage_user_overlay_event(const tuinator::Event& even
             return true;
         }
         if (my == box.username_y) {
+            manage_user_confirm_delete_ = false;
             manage_user_field_ = 0;
         } else if (my == box.password_y) {
+            manage_user_confirm_delete_ = false;
             manage_user_field_ = 1;
         } else if (my == box.confirm_y) {
+            manage_user_confirm_delete_ = false;
             manage_user_field_ = 2;
         } else if (my == box.role_y) {
+            manage_user_confirm_delete_ = false;
             manage_user_field_ = 3;
             if (mx >= box.field_x) {
                 manage_user_role_ = (manage_user_role_ == "admin") ? "user" : "admin";
             }
         } else if (my == box.buttons_y) {
-            const std::string save_txt =
-                " " + create_user_tr(ui_tr("settings", "manage_user_dialog.save"), "Save") + " ";
-            const std::string delete_txt =
-                " " + create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete") + " ";
-            const std::string cancel_txt =
-                " " + create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel") + " ";
-            const int save_w = tuinator::text_display_width(save_txt);
-            const int del_x = box.field_x + save_w + 2;
-            const int del_w = tuinator::text_display_width(delete_txt);
-            const int cancel_x = del_x + del_w + 2;
-            const int cancel_w = tuinator::text_display_width(cancel_txt);
-            if (mx >= box.field_x && mx < box.field_x + save_w) {
+            const std::string delete_lbl =
+                manage_user_confirm_delete_
+                    ? std::string("Confirm Delete?")
+                    : create_user_tr(ui_tr("settings", "manage_user_dialog.delete"), "Delete");
+            const std::string cancel_lbl = create_user_tr(ui_tr("settings", "create_user_dialog.cancel"), "Cancel");
+            const std::string save_lbl = create_user_tr(ui_tr("settings", "manage_user_dialog.save"), "Save");
+
+            const int del_x = box.x + 2;
+            const int del_w = settings_ui::pill_width(delete_lbl);
+            const int save_w = settings_ui::pill_width(save_lbl);
+            const int cancel_w = settings_ui::pill_width(cancel_lbl);
+            const int save_x = box.x + box.w - 2 - save_w;
+            const int cancel_x = save_x - 2 - cancel_w;
+
+            if (mx >= save_x && mx < save_x + save_w) {
+                manage_user_confirm_delete_ = false;
                 submit_manage_user_overlay();
                 return true;
             }
             if (mx >= del_x && mx < del_x + del_w) {
-                manage_user_confirm_delete_ = true;
-                mark_dirty();
+                if (!manage_user_confirm_delete_) {
+                    manage_user_field_ = 4;
+                    manage_user_confirm_delete_ = true;
+                    mark_dirty();
+                } else {
+                    delete_from_manage_user_overlay();
+                }
                 return true;
             }
             if (mx >= cancel_x && mx < cancel_x + cancel_w) {
+                manage_user_confirm_delete_ = false;
                 close_manage_user_overlay();
                 return true;
             }

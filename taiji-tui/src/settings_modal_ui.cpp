@@ -1,4 +1,5 @@
 #include "settings_modal.hpp"
+#include "settings_visual_tokens.hpp"
 
 #include "ui_chat_spacing.hpp"
 #include "ui_navigation.hpp"
@@ -428,12 +429,17 @@ void SettingsModal::open() {
     open_ = true;
     chat_only_ = false;
     focus_nav_ = true;
+    nav_selected_section_row_ = -1;
+    nav_expanded_category_ = -1;
     selected_row_ = 0;
     content_scroll_ = 0;
     percent_bar_drag_row_ = -1;
     hover_row_ = -1;
     pointer_valid_ = false;
     editing_text_ = false;
+    recording_keybind_ = false;
+    recording_keybind_target_.clear();
+    inline_error_.clear();
     category_ = Category::General;
     reload_from_backend();
     rebuild_rows();
@@ -456,6 +462,8 @@ void SettingsModal::close(bool applied) {
     pointer_valid_ = false;
     fuzzy_open_ = false;
     qr_overlay_open_ = false;
+    recording_keybind_ = false;
+    inline_error_.clear();
     close_create_user_overlay();
     close_manage_user_overlay();
     editing_text_ = false;
@@ -468,10 +476,16 @@ void SettingsModal::close(bool applied) {
 
 void SettingsModal::set_category(Category cat) {
     category_ = cat;
+    nav_selected_section_row_ = -1;
+    if (nav_expanded_category_ != static_cast<int>(cat)) {
+        nav_expanded_category_ = -1;
+    }
     selected_row_ = 0;
     content_scroll_ = 0;
     hover_row_ = -1;
     editing_text_ = false;
+    recording_keybind_ = false;
+    inline_error_.clear();
     if (cat == Category::WebUsers) {
         reload_web_admin_state();
     }
@@ -573,8 +587,7 @@ int SettingsModal::first_interactive_row() const {
 int SettingsModal::content_visible_row_count() const {
     const PanelRect panel = panel_rect();
     const int sep_y = footer_sep_y(panel);
-    const int hint_reserve = 1;
-    return std::max(0, sep_y - content_row_start_y() - hint_reserve);
+    return std::max(0, sep_y - content_row_start_y());
 }
 
 void SettingsModal::sync_content_scroll() {
@@ -1341,6 +1354,11 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             gap1.kind = Row::Kind::Gap;
             rows.push_back(gap1);
 
+            Row sec_access;
+            sec_access.kind = Row::Kind::Section;
+            sec_access.label = settings_section_label("web_access", "Access");
+            rows.push_back(sec_access);
+
             Row allow_signup;
             allow_signup.label = "Allow profile requests";
             allow_signup.kind = Row::Kind::BoolToggle;
@@ -1387,16 +1405,6 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 }
             }
 
-            Row gap2;
-            gap2.kind = Row::Kind::Gap;
-            rows.push_back(gap2);
-
-            Row create_u;
-            create_u.label = "Add account";
-            create_u.kind = Row::Kind::Action;
-            create_u.enum_key = "web_create_user";
-            rows.push_back(create_u);
-
             Row accounts_tree;
             const std::string accounts_title = settings_section_label("web_accounts", "Accounts");
             accounts_tree.label = (web_accounts_expanded_ ? std::string("▾ ") : std::string("▸ ")) + accounts_title +
@@ -1426,6 +1434,12 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                     }
                 }
             }
+
+            Row add_user;
+            add_user.label = "New account";
+            add_user.kind = Row::Kind::Action;
+            add_user.enum_key = "web_create_user";
+            rows.push_back(add_user);
             break;
         }
         default:
@@ -1545,7 +1559,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
         }
         case Row::Kind::Text:
             if (editing_text_ && text_edit_target_ == row.enum_key) {
-                return text_edit_buffer_ + "|";
+                return text_edit_buffer_ + "█";
             }
             if (row.enum_key == "session_name") {
                 return draft_.session_name.empty() ? settings_value_label("empty", "(empty)") : draft_.session_name;
@@ -1644,7 +1658,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             return "";
         case Row::Kind::IntValue:
             if (editing_text_ && text_edit_target_ == row.enum_key) {
-                return text_edit_buffer_ + "|";
+                return text_edit_buffer_ + "█";
             }
             if (row.enum_key == "context_window") {
                 if (!draft_.context_window_set) {
@@ -1664,7 +1678,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 return std::to_string(draft_.max_tokens);
             }
             if (row.enum_key == "stt_sample_rate") {
-                return std::to_string(draft_.stt_sample_rate);
+                return std::to_string(draft_.stt_sample_rate) + " Hz";
             }
             if (row.enum_key == "thought_max_chars") {
                 if (draft_.thought_max_chars <= 0) {
@@ -1683,7 +1697,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             return "";
         case Row::Kind::FloatValue:
             if (editing_text_ && text_edit_target_ == row.enum_key) {
-                return text_edit_buffer_ + "|";
+                return text_edit_buffer_ + "█";
             }
             if (row.enum_key == "stt_silence_level") {
                 if (draft_.stt_silence_level <= 0.f) {
@@ -1904,14 +1918,10 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 return "Revoke (" + std::to_string(web_admin_.paired_devices_count) + ")";
             }
             if (row.enum_key == "web_create_user") {
-                const std::string label = ui_tr("settings", "create_user_dialog.submit");
-                return "+ " + (label.empty() ? std::string("Create") : label) + "...";
+                return "+ Add";
             }
-            if (row.enum_key == "web_pending_tree") {
-                return web_pending_expanded_ ? "hide" : "show";
-            }
-            if (row.enum_key == "web_accounts_tree") {
-                return web_accounts_expanded_ ? "hide" : "show";
+            if (row.enum_key == "web_pending_tree" || row.enum_key == "web_accounts_tree") {
+                return "";
             }
             if (row.enum_key == "web_pending_user" && row.web_user_index >= 0 &&
                 row.web_user_index < static_cast<int>(web_admin_.users.size())) {
@@ -1927,7 +1937,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "web_account_user" && row.web_user_index >= 0 &&
                 row.web_user_index < static_cast<int>(web_admin_.users.size())) {
                 const auto& u = web_admin_.users[static_cast<std::size_t>(row.web_user_index)];
-                return u.role == "admin" ? "Admin · Manage" : "Chats only · Manage";
+                return u.role == "admin" ? "Admin" : "Chats only";
             }
             return "";
         }
@@ -1936,7 +1946,140 @@ std::string SettingsModal::row_value_text(const Row& row) const {
     }
 }
 
+std::string SettingsModal::enum_option_display_label(const Row& row, const std::string& raw) const {
+    if (row.enum_key == "chain_of_thought") {
+        return settings_cot_label(raw);
+    }
+    if (row.enum_key == "stream_pacing") {
+        return ui_settings_option("stream_pacing", raw.empty() ? "off" : raw, raw.empty() ? "off" : raw);
+    }
+    if (row.enum_key == "turn_metrics_preset") {
+        const std::string preset = normalize_metrics(raw);
+        return ui_settings_option("turn_metrics_preset", preset, preset);
+    }
+    if (row.enum_key == "tool_labels_locale" || row.enum_key == "ui_locale") {
+        const std::string name = ui_locale_display_name(raw);
+        return name.empty() ? raw : name;
+    }
+    if (row.enum_key == "ui_theme") {
+        return raw;
+    }
+    if (row.enum_key == "ui_corners") {
+        const std::string corners = (raw == "rounded" || raw == "flat") ? raw : "square";
+        return ui_settings_option("ui_corners", corners, corners);
+    }
+    if (row.enum_key == "tool_call_density") {
+        return ui_settings_option("tool_call_density", raw, raw);
+    }
+    if (row.enum_key == "file_diff_layout") {
+        return ui_settings_option("file_diff_layout", raw, raw);
+    }
+    if (row.enum_key == "tool_expand_sections") {
+        return ui_settings_option("tool_expand_sections", raw, raw);
+    }
+    if (row.enum_key == "tool_expand_args_format") {
+        const std::string fmt = raw == "json" ? "json" : "pretty";
+        return ui_settings_option("tool_expand_args_format", fmt, fmt);
+    }
+    if (row.enum_key == "tool_expand_result_format") {
+        const std::string fmt = raw == "json" ? "json" : "text";
+        return ui_settings_option("tool_expand_result_format", fmt, fmt);
+    }
+    if (row.enum_key == "activity_spacing_lines" || row.enum_key == "message_spacing_lines") {
+        return ui_settings_option("spacing_lines", raw, raw);
+    }
+    if (row.enum_key == "presentation") {
+        return settings_presentation_label(raw);
+    }
+    if (row.enum_key == "user_message_style" || row.enum_key == "assistant_message_style") {
+        return settings_message_style_label(raw);
+    }
+    if (row.enum_key == "user_message_align" || row.enum_key == "assistant_message_align") {
+        return settings_message_align_label(raw);
+    }
+    if (row.enum_key == "auto_compact_context_pct") {
+        if (raw.empty() || raw == "off" || raw == "0") {
+            return ui_settings_option("auto_compact", "off", "off");
+        }
+        return raw + "%";
+    }
+    if (row.enum_key == "chat_width") {
+        return ui_settings_option("chat_width", raw, raw);
+    }
+    if (row.enum_key == "keybinding_style") {
+        return ui_keybinding_style_label(ui_parse_keybinding_style(raw));
+    }
+    if (row.enum_key == "message_time_clock") {
+        const std::string clock = raw == "12h" ? "12h" : "24h";
+        return ui_settings_option("message_time_clock", clock, clock);
+    }
+    if (row.enum_key == "stt_driver") {
+        for (std::size_t j = 0; j < draft_.stt_driver_options.size(); ++j) {
+            if (draft_.stt_driver_options[j] == raw && j < draft_.stt_driver_labels.size() &&
+                !draft_.stt_driver_labels[j].empty()) {
+                return draft_.stt_driver_labels[j];
+            }
+        }
+        return raw;
+    }
+    if (row.enum_key == "stt_language") {
+        return settings_stt_language_label(raw);
+    }
+    if (row.enum_key == "stt_quality") {
+        if (raw.empty()) {
+            return ui_settings_option("stt_quality", "default", "(default)");
+        }
+        return ui_settings_option("stt_quality", raw, raw);
+    }
+    if (row.enum_key == "web_qr_mode") {
+        return raw == "admin_pair" ? "Admin (Direct)" : "Normal (Login)";
+    }
+    if (row.enum_key == "preset_combo") {
+        if (raw == "preset:") {
+            return settings_value_label("none_paren", "(none)");
+        }
+        if (raw.rfind("template:", 0) == 0) {
+            return settings_template_label(draft_, raw.substr(9));
+        }
+        if (raw.rfind("preset:", 0) == 0) {
+            return raw.substr(7);
+        }
+        if (raw.rfind("presentation:", 0) == 0) {
+            return settings_presentation_label(raw.substr(13));
+        }
+    }
+    return raw;
+}
+
 std::string SettingsModal::row_hint_text(const Row& row) const {
+    if (!inline_error_.empty()) {
+        return inline_error_;
+    }
+    if (recording_keybind_) {
+        return "Press any key combination · Esc cancel";
+    }
+    if (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0) {
+        return "No paired admin devices to revoke.";
+    }
+    if (row.enum_key == "web_show_qr") {
+        return web_admin_.running ? "Display the LAN login QR code."
+                                  : "Start the local LAN server and display a login QR code.";
+    }
+    if (row.enum_key == "web_create_user") {
+        return "Create a new web account · Enter create";
+    }
+    if (row.enum_key == "web_accounts_tree") {
+        return "Enter expand/collapse · ←/→ collapse/expand";
+    }
+    if (row.enum_key == "web_account_user") {
+        return "Open Manage account dialog · Enter manage";
+    }
+    if (row.enum_key == "web_pending_tree") {
+        return "Enter expand/collapse pending profile requests.";
+    }
+    if (row.enum_key == "web_pending_user") {
+        return "←/→ choose Approve or Reject · Enter confirm";
+    }
     if (category_ == Category::WebUsers && !web_admin_.status_message.empty()) {
         return web_admin_.status_message;
     }
@@ -1976,7 +2119,7 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
     return apply_settings_hint_placeholders(ui_settings_row_hint(row.enum_key, ""));
 }
 
-void SettingsModal::begin_value_edit(int row) {
+void SettingsModal::begin_value_edit(int row, const std::string& initial_buffer, bool replace_buffer) {
     if (!row_is_interactive(row) || editing_text_) {
         return;
     }
@@ -1989,10 +2132,13 @@ void SettingsModal::begin_value_edit(int row) {
         return;
     }
 
+    inline_error_.clear();
     editing_text_ = true;
     text_edit_row_ = row;
     text_edit_target_ = r.enum_key;
-    if (r.enum_key == "max_steps") {
+    if (replace_buffer) {
+        text_edit_buffer_ = initial_buffer;
+    } else if (r.enum_key == "max_steps") {
         text_edit_buffer_ = std::to_string(draft_.max_steps);
     } else if (r.enum_key == "max_tokens") {
         text_edit_buffer_ = draft_.max_tokens_set ? std::to_string(draft_.max_tokens)
@@ -2000,6 +2146,10 @@ void SettingsModal::begin_value_edit(int row) {
     } else if (r.enum_key == "thought_max_chars") {
         text_edit_buffer_ =
             draft_.thought_max_chars <= 0 ? "0" : std::to_string(draft_.thought_max_chars);
+    } else if (r.enum_key == "stt_sample_rate") {
+        text_edit_buffer_ = std::to_string(draft_.stt_sample_rate);
+    } else if (r.enum_key == "stt_silence_level") {
+        text_edit_buffer_ = draft_.stt_silence_level <= 0.f ? "0" : format_float(draft_.stt_silence_level);
     } else if (r.enum_key == "temperature") {
         text_edit_buffer_ = draft_.temperature_set ? format_float(draft_.temperature)
                                                    : format_float(draft_.temperature_default);
@@ -2119,6 +2269,13 @@ void SettingsModal::commit_text_edit() {
     }
 
     if (target == "max_tokens") {
+        if (buf.empty()) {
+            draft_.max_tokens_set = false;
+            draft_.max_tokens = draft_.max_tokens_default;
+            inline_error_.clear();
+            note_dirty();
+            return;
+        }
         try {
             const long v = std::stol(buf);
             int max_v = 200000;
@@ -2127,7 +2284,9 @@ void SettingsModal::commit_text_edit() {
             }
             draft_.max_tokens_set = true;
             draft_.max_tokens = static_cast<int>(std::clamp(v, 0L, static_cast<long>(max_v)));
+            inline_error_.clear();
         } catch (...) {
+            inline_error_ = "Invalid number for Max Tokens.";
         }
         note_dirty();
         return;
@@ -2142,7 +2301,9 @@ void SettingsModal::commit_text_edit() {
                 max_v = r->int_max;
             }
             draft_.max_steps = static_cast<int>(std::clamp(v, static_cast<long>(min_v), static_cast<long>(max_v)));
+            inline_error_.clear();
         } catch (...) {
+            inline_error_ = "Invalid number for Max Steps.";
         }
         note_dirty();
         return;
@@ -2151,22 +2312,69 @@ void SettingsModal::commit_text_edit() {
         try {
             const long v = std::stol(buf);
             draft_.thought_max_chars = static_cast<int>(std::max(0L, v));
+            inline_error_.clear();
         } catch (...) {
+            inline_error_ = "Invalid number for Thought Max Chars.";
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "stt_sample_rate") {
+        try {
+            const long v = std::stol(buf);
+            const int min_v = r != nullptr ? r->int_min : 8000;
+            const int max_v = r != nullptr ? r->int_max : 48000;
+            draft_.stt_sample_rate = static_cast<int>(std::clamp(v, static_cast<long>(min_v), static_cast<long>(max_v)));
+            inline_error_.clear();
+        } catch (...) {
+            inline_error_ = "Invalid sample rate (8000–48000 Hz).";
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "stt_silence_level") {
+        if (buf.empty()) {
+            draft_.stt_silence_level = 0.f;
+            inline_error_.clear();
+            note_dirty();
+            return;
+        }
+        try {
+            draft_.stt_silence_level = static_cast<float>(std::clamp(std::stod(buf), 0.0, 1.0));
+            inline_error_.clear();
+        } catch (...) {
+            inline_error_ = "Invalid number for Silence level (0–1).";
         }
         note_dirty();
         return;
     }
     if (target == "temperature") {
+        if (buf.empty()) {
+            draft_.temperature_set = false;
+            draft_.temperature = draft_.temperature_default;
+            inline_error_.clear();
+            note_dirty();
+            return;
+        }
         try {
             const double v = std::stod(buf);
             draft_.temperature_set = true;
             draft_.temperature = std::clamp(v, 0.0, 2.0);
+            inline_error_.clear();
         } catch (...) {
+            inline_error_ = "Invalid number for Temperature (0–2).";
         }
         note_dirty();
         return;
     }
     if (target == "context_window") {
+        if (buf.empty()) {
+            draft_.context_window_set = false;
+            draft_.context_window = draft_.context_window_default;
+            inline_error_.clear();
+            note_dirty();
+            return;
+        }
         try {
             const long v = std::stol(buf);
             int min_v = 1024;
@@ -2177,7 +2385,9 @@ void SettingsModal::commit_text_edit() {
             }
             draft_.context_window_set = true;
             draft_.context_window = static_cast<int>(std::clamp(v, static_cast<long>(min_v), static_cast<long>(max_v)));
+            inline_error_.clear();
         } catch (...) {
+            inline_error_ = "Invalid number for Context Limit.";
         }
         note_dirty();
     }
@@ -2254,7 +2464,7 @@ void SettingsModal::activate_row(int row, int direction) {
         return;
     }
     Row& r = rows_[row];
-    const int dir = direction >= 0 ? 1 : -1;
+    const int dir = direction == 0 ? 1 : direction;
 
     switch (r.kind) {
         case Row::Kind::ScopeToggle:
@@ -2729,19 +2939,20 @@ void SettingsModal::layout(tuinator::Rect bounds) {
 
 void SettingsModal::paint_frame(tuinator::Canvas& clipped, const PanelRect& panel) const {
     const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style border = theme.muted;
-    border.foreground_rgb = ui_border_chrome();
-    tuinator::Style line = theme.muted;
+    const settings_ui::Palette pal = settings_ui::palette(any_child_overlay_open());
+    tuinator::Style border;
+    border.foreground_rgb = pal.border_default;
+    border.background_rgb = pal.bg_panel;
     const int nav_w = nav_width();
     const int sep_y = footer_sep_y(panel);
     const tuinator::Rect inner{0, 0, panel.w, panel.h};
 
     clipped.draw_box(inner, border, theme.glyphs);
     for (int x = 1; x < panel.w - 1; ++x) {
-        clipped.draw_text({x, sep_y}, "─", line);
+        clipped.draw_text({x, sep_y}, "─", border);
     }
     for (int y = 1; y < sep_y; ++y) {
-        clipped.draw_text({nav_w, y}, "│", line);
+        clipped.draw_text({nav_w, y}, "│", border);
     }
     clipped.draw_text({nav_w, 0}, "┬", border);
     clipped.draw_text({nav_w, sep_y}, "┴", border);
@@ -2749,24 +2960,51 @@ void SettingsModal::paint_frame(tuinator::Canvas& clipped, const PanelRect& pane
 
 void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row, int y, int content_x, int value_x,
                                       int value_w, bool selected) const {
+    const settings_ui::Palette pal = settings_ui::palette(any_child_overlay_open());
+    const int pane_left = nav_width() + 1;
+    const int pane_w = std::max(1, value_x + value_w - pane_left + 1);
+    const int right_anchor_x = value_x + value_w - 1;
+    const bool pane_focused = !focus_nav_ && !any_child_overlay_open();
+
     if (row.kind == Row::Kind::Gap) {
         return;
     }
     if (row.kind == Row::Kind::Section) {
-        tuinator::Style section = ui_app_theme().heading;
+        tuinator::Style section;
+        section.foreground_rgb = pal.text_primary;
+        section.background_rgb = pal.bg_panel;
         section.bold = true;
         clipped.draw_text({content_x, y}, clip(row.label, value_x + value_w - content_x), section);
         return;
     }
 
-    const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style key_style = theme.label;
-    key_style.foreground_rgb = ui_secondary_text();
-    tuinator::Style value_style = theme.label;
-    value_style.foreground_rgb = ui_text();
+    const bool is_tree_child = (row.enum_key == "web_pending_user" || row.enum_key == "web_account_user" ||
+                                row.enum_key == "web_pending_empty" || row.enum_key == "web_accounts_empty");
+    const bool is_accounts_header = (row.enum_key == "web_accounts_tree");
+    const bool row_highlight = selected;
+    const tuinator::Rgb row_bg =
+        row_highlight ? (pane_focused ? pal.bg_row_focus : pal.bg_row_focus_dim) : pal.bg_panel;
 
-    tuinator::Style sel_bg = ui_overlay_panel_style();
-    sel_bg.background_rgb = ui_list_active_bg();
+    if (row_highlight) {
+        tuinator::Style bg_fill;
+        bg_fill.background_rgb = row_bg;
+        clipped.fill_rect({pane_left, y, pane_w, 1}, ' ', bg_fill);
+        tuinator::Style bar;
+        bar.foreground_rgb = pane_focused ? pal.accent_primary : pal.text_muted;
+        bar.background_rgb = row_bg;
+        clipped.draw_text({pane_left, y}, "▎", bar);
+    }
+
+    tuinator::Style key_style;
+    key_style.foreground_rgb = row_highlight ? pal.text_primary : pal.text_label;
+    key_style.background_rgb = row_bg;
+    if (row.enum_key == "none" || row.enum_key == "web_pending_empty" || row.enum_key == "web_accounts_empty") {
+        key_style.foreground_rgb = pal.text_muted;
+    }
+
+    tuinator::Style value_style;
+    value_style.foreground_rgb = pal.text_primary;
+    value_style.background_rgb = row_bg;
 
     bool mcp_expandable = false;
     std::string mcp_server_name;
@@ -2776,31 +3014,12 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         mcp_expandable = mcp_server_has_tools(mcp_server_name);
     }
     const bool mcp_tool_child = row.kind == Row::Kind::MCPToolToggle;
-    const bool skip_selection_marker = mcp_expandable || mcp_tool_child ||
-                                         row.enum_key == "web_pending_tree" || row.enum_key == "web_accounts_tree" ||
-                                         row.enum_key == "web_pending_user" || row.enum_key == "web_account_user";
-
-    if (selected) {
-        const int row_w = std::max(1, value_x + value_w - content_x + 1);
-        clipped.fill_rect({content_x - 1, y, row_w, 1}, ' ', sel_bg);
-        if (!skip_selection_marker) {
-            tuinator::Style marker = theme.accent;
-            marker.background_rgb = sel_bg.background_rgb;
-            clipped.draw_text({content_x, y}, "▸", marker);
-        }
-        key_style.background_rgb = sel_bg.background_rgb;
-        value_style.background_rgb = sel_bg.background_rgb;
-    }
 
     int label_x = content_x;
-    if (selected && !skip_selection_marker) {
-        label_x += 2;
-    }
     if (mcp_expandable) {
         tuinator::Style expand_style = key_style;
-        if (selected) {
-            expand_style = theme.accent;
-            expand_style.background_rgb = sel_bg.background_rgb;
+        if (row_highlight && pane_focused) {
+            expand_style.foreground_rgb = pal.accent_primary;
         }
         const std::string expand_glyph =
             mcp_server_expanded(mcp_server_name) ? std::string("▾ ") : std::string("▸ ");
@@ -2809,61 +3028,75 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     } else if (mcp_tool_child) {
         label_x += 2;
     }
+
     const int label_budget = std::max(1, key_col_width() - (label_x - content_x));
-    clipped.draw_text({label_x, y}, clip(row.label, label_budget), key_style);
+    if (is_tree_child && (row.label.rfind("  ├─ ", 0) == 0 || row.label.rfind("  └─ ", 0) == 0)) {
+        const std::string conn = row.label.substr(0, 9); // "  ├─ " or "  └─ " (UTF-8: 2+3+3+1=9 bytes)
+        const std::string name = row.label.substr(9);
+        tuinator::Style conn_style;
+        conn_style.foreground_rgb = pal.border_default;
+        conn_style.background_rgb = row_bg;
+        clipped.draw_text({label_x, y}, conn, conn_style);
+        const int conn_w = tuinator::text_display_width(conn);
+        clipped.draw_text({label_x + conn_w, y}, clip(name, std::max(1, label_budget - conn_w)), key_style);
+    } else {
+        clipped.draw_text({label_x, y}, clip(row.label, label_budget), key_style);
+    }
+
+    if (is_accounts_header || row.enum_key == "web_pending_tree" || row.enum_key == "web_pending_empty" ||
+        row.enum_key == "web_accounts_empty") {
+        return;
+    }
 
     const std::string value = row_value_text(row);
     const bool dim_value = value.find("(default)") != std::string::npos || value.find("(empty)") != std::string::npos ||
-                           value.find("(none)") != std::string::npos || value == "0 (unlimited)";
+                           value.find("(none)") != std::string::npos || value == "0 (unlimited)" ||
+                           value == "(server stopped)";
     if (dim_value) {
-        value_style.dim = true;
-        value_style.foreground_rgb = ui_secondary_text();
+        value_style.foreground_rgb = pal.text_muted;
     }
 
-    std::string rendered;
-    if (row.kind == Row::Kind::BoolToggle || row.kind == Row::Kind::MCPToggle) {
-        const bool on = row_bool_toggle_on(row);
-        tuinator::Style toggle = value_style;
-        if (on) {
-            toggle.foreground_rgb = ui_status_ok();
+    // 3.1 Flags & Tri-State Toggles (no background box)
+    if (row.kind == Row::Kind::BoolToggle || row.kind == Row::Kind::MCPToggle ||
+        row.kind == Row::Kind::MCPToolToggle || row.kind == Row::Kind::PackAllowToggle) {
+        bool on = false;
+        if (row.kind == Row::Kind::PackAllowToggle) {
+            if (row.pack_index >= 0 && row.pack_index < static_cast<int>(draft_.packs_available.size())) {
+                on = pack_enabled(draft_.packs_available[static_cast<std::size_t>(row.pack_index)]);
+            }
         } else {
-            toggle.foreground_rgb = ui_toggle_off();
-            toggle.dim = true;
+            on = row_bool_toggle_on(row);
         }
-        rendered = (on ? "● " : "○ ") + value;
+        tuinator::Style toggle = value_style;
+        toggle.foreground_rgb = on ? pal.semantic_on : pal.semantic_off;
+        const std::string rendered = (on ? "● " : "○ ") + value;
         clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
         return;
     }
     if (row.kind == Row::Kind::BuiltinToolToggle) {
         const std::string effect = tool_star_effect(draft_, row.builtin_tool_name);
+        const std::string extra = tool_extra_rules(draft_, row.builtin_tool_name);
         tuinator::Style toggle = value_style;
+        std::string glyph = "◐ ";
         if (effect == "allow") {
-            toggle.foreground_rgb = ui_status_ok();
-            rendered = "● " + value;
+            toggle.foreground_rgb = pal.semantic_on;
+            glyph = "● ";
         } else if (effect == "deny") {
-            toggle.foreground_rgb = ui_toggle_off();
-            toggle.dim = true;
-            rendered = "○ " + value;
+            toggle.foreground_rgb = pal.semantic_off;
+            glyph = "○ ";
         } else {
-            toggle.foreground_rgb = ui_status_ok();
-            toggle.dim = true;
-            rendered = "◐ " + value;
+            toggle.foreground_rgb = pal.semantic_half;
         }
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
-        return;
-    }
-    if (row.kind == Row::Kind::MCPToolToggle) {
-        const bool allowed = row_bool_toggle_on(row);
-        tuinator::Style toggle = value_style;
-        if (allowed) {
-            toggle.foreground_rgb = ui_status_ok();
-            rendered = "● " + value;
-        } else {
-            toggle.foreground_rgb = ui_toggle_off();
-            toggle.dim = true;
-            rendered = "○ " + value;
+        const std::string main_txt = glyph + effect;
+        clipped.draw_text({value_x, y}, clip(main_txt, value_w), toggle);
+        if (!extra.empty()) {
+            const int mw = tuinator::text_display_width(main_txt) + 3;
+            if (mw < value_w) {
+                tuinator::Style extra_style = value_style;
+                extra_style.foreground_rgb = pal.text_muted;
+                clipped.draw_text({value_x + mw, y}, clip(extra, value_w - mw), extra_style);
+            }
         }
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
         return;
     }
     if (row.kind == Row::Kind::SkillAllowToggle) {
@@ -2873,124 +3106,118 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         const std::string& name = draft_.skills_available[static_cast<std::size_t>(row.skill_index)];
         const std::string state = skill_state(name);
         tuinator::Style toggle = value_style;
+        std::string rendered;
         if (state == "pinned") {
-            toggle.foreground_rgb = ui_status_ok();
+            toggle.foreground_rgb = pal.semantic_on;
             rendered = "● " + value;
         } else if (state == "auto") {
-            toggle.foreground_rgb = ui_emphasis();
-            rendered = "● " + value;
+            toggle.foreground_rgb = pal.semantic_half;
+            rendered = "◐ " + value;
         } else {
-            toggle.foreground_rgb = ui_toggle_off();
-            toggle.dim = true;
+            toggle.foreground_rgb = pal.semantic_off;
             rendered = "○ " + value;
         }
         clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
         return;
     }
-    if (row.kind == Row::Kind::PackAllowToggle) {
-        if (row.pack_index < 0 || row.pack_index >= static_cast<int>(draft_.packs_available.size())) {
-            return;
-        }
-        const std::string& name = draft_.packs_available[static_cast<std::size_t>(row.pack_index)];
-        const bool on = pack_enabled(name);
-        tuinator::Style toggle = value_style;
-        if (on) {
-            toggle.foreground_rgb = ui_status_ok();
-            rendered = "● " + value;
-        } else {
-            toggle.foreground_rgb = ui_toggle_off();
-            toggle.dim = true;
-            rendered = "○ " + value;
-        }
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
-        return;
-    }
-    if (row.kind == Row::Kind::EnumCycle && row.enum_key == "ui_theme") {
-        tuinator::Style field_style = value_style;
-        field_style.background_rgb = selected ? ui_accent() : ui_list_active_bg();
-        if (selected) {
-            field_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
-            field_style.bold = true;
-        }
-        rendered = " " + value + " ";
-        clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), field_style);
-        tuinator::Style help = ui_app_theme().accent;
-        if (!selected) {
-            help.dim = true;
-        }
-        clipped.draw_text({value_x + std::max(0, value_w - 4), y}, "(⌕)", help);
-        return;
-    }
+
+    // 3.3 Inline Action Buttons (Iconless Powerline Pills)
     if (row.kind == Row::Kind::Action &&
         (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user")) {
-        tuinator::Style btn_style = value_style;
-        btn_style.bold = true;
-        if (row.enum_key == "web_create_user" || selected) {
-            btn_style.background_rgb = ui_accent();
-            btn_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
-        } else {
-            btn_style.background_rgb = ui_list_active_bg();
-            btn_style.foreground_rgb = ui_text();
+        const bool is_danger = (row.enum_key == "web_revoke_paired");
+        const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
+        const bool active_fill = selected && pane_focused && !is_disabled;
+        tuinator::Rgb pill_bg = pal.bg_chip;
+        tuinator::Rgb pill_fg = pal.text_primary;
+        if (is_disabled) {
+            pill_bg = pal.bg_chip;
+            pill_fg = pal.text_muted;
+        } else if (active_fill) {
+            pill_bg = is_danger ? pal.semantic_danger_fill : pal.accent_primary;
+            pill_fg = pal.accent_on_fill;
+        } else if (is_danger) {
+            pill_fg = pal.semantic_danger_idle;
+        } else if (row.enum_key == "web_create_user") {
+            pill_fg = pal.accent_primary_tint;
         }
-        rendered = " " + value + " ";
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), btn_style);
+        settings_ui::draw_pill(clipped, value_x, y, value, pill_bg, pill_fg, row_bg, active_fill);
         return;
     }
+
+    // 3.7 Account child row: metadata muted + right-anchored Manage ›
     if (row.kind == Row::Kind::Action && row.enum_key == "web_account_user") {
-        tuinator::Style badge_style = value_style;
-        badge_style.background_rgb = selected ? ui_accent() : ui_list_active_bg();
-        badge_style.foreground_rgb = selected ? tuinator::Rgb{15, 18, 24} : ui_text();
-        badge_style.bold = selected;
-        rendered = " " + value + " ";
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), badge_style);
+        tuinator::Style meta_style = value_style;
+        meta_style.foreground_rgb = pal.text_muted;
+        const std::string manage_txt = "Manage ›";
+        const int manage_w = tuinator::text_display_width(manage_txt);
+        const int meta_budget = std::max(0, value_w - manage_w - 2);
+        clipped.draw_text({value_x, y}, clip(value, meta_budget), meta_style);
+        tuinator::Style manage_style = value_style;
+        manage_style.foreground_rgb = (selected && pane_focused) ? pal.accent_primary : pal.text_label;
+        manage_style.bold = (selected && pane_focused);
+        clipped.draw_text({std::max(value_x, right_anchor_x - manage_w + 1), y}, manage_txt, manage_style);
         return;
     }
-    if (row.kind == Row::Kind::Action &&
-        (row.enum_key == "web_pending_tree" || row.enum_key == "web_accounts_tree")) {
-        tuinator::Style tree_hint = theme.muted;
-        tree_hint.dim = !selected;
-        tree_hint.background_rgb = selected ? sel_bg.background_rgb : ui_overlay_panel_style().background_rgb;
-        clipped.draw_text({value_x, y}, clip(value, value_w), tree_hint);
-        return;
-    }
+
+    // 3.7 Pending request row: green Approve / red Reject powerline pills
     if (row.kind == Row::Kind::Action && row.enum_key == "web_pending_user") {
         bool is_reject = false;
         if (row.web_user_index >= 0 && row.web_user_index < static_cast<int>(web_admin_.users.size())) {
             is_reject = (web_admin_.users[static_cast<std::size_t>(row.web_user_index)].pending_action == "reject");
         }
-        const std::string approve_txt = " Approve ";
-        const std::string reject_txt = " Reject ";
-
-        tuinator::Style approve_style = value_style;
-        approve_style.bold = selected && !is_reject;
-        approve_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
-        approve_style.background_rgb =
-            (selected && !is_reject) ? tuinator::Rgb{62, 168, 98} : tuinator::Rgb{42, 118, 70};
-
-        tuinator::Style reject_style = value_style;
-        reject_style.bold = selected && is_reject;
-        reject_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
-        reject_style.background_rgb =
-            (selected && is_reject) ? tuinator::Rgb{208, 62, 68} : tuinator::Rgb{140, 46, 52};
-
-        clipped.draw_text({value_x, y}, approve_txt, approve_style);
-        const int reject_x = value_x + tuinator::text_display_width(approve_txt) + 2;
+        const bool approve_focus = selected && pane_focused && !is_reject;
+        const bool reject_focus = selected && pane_focused && is_reject;
+        const int aw = settings_ui::draw_pill(
+            clipped, value_x, y, "Approve",
+            approve_focus ? pal.semantic_on : pal.bg_chip,
+            approve_focus ? pal.accent_on_fill : pal.semantic_on, row_bg, approve_focus);
+        const int reject_x = value_x + aw + 2;
         if (reject_x < value_x + value_w) {
-            clipped.draw_text({reject_x, y}, reject_txt, reject_style);
+            settings_ui::draw_pill(
+                clipped, reject_x, y, "Reject",
+                reject_focus ? pal.semantic_danger_fill : pal.bg_chip,
+                reject_focus ? pal.accent_on_fill : pal.semantic_danger_idle, row_bg, reject_focus);
         }
         return;
     }
+
+    // 3.2 Unified Selector (inline row: zero shift on focus, k/N + right-anchored ▾)
     if (row.kind == Row::Kind::EnumCycle || row.kind == Row::Kind::ProviderCycle ||
-        row.kind == Row::Kind::PresetCombo) {
-        const int slot_w = settings_cycle_slot_width(value_w);
-        const int left_w = tuinator::text_display_width("◂ ");
-        const int right_x = settings_cycle_right_arrow_x(slot_w);
-        const int mid_w = std::max(0, right_x - left_w - 1);
-        clipped.draw_text({value_x, y}, "◂", value_style);
-        if (mid_w > 0 && !value.empty()) {
-            clipped.draw_text({value_x + left_w, y}, clip(value, mid_w), value_style);
+        row.kind == Row::Kind::PresetCombo || (row.kind == Row::Kind::Text && row.enum_key == "model")) {
+        int cur_idx = 0;
+        int total_cnt = 0;
+        const bool has_count = enum_option_index_and_count(row, cur_idx, total_cnt);
+        const std::string count_txt =
+            (selected && has_count && total_cnt > 0) ? (std::to_string(cur_idx + 1) + "/" + std::to_string(total_cnt))
+                                                     : "";
+        const int count_w = count_txt.empty() ? 0 : tuinator::text_display_width(count_txt);
+        const int tail_reserve = 2 + (count_w > 0 ? count_w + 2 : 0);
+        const int val_budget = std::max(0, value_w - tail_reserve - 2);
+        const std::string shown_val = clip(value, val_budget);
+        const int shown_w = tuinator::text_display_width(shown_val);
+
+        if (selected && pane_focused) {
+            tuinator::Style chev;
+            chev.foreground_rgb = pal.accent_primary;
+            chev.background_rgb = row_bg;
+            // Zero horizontal shift: ‹ sits in the gutter at value_x - 2!
+            clipped.draw_text({value_x - 2, y}, "‹", chev);
+            clipped.draw_text({value_x, y}, shown_val, value_style);
+            clipped.draw_text({value_x + shown_w + 1, y}, "›", chev);
+            if (!count_txt.empty()) {
+                tuinator::Style cnt_style;
+                cnt_style.foreground_rgb = pal.text_muted;
+                cnt_style.background_rgb = row_bg;
+                clipped.draw_text({right_anchor_x - 1 - count_w, y}, count_txt, cnt_style);
+            }
+            clipped.draw_text({right_anchor_x, y}, "▾", chev);
+        } else {
+            clipped.draw_text({value_x, y}, shown_val, value_style);
+            tuinator::Style chev;
+            chev.foreground_rgb = pal.text_muted;
+            chev.background_rgb = row_bg;
+            clipped.draw_text({right_anchor_x, y}, "▾", chev);
         }
-        clipped.draw_text({value_x + right_x, y}, "▸", value_style);
         return;
     }
 
@@ -3010,61 +3237,195 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             filled = 1;
         }
 
-        tuinator::Style track = value_style;
-        track.dim = false;
-        if (!selected) {
-            const tuinator::Style panel_bg = ui_overlay_panel_style();
-            track.background_rgb = panel_bg.background_rgb;
-            track.foreground_rgb = panel_bg.foreground_rgb;
-        }
+        tuinator::Style track;
+        track.background_rgb = pal.bg_well;
+        track.foreground_rgb = pal.bg_well;
         clipped.fill_rect({layout.bar_x, y, layout.bar_w, 1}, ' ', track);
 
         if (filled > 0) {
-            tuinator::Style fill = value_style;
-            fill.dim = false;
-            fill.foreground_rgb = selected ? ui_accent() : ui_emphasis();
+            tuinator::Style fill;
+            fill.foreground_rgb = selected ? pal.accent_primary : pal.accent_primary_tint;
             fill.background_rgb = fill.foreground_rgb;
             clipped.fill_rect({layout.bar_x, y, filled, 1}, ' ', fill);
-            if (selected) {
-                tuinator::Style thumb = fill;
-                thumb.bold = true;
-                thumb.background_rgb = sel_bg.background_rgb;
-                const int thumb_x = std::min(layout.bar_x + filled, layout.bar_x + layout.bar_w - 1);
-                clipped.draw_text({thumb_x, y}, "▮", thumb);
-            }
         }
 
         tuinator::Style pct_style = value_style;
-        pct_style.dim = !selected;
-        pct_style.foreground_rgb = selected ? ui_text() : ui_secondary_text();
+        pct_style.foreground_rgb = selected ? pal.text_primary : pal.text_muted;
         clipped.draw_text({layout.pct_x, y}, std::to_string(pct) + "%", pct_style);
         return;
     }
 
-    if (row.kind == Row::Kind::Text || row.kind == Row::Kind::IntValue || row.kind == Row::Kind::FloatValue) {
-        tuinator::Style field_style = value_style;
-        if (row.enum_key != "none") {
-            field_style.background_rgb = selected ? sel_bg.background_rgb : ui_list_active_bg();
-        }
-        if (row.enum_key == "model") {
-            rendered = " " + value + " ";
-            clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), field_style);
-            tuinator::Style help = ui_app_theme().accent;
-            if (!selected) {
-                help.dim = true;
-            }
-            clipped.draw_text({value_x + std::max(0, value_w - 4), y}, "(?)", help);
+    // 3.6 Keybind / Shortcut Fields (Split Keycaps, zero ✎)
+    if (row.kind == Row::Kind::Text && settings_ui::is_keybind_row_key(row.enum_key)) {
+        if (recording_keybind_ && recording_keybind_target_ == row.enum_key) {
+            tuinator::Style rec;
+            rec.foreground_rgb = pal.accent_primary;
+            rec.background_rgb = row_bg;
+            rec.bold = true;
+            clipped.draw_text({value_x, y}, clip("● Press shortcut…", value_w), rec);
             return;
         }
-        rendered = row.enum_key == "none" ? value : (" " + value + " ");
-        if (row.kind == Row::Kind::Text && row.enum_key != "none") {
-            rendered += " ✎";
+        settings_ui::draw_keycaps(clipped, value_x, y, value, pal, row_bg, selected && pane_focused, value_w);
+        return;
+    }
+
+    // 3.5 Editable Values & Numeric Steppers (zero box when idle, recessed bg.well when editing)
+    if (row.kind == Row::Kind::IntValue || row.kind == Row::Kind::FloatValue) {
+        const bool is_editing = editing_text_ && text_edit_target_ == row.enum_key;
+        if (is_editing) {
+            const int well_w = std::max(8, std::min(value_w, 22));
+            tuinator::Style well;
+            well.background_rgb = pal.bg_well;
+            well.foreground_rgb = pal.text_primary;
+            clipped.fill_rect({value_x, y, well_w, 1}, ' ', well);
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_well;
+            clipped.draw_text({value_x, y}, "▎", bar);
+            clipped.draw_text({value_x + 2, y}, clip(value, well_w - 3), well);
+            return;
         }
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), field_style);
+        if (selected && pane_focused) {
+            const bool at_min = numeric_at_min(row);
+            const bool at_max = numeric_at_max(row);
+            tuinator::Style minus_s;
+            minus_s.foreground_rgb = at_min ? pal.text_muted : pal.accent_primary;
+            minus_s.background_rgb = row_bg;
+            tuinator::Style plus_s;
+            plus_s.foreground_rgb = at_max ? pal.text_muted : pal.accent_primary;
+            plus_s.background_rgb = row_bg;
+            const std::string shown = clip(value, std::max(0, value_w - 4));
+            const int shown_w = tuinator::text_display_width(shown);
+            // Zero shift: − sits in gutter at value_x - 2!
+            clipped.draw_text({value_x - 2, y}, "−", minus_s);
+            clipped.draw_text({value_x, y}, shown, value_style);
+            clipped.draw_text({value_x + shown_w + 2, y}, "+", plus_s);
+            return;
+        }
+        clipped.draw_text({value_x, y}, clip(value, value_w), value_style);
+        return;
+    }
+
+    if (row.kind == Row::Kind::Text) {
+        const bool is_editing = editing_text_ && text_edit_target_ == row.enum_key;
+        if (is_editing) {
+            const int well_w = std::max(10, value_w);
+            tuinator::Style well;
+            well.background_rgb = pal.bg_well;
+            well.foreground_rgb = pal.text_primary;
+            clipped.fill_rect({value_x, y, well_w, 1}, ' ', well);
+            tuinator::Style bar;
+            bar.foreground_rgb = pal.accent_primary;
+            bar.background_rgb = pal.bg_well;
+            clipped.draw_text({value_x, y}, "▎", bar);
+            clipped.draw_text({value_x + 2, y}, clip(value, well_w - 3), well);
+            return;
+        }
+        clipped.draw_text({value_x, y}, clip(value, value_w), value_style);
         return;
     }
 
     clipped.draw_text({value_x, y}, clip(value, value_w), value_style);
+}
+
+std::vector<SettingsModal::NavItem> SettingsModal::build_nav_items() const {
+    std::vector<NavItem> items;
+    std::vector<std::pair<int, std::string>> active_sections;
+    for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+        if (rows_[static_cast<std::size_t>(i)].kind == Row::Kind::Section) {
+            active_sections.emplace_back(i, rows_[static_cast<std::size_t>(i)].label);
+        }
+    }
+
+    for (int i = 0; i < category_count(); ++i) {
+        const Category cat = static_cast<Category>(i);
+        NavItem cat_item;
+        cat_item.is_category = true;
+        cat_item.category = cat;
+        cat_item.label = category_title(cat, true);
+        items.push_back(std::move(cat_item));
+
+        if (cat == category_ && nav_expanded_category_ == static_cast<int>(cat) &&
+            active_sections.size() >= 2) {
+            for (std::size_t s = 0; s < active_sections.size(); ++s) {
+                NavItem sec_item;
+                sec_item.is_category = false;
+                sec_item.category = cat;
+                sec_item.section_row_index = active_sections[s].first;
+                sec_item.label = active_sections[s].second;
+                sec_item.is_last_child = (s + 1 == active_sections.size());
+                items.push_back(std::move(sec_item));
+            }
+        }
+    }
+    return items;
+}
+
+void SettingsModal::move_nav_selection(int delta) {
+    const std::vector<NavItem> items = build_nav_items();
+    if (items.empty()) {
+        return;
+    }
+    int cur = 0;
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        const NavItem& it = items[static_cast<std::size_t>(i)];
+        if (nav_selected_section_row_ >= 0) {
+            if (!it.is_category && it.category == category_ && it.section_row_index == nav_selected_section_row_) {
+                cur = i;
+                break;
+            }
+        } else if (it.is_category && it.category == category_) {
+            cur = i;
+            break;
+        }
+    }
+    const int next = std::clamp(cur + delta, 0, static_cast<int>(items.size()) - 1);
+    const NavItem& target = items[static_cast<std::size_t>(next)];
+    if (target.is_category) {
+        if (target.category != category_) {
+            set_category(target.category);
+        } else {
+            nav_selected_section_row_ = -1;
+            mark_dirty();
+        }
+    } else {
+        nav_selected_section_row_ = target.section_row_index;
+        content_scroll_ = target.section_row_index;
+        int first = target.section_row_index + 1;
+        while (first < static_cast<int>(rows_.size()) && !row_is_interactive(first)) {
+            ++first;
+        }
+        if (first < static_cast<int>(rows_.size())) {
+            selected_row_ = first;
+        }
+        sync_content_scroll();
+        mark_dirty();
+    }
+}
+
+bool SettingsModal::hit_nav_item(tuinator::Point local, NavItem& out) const {
+    const PanelRect panel = panel_rect();
+    if (local.x < panel.x + 1 || local.x >= panel.x + nav_width()) {
+        return false;
+    }
+    const int idx = local.y - panel.y - 2;
+    const std::vector<NavItem> items = build_nav_items();
+    if (idx < 0 || idx >= static_cast<int>(items.size())) {
+        return false;
+    }
+    out = items[static_cast<std::size_t>(idx)];
+    return true;
+}
+
+bool SettingsModal::hit_scope_toggle(tuinator::Point local) const {
+    if (chat_only_) {
+        return false;
+    }
+    const PanelRect panel = panel_rect();
+    if (local.y != panel.y) {
+        return false;
+    }
+    return local.x >= panel.x + panel.w - 22 && local.x < panel.x + panel.w - 1;
 }
 
 void SettingsModal::paint(tuinator::PaintContext& ctx) const {
@@ -3074,28 +3435,43 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
     tuinator::Canvas& canvas = ctx.canvas;
     const PanelRect panel = panel_rect();
     const tuinator::Rect box{panel.x, panel.y, panel.w, panel.h};
-    const tuinator::Theme& theme = ui_app_theme();
-    tuinator::Style panel_bg = ui_overlay_panel_style();
+    const settings_ui::Palette pal = settings_ui::palette(any_child_overlay_open());
+    tuinator::Style panel_bg;
+    panel_bg.background_rgb = pal.bg_panel;
+    panel_bg.foreground_rgb = pal.text_primary;
 
     canvas.with_clip(box, [&](tuinator::Canvas& clipped) {
         const tuinator::Rect inner{0, 0, panel.w, panel.h};
         clipped.fill_rect(inner, ' ', panel_bg);
         paint_frame(clipped, panel);
 
-        tuinator::Style title_style = theme.heading;
+        tuinator::Style title_style;
+        title_style.foreground_rgb = pal.text_primary;
+        title_style.background_rgb = pal.bg_panel;
+        title_style.bold = !any_child_overlay_open();
         const std::string settings_title = ui_tr("common", "app.settings_title");
         clipped.draw_text({2, 0}, " " + (settings_title.empty() ? "Settings" : settings_title) + " ", title_style);
         if (!chat_only_) {
             const std::string scope_word = draft_.scope == "project" ? ui_tr("settings", "scope.project")
                                                                      : ui_tr("settings", "scope.chat");
             const std::string scope_fallback = draft_.scope == "project" ? "Project" : "Chat";
-            const std::string save_prefix = ui_tr("settings", "scope.save_to");
-            const std::string scope_text = (save_prefix.empty() ? "Save to:" : save_prefix) + " ◂ " +
-                                           (scope_word.empty() ? scope_fallback : scope_word) + " ▸";
+            const std::string word = scope_word.empty() ? scope_fallback : scope_word;
+            const std::string scope_text = " Scope: ‹ " + word + " › ";
             const int scope_w = tuinator::text_display_width(scope_text);
-            tuinator::Style scope_style = theme.label;
-            scope_style.foreground_rgb = ui_text();
-            clipped.draw_text({std::max(2, panel.w - scope_w - 2), 0}, scope_text, scope_style);
+            const int sx = std::max(2, panel.w - scope_w - 2);
+            tuinator::Style scope_lbl;
+            scope_lbl.foreground_rgb = pal.text_muted;
+            scope_lbl.background_rgb = pal.bg_panel;
+            tuinator::Style scope_val;
+            scope_val.foreground_rgb = pal.text_primary;
+            scope_val.background_rgb = pal.bg_panel;
+            tuinator::Style scope_chev;
+            scope_chev.foreground_rgb = pal.accent_primary;
+            scope_chev.background_rgb = pal.bg_panel;
+            clipped.draw_text({sx, 0}, " Scope: ", scope_lbl);
+            clipped.draw_text({sx + 8, 0}, "‹ ", scope_chev);
+            clipped.draw_text({sx + 10, 0}, word, scope_val);
+            clipped.draw_text({sx + 10 + tuinator::text_display_width(word), 0}, " › ", scope_chev);
         }
 
         const int nav_w = nav_width();
@@ -3103,37 +3479,61 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
         const int value_x = content_x + key_col_width();
         const int value_w = std::max(0, panel.w - value_x - 2);
         const int sep_y = footer_sep_y(panel);
+        const int help_row = footer_help_y(panel);
         const int footer_row = footer_y(panel);
 
-        tuinator::Style nav_heading = theme.muted;
-        nav_heading.dim = !focus_nav_;
-        if (focus_nav_) {
-            nav_heading.foreground_rgb = ui_section_heading();
-            nav_heading.foreground = tuinator::Color::Default;
-            nav_heading.bold = true;
-        }
+        tuinator::Style nav_heading;
+        nav_heading.foreground_rgb = (focus_nav_ && !any_child_overlay_open()) ? pal.text_primary : pal.text_muted;
+        nav_heading.background_rgb = pal.bg_panel;
+        nav_heading.bold = focus_nav_ && !any_child_overlay_open();
         const std::string nav_categories = ui_tr("settings", "nav.categories");
-        clipped.draw_text({1, 1},
-                          clip(nav_categories.empty() ? "Categories" : nav_categories, nav_w - 1), nav_heading);
+        clipped.draw_text({2, 1},
+                          clip(nav_categories.empty() ? "Categories" : nav_categories, nav_w - 3), nav_heading);
 
-        tuinator::Style content_heading = theme.muted;
-        content_heading.dim = focus_nav_;
-        if (!focus_nav_) {
-            content_heading.foreground_rgb = ui_section_heading();
-            content_heading.foreground = tuinator::Color::Default;
-            content_heading.bold = true;
-        }
+        tuinator::Style content_heading;
+        content_heading.foreground_rgb = (!focus_nav_ && !any_child_overlay_open()) ? pal.text_primary : pal.text_muted;
+        content_heading.background_rgb = pal.bg_panel;
+        content_heading.bold = !focus_nav_ && !any_child_overlay_open();
         clipped.draw_text({content_x, 1}, clip(category_subtitle(), value_x + value_w - content_x), content_heading);
 
-        for (int i = 0; i < category_count(); ++i) {
-            const Category cat = static_cast<Category>(i);
-            const bool active = cat == category_;
-            tuinator::Style style = active ? theme.accent : theme.muted;
-            if (!focus_nav_) {
-                style.dim = true;
+        const std::vector<NavItem> nav_items = build_nav_items();
+        const bool nav_focused = focus_nav_ && !any_child_overlay_open();
+        for (int i = 0; i < static_cast<int>(nav_items.size()) && (2 + i) < sep_y; ++i) {
+            const NavItem& it = nav_items[static_cast<std::size_t>(i)];
+            const bool is_active = it.is_category
+                                       ? (it.category == category_ && nav_selected_section_row_ < 0)
+                                       : (it.category == category_ && it.section_row_index == nav_selected_section_row_);
+            const tuinator::Rgb row_bg =
+                is_active ? (nav_focused ? pal.bg_row_focus : pal.bg_row_focus_dim) : pal.bg_panel;
+
+            if (is_active) {
+                tuinator::Style fill;
+                fill.background_rgb = row_bg;
+                clipped.fill_rect({1, 2 + i, nav_w - 1, 1}, ' ', fill);
+                tuinator::Style bar;
+                bar.foreground_rgb = nav_focused ? pal.accent_primary : pal.text_muted;
+                bar.background_rgb = row_bg;
+                clipped.draw_text({1, 2 + i}, "▎", bar);
             }
-            const std::string label = (active ? "› " : "  ") + category_title(cat, true);
-            clipped.draw_text({1, 2 + i}, clip(label, nav_w - 1), style);
+
+            if (it.is_category) {
+                tuinator::Style style;
+                style.background_rgb = row_bg;
+                style.foreground_rgb = is_active ? pal.text_primary
+                                                 : (it.category == category_ ? pal.text_primary : pal.text_label);
+                style.bold = (it.category == category_);
+                clipped.draw_text({3, 2 + i}, clip(it.label, nav_w - 4), style);
+            } else {
+                const std::string conn = it.is_last_child ? "└─ " : "├─ ";
+                tuinator::Style conn_style;
+                conn_style.foreground_rgb = pal.border_default;
+                conn_style.background_rgb = row_bg;
+                clipped.draw_text({3, 2 + i}, conn, conn_style);
+                tuinator::Style style;
+                style.background_rgb = row_bg;
+                style.foreground_rgb = is_active ? pal.text_primary : pal.text_muted;
+                clipped.draw_text({6, 2 + i}, clip(it.label, nav_w - 7), style);
+            }
         }
 
         const int row_start_y = content_row_start_y();
@@ -3143,58 +3543,53 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
             if (row >= static_cast<int>(rows_.size())) {
                 break;
             }
-            int pointer_row = -1;
-            if (pointer_valid_) {
-                hit_content_row_for_hint(pointer_local_, pointer_row);
-            }
             const bool selected = !focus_nav_ && row == selected_row_;
-            const bool hovered = row == pointer_row || row == hover_row_;
-            paint_content_row(clipped, rows_[row], row_start_y + vis, content_x, value_x, value_w,
-                              selected || hovered);
+            paint_content_row(clipped, rows_[row], row_start_y + vis, content_x, value_x, value_w, selected);
         }
 
         if (static_cast<int>(rows_.size()) > visible_rows && visible_rows > 0) {
-            tuinator::Style scroll_mark = theme.muted;
-            scroll_mark.dim = true;
+            tuinator::Style scroll_mark;
+            scroll_mark.foreground_rgb = pal.text_muted;
+            scroll_mark.background_rgb = pal.bg_panel;
             const int mark_x = panel.w - 2;
             if (content_scroll_ > 0) {
                 clipped.draw_text({mark_x, row_start_y}, "▲", scroll_mark);
             }
             if (content_scroll_ + visible_rows < static_cast<int>(rows_.size())) {
-                clipped.draw_text({mark_x, sep_y - 2}, "▼", scroll_mark);
+                clipped.draw_text({mark_x, sep_y - 1}, "▼", scroll_mark);
             }
         }
 
+        // Two-line Footer: Line 1 = Context Help / inline error, Line 2 = Keybind Bar
         std::string hint;
         int hint_row = -1;
-        if (pointer_valid_) {
-            hit_content_row_for_hint(pointer_local_, hint_row);
-        }
-        if (hint_row < 0) {
-            hint_row = hover_row_;
-        }
-        if (hint_row < 0 && !focus_nav_ && selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size()) &&
+        if (!focus_nav_ && selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size()) &&
             row_is_interactive(selected_row_)) {
             hint_row = selected_row_;
+        } else if (hover_row_ >= 0 && hover_row_ < static_cast<int>(rows_.size())) {
+            hint_row = hover_row_;
         }
         if (hint_row >= 0 && hint_row < static_cast<int>(rows_.size())) {
             hint = row_hint_text(rows_[static_cast<std::size_t>(hint_row)]);
         }
-        if (!hint.empty() && sep_y > row_start_y + 1) {
-            tuinator::Style hint_style = theme.muted;
-            hint_style.dim = true;
-            clipped.draw_text({content_x, sep_y - 1}, clip(hint, panel.w - content_x - 2), hint_style);
+        if (!hint.empty()) {
+            tuinator::Style hint_style;
+            hint_style.foreground_rgb = !inline_error_.empty() ? pal.semantic_danger_fill : pal.text_label;
+            hint_style.background_rgb = pal.bg_panel;
+            clipped.draw_text({2, help_row}, clip(hint, panel.w - 4), hint_style);
         }
 
-        const std::string footer_help = ui_tr("common", "app.settings_footer_help");
-        const std::string footer =
-            footer_help.empty() ? " Esc: close   Tab: pane   Space/Enter: change   ←/→: cycle" : footer_help;
-        clipped.draw_text({2, footer_row}, clip(footer, panel.w - 22), theme.muted);
+        const std::string footer = "Esc close · Tab pane · Enter activate · ←/→ cycle";
+        tuinator::Style keybind_style;
+        keybind_style.foreground_rgb = pal.text_muted;
+        keybind_style.background_rgb = pal.bg_panel;
+        clipped.draw_text({2, footer_row}, clip(footer, panel.w - 20), keybind_style);
         if (is_dirty()) {
-            tuinator::Style apply_style = theme.accent;
+            tuinator::Style apply_style;
+            apply_style.foreground_rgb = pal.accent_primary;
+            apply_style.background_rgb = pal.bg_panel;
             apply_style.bold = true;
-            const std::string apply_label = ui_tr("common", "app.settings_footer_apply");
-            const std::string apply_text = apply_label.empty() ? " Ctrl+S: apply " : apply_label;
+            const std::string apply_text = "Ctrl+S apply";
             const int apply_w = tuinator::text_display_width(apply_text);
             clipped.draw_text({std::max(2, panel.w - apply_w - 2), footer_row}, apply_text, apply_style);
         }
@@ -3207,15 +3602,11 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
 }
 
 bool SettingsModal::hit_nav(tuinator::Point local, Category& cat) const {
-    const PanelRect panel = panel_rect();
-    if (local.x < panel.x + 1 || local.x >= panel.x + nav_width()) {
+    NavItem item;
+    if (!hit_nav_item(local, item)) {
         return false;
     }
-    const int row = local.y - panel.y - 2;
-    if (row < 0 || row >= category_count()) {
-        return false;
-    }
-    cat = static_cast<Category>(row);
+    cat = item.category;
     return true;
 }
 
@@ -3309,15 +3700,37 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
 
     const auto apply_settings = [this]() { apply_draft_to_backend(); };
 
+    if (recording_keybind_) {
+        if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+            apply_keybind_record_key(*key);
+            return true;
+        }
+        return true;
+    }
+
     if (editing_text_) {
         if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
             if (key->key == tuinator::Key::Escape) {
                 cancel_text_edit();
+                inline_error_.clear();
                 return true;
             }
-            if (key->key == tuinator::Key::Tab) {
+            if (key->key == tuinator::Key::Tab || key->key == tuinator::Key::BackTab) {
+                const bool back = (key->key == tuinator::Key::BackTab) || key->shift;
                 commit_text_edit();
-                focus_nav_ = !focus_nav_;
+                focus_nav_ = back ? true : !focus_nav_;
+                note_dirty();
+                return true;
+            }
+            if (key->ctrl && (key->character == 'j' || key->character == 'n')) {
+                commit_text_edit();
+                move_selected_row(1);
+                note_dirty();
+                return true;
+            }
+            if (key->ctrl && (key->character == 'k' || key->character == 'p')) {
+                commit_text_edit();
+                move_selected_row(-1);
                 note_dirty();
                 return true;
             }
@@ -3333,8 +3746,10 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             if (key->character >= 32 && key->character < 127) {
                 const bool numeric_field = text_edit_target_ == "max_tokens" || text_edit_target_ == "max_steps" ||
                                            text_edit_target_ == "thought_max_chars" ||
-                                           text_edit_target_ == "context_window";
-                const bool float_field = text_edit_target_ == "temperature";
+                                           text_edit_target_ == "context_window" ||
+                                           text_edit_target_ == "stt_sample_rate";
+                const bool float_field = text_edit_target_ == "temperature" ||
+                                         text_edit_target_ == "stt_silence_level";
                 if (numeric_field) {
                     if (key->character < '0' || key->character > '9') {
                         return true;
@@ -3366,11 +3781,18 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
 
     if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
         if (key->key == tuinator::Key::Escape) {
+            if (!focus_nav_) {
+                focus_nav_ = true;
+                inline_error_.clear();
+                note_dirty();
+                return true;
+            }
             close(false);
             return true;
         }
-        if (key->key == tuinator::Key::Tab) {
+        if (key->key == tuinator::Key::Tab || key->key == tuinator::Key::BackTab) {
             focus_nav_ = !focus_nav_;
+            inline_error_.clear();
             note_dirty();
             return true;
         }
@@ -3381,34 +3803,58 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
         }
         if (focus_nav_) {
             if (key->key == tuinator::Key::Down || key->character == 'j') {
-                const int next = std::min(category_count() - 1, static_cast<int>(category_) + 1);
-                set_category(static_cast<Category>(next));
+                move_nav_selection(1);
                 return true;
             }
             if (key->key == tuinator::Key::Up || key->character == 'k') {
-                const int next = std::max(0, static_cast<int>(category_) - 1);
-                set_category(static_cast<Category>(next));
+                move_nav_selection(-1);
                 return true;
             }
-            if (key->key == tuinator::Key::Right || key->key == tuinator::Key::Enter) {
+            if (key->key == tuinator::Key::Right || key->character == 'l') {
+                int section_count = 0;
+                for (const auto& r : rows_) {
+                    if (r.kind == Row::Kind::Section) {
+                        ++section_count;
+                    }
+                }
+                if (section_count >= 2 && nav_expanded_category_ != static_cast<int>(category_)) {
+                    nav_expanded_category_ = static_cast<int>(category_);
+                    mark_dirty();
+                }
+                return true;
+            }
+            if (key->key == tuinator::Key::Left || key->character == 'h') {
+                if (nav_expanded_category_ == static_cast<int>(category_)) {
+                    nav_expanded_category_ = -1;
+                    nav_selected_section_row_ = -1;
+                    mark_dirty();
+                }
+                return true;
+            }
+            if (key->key == tuinator::Key::Enter) {
                 focus_nav_ = false;
-                selected_row_ = first_interactive_row();
+                if (nav_selected_section_row_ < 0) {
+                    selected_row_ = first_interactive_row();
+                }
                 sync_content_scroll();
                 note_dirty();
                 return true;
             }
         } else {
             if (key->key == tuinator::Key::Down || key->character == 'j') {
+                inline_error_.clear();
                 move_selected_row(1);
                 note_dirty();
                 return true;
             }
             if (key->key == tuinator::Key::Up || key->character == 'k') {
+                inline_error_.clear();
                 move_selected_row(-1);
                 note_dirty();
                 return true;
             }
             if (key->key == tuinator::Key::Left || key->character == 'h') {
+                inline_error_.clear();
                 if (row_is_interactive(selected_row_)) {
                     const Row& r = rows_[selected_row_];
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
@@ -3429,8 +3875,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     }
                     if (r.kind == Row::Kind::EnumCycle || r.kind == Row::Kind::ProviderCycle ||
                         r.kind == Row::Kind::PresetCombo || r.kind == Row::Kind::IntValue ||
-                        r.kind == Row::Kind::FloatValue || r.kind == Row::Kind::PercentBar) {
-                        cycle_row_value(selected_row_, -1);
+                        r.kind == Row::Kind::FloatValue || r.kind == Row::Kind::PercentBar ||
+                        r.kind == Row::Kind::BoolToggle || r.kind == Row::Kind::BuiltinToolToggle ||
+                        r.kind == Row::Kind::SkillAllowToggle) {
+                        const int mult = (key->shift && (r.kind == Row::Kind::IntValue || r.kind == Row::Kind::FloatValue)) ? 5 : 1;
+                        cycle_row_value(selected_row_, -mult);
                         note_dirty();
                         return true;
                     }
@@ -3440,6 +3889,7 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 return true;
             }
             if (key->key == tuinator::Key::Right || key->character == 'l') {
+                inline_error_.clear();
                 if (row_is_interactive(selected_row_)) {
                     const Row& r = rows_[selected_row_];
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
@@ -3458,10 +3908,29 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         mark_dirty();
                         return true;
                     }
-                    cycle_row_value(selected_row_, 1);
+                    const int mult = (key->shift && (r.kind == Row::Kind::IntValue || r.kind == Row::Kind::FloatValue)) ? 5 : 1;
+                    cycle_row_value(selected_row_, mult);
                     note_dirty();
                 }
                 return true;
+            }
+            // Keybind reset/unbind on Backspace / Delete
+            if ((key->key == tuinator::Key::Backspace || key->key == tuinator::Key::Delete) &&
+                row_is_interactive(selected_row_) &&
+                settings_ui::is_keybind_row_key(rows_[selected_row_].enum_key)) {
+                clear_keybind_row(selected_row_);
+                return true;
+            }
+            // Direct digit / '.' / '-' typing on numeric row enters Inline Edit Mode immediately
+            if (row_is_interactive(selected_row_)) {
+                const Row& r = rows_[selected_row_];
+                const bool is_num = r.kind == Row::Kind::IntValue || r.kind == Row::Kind::FloatValue;
+                if (is_num && !key->ctrl && !key->alt &&
+                    ((key->character >= '0' && key->character <= '9') ||
+                     (r.kind == Row::Kind::FloatValue && key->character == '.'))) {
+                    begin_value_edit(selected_row_, std::string(1, key->character), true);
+                    return true;
+                }
             }
             if (!focus_nav_ && row_is_interactive(selected_row_) && rows_[selected_row_].enum_key == "model" &&
                 (key->character == '?' || key->character == 'i' || key->character == 'I')) {
@@ -3483,10 +3952,19 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             if (key->key == tuinator::Key::Enter || key->character == ' ') {
                 if (row_is_interactive(selected_row_)) {
                     const Row& r = rows_[selected_row_];
-                    if (r.kind == Row::Kind::ProviderCycle) {
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_revoke_paired" &&
+                        web_admin_.paired_devices_count <= 0) {
+                        mark_dirty();
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Text && settings_ui::is_keybind_row_key(r.enum_key)) {
+                        begin_keybind_record(selected_row_);
+                    } else if (r.kind == Row::Kind::ProviderCycle) {
                         open_provider_fuzzy(r.enum_key == "project_provider");
                     } else if (r.kind == Row::Kind::EnumCycle && r.enum_key == "ui_theme") {
                         open_theme_fuzzy();
+                    } else if (r.kind == Row::Kind::EnumCycle || r.kind == Row::Kind::PresetCombo) {
+                        open_enum_fuzzy(selected_row_);
                     } else if (r.kind == Row::Kind::FixedValue) {
                         note_dirty();
                     } else if (r.kind == Row::Kind::Text || r.kind == Row::Kind::IntValue ||
@@ -3581,15 +4059,29 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 close(true);
                 return true;
             }
-            Category cat;
-            if (hit_nav(local, cat) && (chat_only_ || draft_.scope == "chat")) {
-                focus_nav_ = true;
-                set_category(cat);
+            if (hit_scope_toggle(local) && mouse->action == tuinator::MouseAction::Release &&
+                mouse->button == tuinator::MouseButton::Left) {
+                toggle_scope();
                 return true;
             }
-            if (hit_model_row_help(local) && mouse->action == tuinator::MouseAction::Release &&
-                mouse->button == tuinator::MouseButton::Left) {
-                open_model_detail(current_model_id());
+            NavItem nav_item;
+            if (hit_nav_item(local, nav_item)) {
+                focus_nav_ = true;
+                if (nav_item.is_category) {
+                    set_category(nav_item.category);
+                } else {
+                    nav_selected_section_row_ = nav_item.section_row_index;
+                    content_scroll_ = nav_item.section_row_index;
+                    int first = nav_item.section_row_index + 1;
+                    while (first < static_cast<int>(rows_.size()) && !row_is_interactive(first)) {
+                        ++first;
+                    }
+                    if (first < static_cast<int>(rows_.size())) {
+                        selected_row_ = first;
+                    }
+                    sync_content_scroll();
+                    mark_dirty();
+                }
                 return true;
             }
             int row = 0;
@@ -3605,12 +4097,20 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     selected_row_ = row;
                     if (row_is_interactive(row) && content_row_click_on_value(local)) {
                         const Row& r = rows_[row];
+                        if (r.kind == Row::Kind::Action && r.enum_key == "web_accounts_tree") {
+                            activate_row(row, 1);
+                            return true;
+                        }
                         if (r.kind == Row::Kind::ProviderCycle) {
                             open_provider_fuzzy(r.enum_key == "project_provider");
                         } else if (r.kind == Row::Kind::Text && r.enum_key == "model") {
                             open_model_fuzzy();
+                        } else if (r.kind == Row::Kind::Text && settings_ui::is_keybind_row_key(r.enum_key)) {
+                            begin_keybind_record(row);
                         } else if (r.kind == Row::Kind::EnumCycle && r.enum_key == "ui_theme") {
                             open_theme_fuzzy();
+                        } else if (r.kind == Row::Kind::EnumCycle || r.kind == Row::Kind::PresetCombo) {
+                            open_enum_fuzzy(row);
                         } else if (r.kind == Row::Kind::IntValue || r.kind == Row::Kind::FloatValue) {
                             begin_value_edit(row);
                         } else if (r.kind == Row::Kind::Text) {
@@ -3623,9 +4123,9 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                    r.web_user_index < static_cast<int>(web_admin_.users.size())) {
                             const PanelRect panel = panel_rect();
                             const int value_x = panel.x + nav_width() + 2 + key_col_width();
-                            const int approve_w = tuinator::text_display_width(" Approve ");
+                            const int approve_w = settings_ui::pill_width("Approve");
                             const int reject_x = value_x + approve_w + 2;
-                            const int reject_w = tuinator::text_display_width(" Reject ");
+                            const int reject_w = settings_ui::pill_width("Reject");
                             auto& u = web_admin_.users[static_cast<std::size_t>(r.web_user_index)];
                             if (local.x >= value_x && local.x < value_x + approve_w) {
                                 u.pending_action = "approve_user";

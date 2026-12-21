@@ -127,8 +127,7 @@ TAIJI_TUI_TEST(settings_web_users_renders_qr_controls_trees_and_button_without_b
     TAIJI_TUI_CHECK(collapsed.find("[ + Create") == std::string::npos);
     TAIJI_TUI_CHECK(collapsed.find("[ Open QR ]") == std::string::npos);
     TAIJI_TUI_CHECK(collapsed.find("[ Revoke") == std::string::npos);
-    TAIJI_TUI_CHECK(collapsed.find("+ Create") != std::string::npos ||
-                    collapsed.find("+ Anlegen") != std::string::npos);
+    TAIJI_TUI_CHECK(collapsed.find("+ Add") != std::string::npos);
 
     // Tree headers show counts and stay collapsed by default
     TAIJI_TUI_CHECK(collapsed.find("▸ Profile requests (1)") != std::string::npos ||
@@ -168,8 +167,7 @@ TAIJI_TUI_TEST(settings_web_users_tree_expand_shows_pending_and_accounts) {
     send_key(modal, tuinator::Key::Enter);
     TAIJI_TUI_CHECK(modal.last_web_admin_action_for_test().find("\"action\":\"reject\"") != std::string::npos);
 
-    // Move past Add account -> Accounts (1) tree
-    send_key(modal, tuinator::Key::Down);
+    // Move past kumpel -> Accounts (1) tree (no standalone Add account row; + Add is inline)
     send_key(modal, tuinator::Key::Down);
     send_key(modal, tuinator::Key::Enter); // expand Accounts
     const std::string accounts_open = render_modal_snapshot(modal);
@@ -252,11 +250,11 @@ TAIJI_TUI_TEST(settings_web_users_create_user_dialog_masks_passwords_and_checks_
     send_text(modal, "bob");
     send_key(modal, tuinator::Key::Enter);
 
-    // Enter password and confirm it is masked as ***** (never plaintext)
+    // Enter password and confirm it is masked as ••••••••• (never plaintext)
     send_text(modal, "secret123");
     const std::string pw_snap = render_modal_snapshot(modal);
     TAIJI_TUI_CHECK(pw_snap.find("bob") != std::string::npos);
-    TAIJI_TUI_CHECK(pw_snap.find("*********") != std::string::npos);
+    TAIJI_TUI_CHECK(pw_snap.find("•••••••••") != std::string::npos);
     TAIJI_TUI_CHECK(pw_snap.find("secret123") == std::string::npos);
 
     // Move to confirm password and enter a mismatched value
@@ -294,11 +292,11 @@ TAIJI_TUI_TEST(settings_web_users_create_user_dialog_role_and_escape_cancel) {
     modal.set_web_admin_state_for_test(sample_web_admin_state());
     modal.select_category_for_test(SettingsModal::Category::WebUsers);
 
-    // Open dialog via keyboard navigation to "Add account" button
+    // Open dialog via keyboard navigation to the standalone New account (+ Add) row
     // Interactive rows (with both trees collapsed):
     // 0: LAN server, 1: QR mode, 2: Show QR, 3: Share URL, 4: Paired devices,
-    // 5: Allow signup, 6: Profile requests (1), 7: Add account
-    for (int i = 0; i < 7; ++i) {
+    // 5: Allow signup, 6: Profile requests (1), 7: Accounts (1), 8: New account (+ Add)
+    for (int i = 0; i < 8; ++i) {
         send_key(modal, tuinator::Key::Down);
     }
     send_key(modal, tuinator::Key::Enter);
@@ -340,7 +338,7 @@ TAIJI_TUI_TEST(settings_web_users_manage_account_mouse_save_and_delete) {
     modal.select_category_for_test(SettingsModal::Category::WebUsers);
 
     // Expand Accounts (1) and open alice's Manage Account dialog
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 7; ++i) {
         send_key(modal, tuinator::Key::Down);
     }
     send_key(modal, tuinator::Key::Enter); // expand Accounts
@@ -355,7 +353,7 @@ TAIJI_TUI_TEST(settings_web_users_manage_account_mouse_save_and_delete) {
     TAIJI_TUI_CHECK(!modal.manage_user_overlay_open());
     TAIJI_TUI_CHECK(modal.last_web_admin_action_for_test().find("\"action\":\"update_user\"") != std::string::npos);
 
-    // Reopen Manage Account and click Delete -> asks for confirmation first (does NOT delete yet)
+    // Reopen Manage Account and click Delete -> morphs inline to Confirm Delete? (does NOT delete yet)
     send_key(modal, tuinator::Key::Enter);
     TAIJI_TUI_CHECK(modal.manage_user_overlay_open());
     const std::string snap2 = render_modal_snapshot(modal);
@@ -366,23 +364,19 @@ TAIJI_TUI_TEST(settings_web_users_manage_account_mouse_save_and_delete) {
     TAIJI_TUI_CHECK(modal.last_web_admin_action_for_test().find("\"action\":\"delete\"") == std::string::npos);
 
     const std::string confirm_snap = render_modal_snapshot(modal);
-    TAIJI_TUI_CHECK(confirm_snap.find("alice") != std::string::npos);
-    TAIJI_TUI_CHECK(confirm_snap.find("cannot be undone") != std::string::npos ||
-                    confirm_snap.find("rückgängig") != std::string::npos);
+    TAIJI_TUI_CHECK(confirm_snap.find("Confirm Delete?") != std::string::npos);
 
-    // Clicking Cancel in the confirmation returns to Manage Account without deleting
+    // Clicking Cancel closes Manage Account without deleting
     int cancel_x = -1, cancel_y = -1;
     TAIJI_TUI_CHECK(find_text_pos(confirm_snap, " Cancel ", cancel_x, cancel_y));
     send_mouse_click(modal, cancel_x + 2, cancel_y);
-    TAIJI_TUI_CHECK(modal.manage_user_overlay_open());
+    TAIJI_TUI_CHECK(!modal.manage_user_overlay_open());
     TAIJI_TUI_CHECK(modal.last_web_admin_action_for_test().find("\"action\":\"delete\"") == std::string::npos);
 
-    // Click Delete again, then confirm Delete -> actually deletes
+    // Reopen, click Delete twice -> actually deletes
+    send_key(modal, tuinator::Key::Enter);
     send_mouse_click(modal, del_x + 2, del_y);
-    const std::string confirm_snap2 = render_modal_snapshot(modal);
-    int confirm_del_x = -1, confirm_del_y = -1;
-    TAIJI_TUI_CHECK(find_text_pos(confirm_snap2, " Delete    Cancel ", confirm_del_x, confirm_del_y));
-    send_mouse_click(modal, confirm_del_x + 2, confirm_del_y);
+    send_mouse_click(modal, del_x + 2, del_y);
     TAIJI_TUI_CHECK(!modal.manage_user_overlay_open());
     TAIJI_TUI_CHECK(modal.last_web_admin_action_for_test().find("\"action\":\"delete\"") != std::string::npos);
 }
