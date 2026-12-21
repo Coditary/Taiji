@@ -216,15 +216,11 @@ bool RightAnchoredSplit::route_mouse_to_child(const tuinator::MouseEvent& mouse)
     }
 
     if (main_ != nullptr && main_->bounds().contains(mouse.position)) {
-        if (tuinator::Widget* hit = main_->hit_test(mouse.position)) {
-            return hit->handle_event(mouse);
-        }
+        return main_->handle_event(mouse);
     }
 
     if (sidebar_ != nullptr && sidebar_->bounds().contains(mouse.position)) {
-        if (tuinator::Widget* hit = sidebar_->hit_test(mouse.position)) {
-            return hit->handle_event(mouse);
-        }
+        return sidebar_->handle_event(mouse);
     }
 
     return false;

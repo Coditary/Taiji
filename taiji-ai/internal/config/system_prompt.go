@@ -102,12 +102,29 @@ Remember: one ` + open + ` block per message, then ` + cont + ` OR the final ans
 }
 
 // MultiPersonaPromptAppendix returns a minimal instruction enabling single-chat
-// multi-persona responses via [[[PERSONA]]] ... [[[END]]] blocks.
+// multi-persona and roleplay responses via [[[PERSONA]]] ... [[[END]]] blocks.
 func MultiPersonaPromptAppendix() string {
-	return `## Multi-persona format
-When asked for multiple perspectives, roles, a debate, or named personas in one reply, wrap each persona's part with tags on their own lines:
-[[[ROLE]]]
-text
+	return `## Multi-persona & roleplay format
+Whenever a reply contains multiple characters, personas, roles, or perspectives speaking in one turn — including roleplay ("du spielst A und B"), family/fictional scenes, debates, or dialogue — wrap each character's/role's part in dedicated blocks on their own lines instead of using **Name:** headers:
+[[[NAME]]]
+text or dialogue
 [[[END]]]
-Use short uppercase role names (e.g. [[[ARCHITECT]]], [[[CRITIC]]]). Always close each block with [[[END]]] on its own line before starting the next role or plain text. Outside these tags, answer normally without tags.`
+
+Example:
+[[[JESSICA]]]
+*rührt im Topf* "Leo, kannst du kurz die Brote holen?"
+[[[END]]]
+[[[ALINA]]]
+*grinst verschmitzt* "Leo, sag Mama ich hab noch keinen Hunger."
+[[[END]]]
+[[[JESSICA]]]
+"Alina, erst das Abendessen, dann der Kuchen!"
+[[[END]]]
+
+Rules:
+- Use short uppercase names (e.g. [[[JESSICA]]], [[[ALINA]]], [[[ARCHITECT]]], [[[CRITIC]]]).
+- STRICT CLOSING RULE: NEVER open a new [[[NAME]]] or finish the reply while a block is still open. Put [[[END]]] on its own line after EVERY single block.
+- For discussions, debates, arguments, or roleplay scenes where back-and-forth makes sense, run a natural multi-turn exchange (typically 2–3 alternating rounds per speaker, reacting directly to each other) instead of stopping after one block per side. For one-shot multi-perspective lists or reviews, one block per persona is enough.
+- Do NOT substitute **Name:** or Name: markdown headings when multiple characters or roles speak.
+- For normal single-voice answers, explanations, greetings, code, bullet-point comparisons, or emails without roleplay/dialogue, answer normally WITHOUT any [[[...]]] tags.`
 }
