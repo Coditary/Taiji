@@ -455,6 +455,9 @@ void SettingsModal::close(bool applied) {
     hover_row_ = -1;
     pointer_valid_ = false;
     fuzzy_open_ = false;
+    qr_overlay_open_ = false;
+    close_create_user_overlay();
+    close_manage_user_overlay();
     editing_text_ = false;
     dirty_ = false;
     if (on_closed_) {
@@ -469,6 +472,9 @@ void SettingsModal::set_category(Category cat) {
     content_scroll_ = 0;
     hover_row_ = -1;
     editing_text_ = false;
+    if (cat == Category::WebUsers) {
+        reload_web_admin_state();
+    }
     rebuild_rows();
     selected_row_ = first_interactive_row();
     sync_content_scroll();
@@ -497,6 +503,9 @@ std::string SettingsModal::category_title(Category cat, bool short_nav) const {
         case Category::Shortcuts:
             return short_nav ? ui_tr("settings", "categories.shortcuts_short")
                              : ui_tr("settings", "categories.shortcuts");
+        case Category::WebUsers:
+            return short_nav ? ui_tr("settings", "categories.web_users_short")
+                             : ui_tr("settings", "categories.web_users");
         default:
             return "";
     }
@@ -507,7 +516,9 @@ std::string SettingsModal::category_subtitle() const {
 }
 
 void SettingsModal::localize_settings_row(Row& row) {
-    if (!row.enum_key.empty()) {
+    if (!row.enum_key.empty() && row.enum_key != "web_pending_user" && row.enum_key != "web_account_user" &&
+        row.enum_key != "web_pending_tree" && row.enum_key != "web_accounts_tree" &&
+        row.enum_key != "web_pending_empty" && row.enum_key != "web_accounts_empty") {
         row.label = ui_settings_row_label(row.enum_key, row.label);
     }
 }
@@ -1289,6 +1300,134 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             rows.push_back(theme_key);
             break;
         }
+        case Category::WebUsers: {
+            Row sec_lan;
+            sec_lan.kind = Row::Kind::Section;
+            sec_lan.label = settings_section_label("web_lan", "Web & QR");
+            rows.push_back(sec_lan);
+
+            Row lan_srv;
+            lan_srv.label = "LAN web server";
+            lan_srv.kind = Row::Kind::BoolToggle;
+            lan_srv.enum_key = "web_lan_server";
+            rows.push_back(lan_srv);
+
+            Row qr_mode;
+            qr_mode.label = "QR code mode";
+            qr_mode.kind = Row::Kind::EnumCycle;
+            qr_mode.enum_key = "web_qr_mode";
+            qr_mode.enum_values = {"login", "admin_pair"};
+            rows.push_back(qr_mode);
+
+            Row show_qr;
+            show_qr.label = "Show QR code";
+            show_qr.kind = Row::Kind::Action;
+            show_qr.enum_key = "web_show_qr";
+            rows.push_back(show_qr);
+
+            Row qr_url;
+            qr_url.label = "Share URL";
+            qr_url.kind = Row::Kind::FixedValue;
+            qr_url.enum_key = "web_qr_url";
+            rows.push_back(qr_url);
+
+            Row revoke_paired;
+            revoke_paired.label = "Paired devices";
+            revoke_paired.kind = Row::Kind::Action;
+            revoke_paired.enum_key = "web_revoke_paired";
+            rows.push_back(revoke_paired);
+
+            Row gap1;
+            gap1.kind = Row::Kind::Gap;
+            rows.push_back(gap1);
+
+            Row allow_signup;
+            allow_signup.label = "Allow profile requests";
+            allow_signup.kind = Row::Kind::BoolToggle;
+            allow_signup.enum_key = "web_allow_signup";
+            rows.push_back(allow_signup);
+
+            std::vector<int> pending_indices;
+            std::vector<int> account_indices;
+            for (int i = 0; i < static_cast<int>(web_admin_.users.size()); ++i) {
+                if (web_admin_.users[static_cast<std::size_t>(i)].status == "pending") {
+                    pending_indices.push_back(i);
+                } else {
+                    account_indices.push_back(i);
+                }
+            }
+
+            Row pending_tree;
+            const std::string pending_title = settings_section_label("pending_requests", "Profile requests");
+            pending_tree.label = (web_pending_expanded_ ? std::string("▾ ") : std::string("▸ ")) + pending_title +
+                                 " (" + std::to_string(pending_indices.size()) + ")";
+            pending_tree.kind = Row::Kind::Action;
+            pending_tree.enum_key = "web_pending_tree";
+            rows.push_back(pending_tree);
+
+            if (web_pending_expanded_) {
+                if (pending_indices.empty()) {
+                    Row empty_p;
+                    empty_p.label = "  └─ " + settings_empty_label("pending_none", "(no pending requests)");
+                    empty_p.kind = Row::Kind::FixedValue;
+                    empty_p.enum_key = "web_pending_empty";
+                    rows.push_back(empty_p);
+                } else {
+                    for (std::size_t k = 0; k < pending_indices.size(); ++k) {
+                        const int idx = pending_indices[k];
+                        const auto& u = web_admin_.users[static_cast<std::size_t>(idx)];
+                        const bool last = (k + 1 == pending_indices.size());
+                        Row p;
+                        p.label = (last ? "  └─ " : "  ├─ ") + u.username;
+                        p.kind = Row::Kind::Action;
+                        p.enum_key = "web_pending_user";
+                        p.web_user_index = idx;
+                        rows.push_back(p);
+                    }
+                }
+            }
+
+            Row gap2;
+            gap2.kind = Row::Kind::Gap;
+            rows.push_back(gap2);
+
+            Row create_u;
+            create_u.label = "Add account";
+            create_u.kind = Row::Kind::Action;
+            create_u.enum_key = "web_create_user";
+            rows.push_back(create_u);
+
+            Row accounts_tree;
+            const std::string accounts_title = settings_section_label("web_accounts", "Accounts");
+            accounts_tree.label = (web_accounts_expanded_ ? std::string("▾ ") : std::string("▸ ")) + accounts_title +
+                                  " (" + std::to_string(account_indices.size()) + ")";
+            accounts_tree.kind = Row::Kind::Action;
+            accounts_tree.enum_key = "web_accounts_tree";
+            rows.push_back(accounts_tree);
+
+            if (web_accounts_expanded_) {
+                if (account_indices.empty()) {
+                    Row empty_a;
+                    empty_a.label = "  └─ " + settings_empty_label("web_accounts_none", "(no accounts yet)");
+                    empty_a.kind = Row::Kind::FixedValue;
+                    empty_a.enum_key = "web_accounts_empty";
+                    rows.push_back(empty_a);
+                } else {
+                    for (std::size_t k = 0; k < account_indices.size(); ++k) {
+                        const int idx = account_indices[k];
+                        const auto& u = web_admin_.users[static_cast<std::size_t>(idx)];
+                        const bool last = (k + 1 == account_indices.size());
+                        Row a;
+                        a.label = (last ? "  └─ " : "  ├─ ") + u.username;
+                        a.kind = Row::Kind::Action;
+                        a.enum_key = "web_account_user";
+                        a.web_user_index = idx;
+                        rows.push_back(a);
+                    }
+                }
+            }
+            break;
+        }
         default:
             break;
     }
@@ -1363,6 +1502,12 @@ bool SettingsModal::row_bool_toggle_on(const Row& row) const {
     }
     if (row.enum_key == "stt_trim_silence") {
         return draft_.stt_trim_silence;
+    }
+    if (row.enum_key == "web_lan_server") {
+        return web_admin_.running;
+    }
+    if (row.enum_key == "web_allow_signup") {
+        return web_admin_.allow_signup;
     }
     return false;
 }
@@ -1486,6 +1631,15 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                     joined += draft_.council_actors[i];
                 }
                 return joined;
+            }
+            if (row.enum_key == "web_qr_url") {
+                if (!web_admin_.running) {
+                    return "(server stopped)";
+                }
+                return web_admin_.qr_mode == "admin_pair" ? web_admin_.admin_pair_url : web_admin_.login_url;
+            }
+            if (row.enum_key == "web_pending_empty" || row.enum_key == "web_accounts_empty") {
+                return "";
             }
             return "";
         case Row::Kind::IntValue:
@@ -1644,8 +1798,20 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 }
                 return ui_settings_option("stt_quality", draft_.stt_quality, draft_.stt_quality);
             }
+            if (row.enum_key == "web_qr_mode") {
+                return web_admin_.qr_mode == "admin_pair" ? "Admin (Direct)" : "Normal (Login)";
+            }
             return "";
         case Row::Kind::BoolToggle:
+            if (row.enum_key == "web_lan_server") {
+                if (!web_admin_.running) {
+                    return settings_bool_label(false);
+                }
+                return web_admin_.managed_by_tui ? "on (TUI)" : "on (external)";
+            }
+            if (row.enum_key == "web_allow_signup") {
+                return settings_bool_label(web_admin_.allow_signup);
+            }
             if (row.enum_key == "decisions_enabled") {
                 return settings_bool_label(draft_.decisions_enabled);
             }
@@ -1730,12 +1896,50 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             return settings_presentation_label(draft_.presentation);
         }
+        case Row::Kind::Action: {
+            if (row.enum_key == "web_show_qr") {
+                return web_admin_.running ? "Open QR" : "Start & Open QR";
+            }
+            if (row.enum_key == "web_revoke_paired") {
+                return "Revoke (" + std::to_string(web_admin_.paired_devices_count) + ")";
+            }
+            if (row.enum_key == "web_create_user") {
+                const std::string label = ui_tr("settings", "create_user_dialog.submit");
+                return "+ " + (label.empty() ? std::string("Create") : label) + "...";
+            }
+            if (row.enum_key == "web_pending_tree") {
+                return web_pending_expanded_ ? "hide" : "show";
+            }
+            if (row.enum_key == "web_accounts_tree") {
+                return web_accounts_expanded_ ? "hide" : "show";
+            }
+            if (row.enum_key == "web_pending_user" && row.web_user_index >= 0 &&
+                row.web_user_index < static_cast<int>(web_admin_.users.size())) {
+                const auto& u = web_admin_.users[static_cast<std::size_t>(row.web_user_index)];
+                if (u.pending_action == "approve_admin") {
+                    return "Approve (Admin)";
+                }
+                if (u.pending_action == "reject") {
+                    return "Reject";
+                }
+                return "Approve (Chats)";
+            }
+            if (row.enum_key == "web_account_user" && row.web_user_index >= 0 &&
+                row.web_user_index < static_cast<int>(web_admin_.users.size())) {
+                const auto& u = web_admin_.users[static_cast<std::size_t>(row.web_user_index)];
+                return u.role == "admin" ? "Admin · Manage" : "Chats only · Manage";
+            }
+            return "";
+        }
         default:
             return "";
     }
 }
 
 std::string SettingsModal::row_hint_text(const Row& row) const {
+    if (category_ == Category::WebUsers && !web_admin_.status_message.empty()) {
+        return web_admin_.status_message;
+    }
     if (row.enum_key == "permission_add" || permission_rule_index(row.enum_key) >= 0) {
         const std::string hint = ui_settings_row_hint("permission_rule", "");
         if (!hint.empty()) {
@@ -2265,6 +2469,11 @@ void SettingsModal::activate_row(int row, int direction) {
             } else if (r.enum_key == "stream_pacing") {
                 field = &draft_.stream_pacing;
                 current = draft_.stream_pacing;
+            } else if (r.enum_key == "web_qr_mode") {
+                web_admin_.qr_mode = (web_admin_.qr_mode == "admin_pair") ? "login" : "admin_pair";
+                web_admin_.status_message.clear();
+                mark_dirty();
+                break;
             }
             if (field != nullptr && !r.enum_values.empty()) {
                 std::size_t idx = 0;
@@ -2348,6 +2557,15 @@ void SettingsModal::activate_row(int row, int direction) {
                 if (on_preview_) {
                     on_preview_(draft_);
                 }
+            } else if (r.enum_key == "web_lan_server") {
+                toggle_web_lan_server();
+                return;
+            } else if (r.enum_key == "web_allow_signup") {
+                const bool next = !web_admin_.allow_signup;
+                run_web_admin_action(std::string("{\"action\":\"set_allow_signup\",\"allow\":") +
+                                         (next ? "true" : "false") + "}",
+                                     next ? "Profile requests enabled." : "Profile requests disabled.");
+                return;
             }
             break;
         case Row::Kind::PresetCombo: {
@@ -2424,6 +2642,48 @@ void SettingsModal::activate_row(int row, int direction) {
         case Row::Kind::PackAllowToggle: {
             if (r.pack_index >= 0 && r.pack_index < static_cast<int>(draft_.packs_available.size())) {
                 toggle_pack_enabled(draft_.packs_available[static_cast<std::size_t>(r.pack_index)]);
+            }
+            break;
+        }
+        case Row::Kind::Action: {
+            if (r.enum_key == "web_show_qr") {
+                if (!web_admin_.running) {
+                    toggle_web_lan_server();
+                }
+                if (web_admin_.running) {
+                    qr_overlay_open_ = true;
+                    mark_dirty();
+                }
+                return;
+            }
+            if (r.enum_key == "web_revoke_paired") {
+                run_web_admin_action("{\"action\":\"revoke_paired\"}", "Revoked all paired admin devices.");
+                return;
+            }
+            if (r.enum_key == "web_create_user") {
+                open_create_user_overlay();
+                return;
+            }
+            if (r.enum_key == "web_pending_tree") {
+                web_pending_expanded_ = !web_pending_expanded_;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "web_accounts_tree") {
+                web_accounts_expanded_ = !web_accounts_expanded_;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "web_pending_user") {
+                execute_web_user_action(row);
+                return;
+            }
+            if (r.enum_key == "web_account_user" && r.web_user_index >= 0 &&
+                r.web_user_index < static_cast<int>(web_admin_.users.size())) {
+                open_manage_user_overlay(r.web_user_index);
+                return;
             }
             break;
         }
@@ -2516,7 +2776,9 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         mcp_expandable = mcp_server_has_tools(mcp_server_name);
     }
     const bool mcp_tool_child = row.kind == Row::Kind::MCPToolToggle;
-    const bool skip_selection_marker = mcp_expandable || mcp_tool_child;
+    const bool skip_selection_marker = mcp_expandable || mcp_tool_child ||
+                                         row.enum_key == "web_pending_tree" || row.enum_key == "web_accounts_tree" ||
+                                         row.enum_key == "web_pending_user" || row.enum_key == "web_account_user";
 
     if (selected) {
         const int row_w = std::max(1, value_x + value_w - content_x + 1);
@@ -2644,13 +2906,78 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         return;
     }
     if (row.kind == Row::Kind::EnumCycle && row.enum_key == "ui_theme") {
-        rendered = "[ " + value + " ]";
-        clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), value_style);
+        tuinator::Style field_style = value_style;
+        field_style.background_rgb = selected ? ui_accent() : ui_list_active_bg();
+        if (selected) {
+            field_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
+            field_style.bold = true;
+        }
+        rendered = " " + value + " ";
+        clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), field_style);
         tuinator::Style help = ui_app_theme().accent;
         if (!selected) {
             help.dim = true;
         }
         clipped.draw_text({value_x + std::max(0, value_w - 4), y}, "(⌕)", help);
+        return;
+    }
+    if (row.kind == Row::Kind::Action &&
+        (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user")) {
+        tuinator::Style btn_style = value_style;
+        btn_style.bold = true;
+        if (row.enum_key == "web_create_user" || selected) {
+            btn_style.background_rgb = ui_accent();
+            btn_style.foreground_rgb = tuinator::Rgb{15, 18, 24};
+        } else {
+            btn_style.background_rgb = ui_list_active_bg();
+            btn_style.foreground_rgb = ui_text();
+        }
+        rendered = " " + value + " ";
+        clipped.draw_text({value_x, y}, clip(rendered, value_w), btn_style);
+        return;
+    }
+    if (row.kind == Row::Kind::Action && row.enum_key == "web_account_user") {
+        tuinator::Style badge_style = value_style;
+        badge_style.background_rgb = selected ? ui_accent() : ui_list_active_bg();
+        badge_style.foreground_rgb = selected ? tuinator::Rgb{15, 18, 24} : ui_text();
+        badge_style.bold = selected;
+        rendered = " " + value + " ";
+        clipped.draw_text({value_x, y}, clip(rendered, value_w), badge_style);
+        return;
+    }
+    if (row.kind == Row::Kind::Action &&
+        (row.enum_key == "web_pending_tree" || row.enum_key == "web_accounts_tree")) {
+        tuinator::Style tree_hint = theme.muted;
+        tree_hint.dim = !selected;
+        tree_hint.background_rgb = selected ? sel_bg.background_rgb : ui_overlay_panel_style().background_rgb;
+        clipped.draw_text({value_x, y}, clip(value, value_w), tree_hint);
+        return;
+    }
+    if (row.kind == Row::Kind::Action && row.enum_key == "web_pending_user") {
+        bool is_reject = false;
+        if (row.web_user_index >= 0 && row.web_user_index < static_cast<int>(web_admin_.users.size())) {
+            is_reject = (web_admin_.users[static_cast<std::size_t>(row.web_user_index)].pending_action == "reject");
+        }
+        const std::string approve_txt = " Approve ";
+        const std::string reject_txt = " Reject ";
+
+        tuinator::Style approve_style = value_style;
+        approve_style.bold = selected && !is_reject;
+        approve_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
+        approve_style.background_rgb =
+            (selected && !is_reject) ? tuinator::Rgb{62, 168, 98} : tuinator::Rgb{42, 118, 70};
+
+        tuinator::Style reject_style = value_style;
+        reject_style.bold = selected && is_reject;
+        reject_style.foreground_rgb = tuinator::Rgb{255, 255, 255};
+        reject_style.background_rgb =
+            (selected && is_reject) ? tuinator::Rgb{208, 62, 68} : tuinator::Rgb{140, 46, 52};
+
+        clipped.draw_text({value_x, y}, approve_txt, approve_style);
+        const int reject_x = value_x + tuinator::text_display_width(approve_txt) + 2;
+        if (reject_x < value_x + value_w) {
+            clipped.draw_text({reject_x, y}, reject_txt, reject_style);
+        }
         return;
     }
     if (row.kind == Row::Kind::EnumCycle || row.kind == Row::Kind::ProviderCycle ||
@@ -2715,9 +3042,13 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
 
     if (row.kind == Row::Kind::Text || row.kind == Row::Kind::IntValue || row.kind == Row::Kind::FloatValue) {
+        tuinator::Style field_style = value_style;
+        if (row.enum_key != "none") {
+            field_style.background_rgb = selected ? sel_bg.background_rgb : ui_list_active_bg();
+        }
         if (row.enum_key == "model") {
-            rendered = "[ " + value + " ]";
-            clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), value_style);
+            rendered = " " + value + " ";
+            clipped.draw_text({value_x, y}, clip(rendered, std::max(0, value_w - 5)), field_style);
             tuinator::Style help = ui_app_theme().accent;
             if (!selected) {
                 help.dim = true;
@@ -2725,11 +3056,11 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             clipped.draw_text({value_x + std::max(0, value_w - 4), y}, "(?)", help);
             return;
         }
-        rendered = "[ " + value + " ]";
+        rendered = row.enum_key == "none" ? value : (" " + value + " ");
         if (row.kind == Row::Kind::Text && row.enum_key != "none") {
             rendered += " ✎";
         }
-        clipped.draw_text({value_x, y}, clip(rendered, value_w), value_style);
+        clipped.draw_text({value_x, y}, clip(rendered, value_w), field_style);
         return;
     }
 
@@ -2870,6 +3201,9 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
         paint_fuzzy_overlay(clipped, panel);
         paint_model_detail_overlay(clipped, panel);
     });
+    paint_qr_overlay(canvas);
+    paint_create_user_overlay(canvas);
+    paint_manage_user_overlay(canvas);
 }
 
 bool SettingsModal::hit_nav(tuinator::Point local, Category& cat) const {
@@ -2956,6 +3290,15 @@ tuinator::Widget* SettingsModal::hit_test_focusable(tuinator::Point point) {
 bool SettingsModal::handle_event(const tuinator::Event& event) {
     if (!open_) {
         return false;
+    }
+    if (qr_overlay_open_) {
+        return handle_qr_overlay_event(event);
+    }
+    if (create_user_open_) {
+        return handle_create_user_overlay_event(event);
+    }
+    if (manage_user_open_) {
+        return handle_manage_user_overlay_event(event);
     }
     if (model_detail_open_) {
         return handle_model_detail_event(event);
@@ -3066,16 +3409,31 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 return true;
             }
             if (key->key == tuinator::Key::Left || key->character == 'h') {
-                if (row_is_interactive(selected_row_) &&
-                    (rows_[selected_row_].kind == Row::Kind::EnumCycle ||
-                     rows_[selected_row_].kind == Row::Kind::ProviderCycle ||
-                     rows_[selected_row_].kind == Row::Kind::PresetCombo ||
-                     rows_[selected_row_].kind == Row::Kind::IntValue ||
-                     rows_[selected_row_].kind == Row::Kind::FloatValue ||
-                     rows_[selected_row_].kind == Row::Kind::PercentBar)) {
-                    cycle_row_value(selected_row_, -1);
-                    note_dirty();
-                    return true;
+                if (row_is_interactive(selected_row_)) {
+                    const Row& r = rows_[selected_row_];
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
+                        cycle_web_user_action(selected_row_, -1);
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_tree") {
+                        web_pending_expanded_ = false;
+                        rebuild_rows();
+                        mark_dirty();
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_accounts_tree") {
+                        web_accounts_expanded_ = false;
+                        rebuild_rows();
+                        mark_dirty();
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::EnumCycle || r.kind == Row::Kind::ProviderCycle ||
+                        r.kind == Row::Kind::PresetCombo || r.kind == Row::Kind::IntValue ||
+                        r.kind == Row::Kind::FloatValue || r.kind == Row::Kind::PercentBar) {
+                        cycle_row_value(selected_row_, -1);
+                        note_dirty();
+                        return true;
+                    }
                 }
                 focus_nav_ = true;
                 note_dirty();
@@ -3083,6 +3441,23 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             }
             if (key->key == tuinator::Key::Right || key->character == 'l') {
                 if (row_is_interactive(selected_row_)) {
+                    const Row& r = rows_[selected_row_];
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
+                        cycle_web_user_action(selected_row_, 1);
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_tree") {
+                        web_pending_expanded_ = true;
+                        rebuild_rows();
+                        mark_dirty();
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "web_accounts_tree") {
+                        web_accounts_expanded_ = true;
+                        rebuild_rows();
+                        mark_dirty();
+                        return true;
+                    }
                     cycle_row_value(selected_row_, 1);
                     note_dirty();
                 }
@@ -3124,7 +3499,8 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         note_dirty();
                     } else if (r.kind == Row::Kind::BoolToggle || r.kind == Row::Kind::MCPToggle ||
                                r.kind == Row::Kind::MCPToolToggle || r.kind == Row::Kind::BuiltinToolToggle ||
-                               r.kind == Row::Kind::SkillAllowToggle || r.kind == Row::Kind::PackAllowToggle) {
+                               r.kind == Row::Kind::SkillAllowToggle || r.kind == Row::Kind::PackAllowToggle ||
+                               r.kind == Row::Kind::Action) {
                         activate_row(selected_row_, 1);
                     } else {
                         cycle_row_value(selected_row_, 1);
@@ -3242,6 +3618,22 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         } else if (r.kind == Row::Kind::PercentBar) {
                             update_percent_bar_from_local(local, row);
                             percent_bar_drag_row_ = -1;
+                        } else if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user" &&
+                                   r.web_user_index >= 0 &&
+                                   r.web_user_index < static_cast<int>(web_admin_.users.size())) {
+                            const PanelRect panel = panel_rect();
+                            const int value_x = panel.x + nav_width() + 2 + key_col_width();
+                            const int approve_w = tuinator::text_display_width(" Approve ");
+                            const int reject_x = value_x + approve_w + 2;
+                            const int reject_w = tuinator::text_display_width(" Reject ");
+                            auto& u = web_admin_.users[static_cast<std::size_t>(r.web_user_index)];
+                            if (local.x >= value_x && local.x < value_x + approve_w) {
+                                u.pending_action = "approve_user";
+                                execute_web_user_action(row);
+                            } else if (local.x >= reject_x && local.x < reject_x + reject_w) {
+                                u.pending_action = "reject";
+                                execute_web_user_action(row);
+                            }
                         } else {
                             activate_row(row, arrow_cycle_direction(local, row));
                         }
@@ -3253,6 +3645,10 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                 draft_.mcp_available[static_cast<std::size_t>(r.mcp_index)]);
                             rebuild_rows();
                             note_dirty();
+                        } else if (r.kind == Row::Kind::Action &&
+                                   (r.enum_key == "web_pending_tree" || r.enum_key == "web_accounts_tree" ||
+                                    r.enum_key == "web_create_user" || r.enum_key == "web_account_user")) {
+                            activate_row(row, 1);
                         } else {
                             mark_dirty();
                         }

@@ -66,6 +66,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -85,6 +86,7 @@ import (
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/runtime"
+	"github.com/coditary/taiji/internal/server/web"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/skills"
 	"github.com/coditary/taiji/internal/tools/builtin"
@@ -114,6 +116,12 @@ type runtimeHandle struct {
 	sttStreamCancel context.CancelFunc
 	sttStreamDone   chan struct{}
 	sttAccum        string
+
+	webMu   sync.Mutex
+	webSrv  *web.Server
+	webHTTP *http.Server
+	webInfo *web.LANRuntimeInfo
+	webMDNS *web.MDNSAdvertiser
 
 	thinkLevel string
 }
@@ -303,6 +311,7 @@ func taiji_close(handle C.uint64_t) {
 		h.cancel = nil
 	}
 	h.mu.Unlock()
+	h.stopEmbeddedLANServer()
 	h.closeRuntime()
 }
 
@@ -438,13 +447,7 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		return 0
 	}
 
-	providerID := strings.TrimSpace(C.GoString(provider))
-	if providerID == "" {
-		providerID = strings.TrimSpace(h.cfg.DefaultProvider)
-	}
-	if providerID == "" && h.session != nil {
-		providerID = h.session.ResolveProviderID(h.cfg)
-	}
+	providerID := chatProviderID(C.GoString(provider), h.session, h.cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
@@ -683,6 +686,23 @@ func taiji_session_id(handle C.uint64_t) *C.char {
 		return C.CString("")
 	}
 	return C.CString(h.session.State.ID)
+}
+
+// chatProviderID resolves the provider for a chat turn.
+// An empty caller argument uses the session selection, then the project default.
+func chatProviderID(explicit string, sess *session.Session, cfg *taijicfg.Config) string {
+	if id := strings.TrimSpace(explicit); id != "" {
+		return id
+	}
+	if sess != nil {
+		if id := sess.ResolveProviderID(cfg); id != "" {
+			return id
+		}
+	}
+	if cfg != nil {
+		return strings.TrimSpace(cfg.DefaultProvider)
+	}
+	return ""
 }
 
 func activeProviderID(h *runtimeHandle) string {
@@ -1963,8 +1983,11 @@ func settingsJSON(handle C.uint64_t, scope *C.char, refreshProviders bool) *C.ch
 	}
 	if refreshProviders && h.cfg != nil {
 		res, err := provider.RefreshProvidersFromWuji(context.Background(), h.cfg)
-		if err == nil && res.Connected && (res.Added > 0 || res.Updated > 0) {
+		if err == nil && (res.Added > 0 || res.Updated > 0) {
 			_ = h.cfg.Save()
+			if rt, rtErr := h.getRuntime(); rtErr == nil && rt != nil && rt.Providers != nil {
+				_ = rt.Providers.EnsureFromConfig(h.cfg)
+			}
 		}
 	}
 	payload := buildSettingsPayload(h, C.GoString(scope))

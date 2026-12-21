@@ -109,6 +109,10 @@ char* taiji_provider_model_details(uint64_t handle, char* provider_id, char* mod
 int taiji_template_apply(uint64_t handle, char* template_id);
 char* taiji_presentation_mode(uint64_t handle);
 
+char* taiji_web_admin_state(uint64_t handle);
+char* taiji_web_lan_set_running(uint64_t handle, int start);
+char* taiji_web_admin_action(uint64_t handle, char* json_payload);
+
 #ifdef __cplusplus
 }
 #endif

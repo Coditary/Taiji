@@ -12,7 +12,9 @@
     "appearance": "Appearance",
     "appearance_short": "Look",
     "shortcuts": "Keyboard Shortcuts",
-    "shortcuts_short": "Keys"
+    "shortcuts_short": "Keys",
+    "web_users": "Web & Users",
+    "web_users_short": "Web/Users"
   },
   "nav": {
     "categories": "Categories"
@@ -49,7 +51,10 @@
     "assistant_messages": "Assistant messages",
     "labels_motion": "Labels & Motion",
     "global": "Global",
-    "language": "Language"
+    "language": "Language",
+    "web_lan": "Web & QR",
+    "pending_requests": "Profile requests",
+    "web_accounts": "Accounts"
   },
   "empty": {
     "mcp_none": "(none connected)",
@@ -57,7 +62,9 @@
     "skills_none": "(none loaded)",
     "packs_none": "(none — add .taiji/packs/<name>/)",
     "builtin_tools_none": "(none)",
-    "council_actors_none": "(use /council add <id>)"
+    "council_actors_none": "(use /council add <id>)",
+    "pending_none": "(no pending requests)",
+    "web_accounts_none": "(no accounts yet)"
   },
   "rows": {
     "permission_add": {
@@ -67,6 +74,42 @@
     "permission_rule": {
       "label": "Rule",
       "hint": "Enter edits action | resource. Left and right cycle ask, allow, and deny. Empty text removes the rule."
+    },
+    "web_lan_server": {
+      "label": "LAN web server",
+      "hint": "Toggle the LAN web server (0.0.0.0:7331) or show an external running server."
+    },
+    "web_qr_mode": {
+      "label": "QR code mode",
+      "hint": "Normal opens the login screen; Admin pairs directly with full admin access."
+    },
+    "web_show_qr": {
+      "label": "Show QR code",
+      "hint": "Enter/Space opens the scannable QR code (Left/Right or Tab switches Normal/Admin)."
+    },
+    "web_qr_url": {
+      "label": "Share URL",
+      "hint": "URL encoded in the QR code for the selected mode."
+    },
+    "web_revoke_paired": {
+      "label": "Paired devices",
+      "hint": "Enter/Space revokes all paired admin device tokens."
+    },
+    "web_allow_signup": {
+      "label": "Allow profile requests",
+      "hint": "Allow LAN visitors to request a profile that you approve here."
+    },
+    "web_create_user": {
+      "label": "Add account",
+      "hint": "Enter/Space opens the Create account dialog with username and masked password confirmation."
+    },
+    "web_pending_user": {
+      "label": "Pending request",
+      "hint": "Left/Right chooses Approve (Chats), Approve (Admin), or Reject. Enter executes."
+    },
+    "web_account_user": {
+      "label": "Account",
+      "hint": "Left/Right chooses Keep, Switch Role, or Delete. Enter executes."
     },
     "session_name": {
       "label": "Chat name",
@@ -412,5 +455,30 @@
       "allowed": "Allowed",
       "blocked": "Blocked"
     }
+  },
+  "create_user_dialog": {
+    "title": "Create account",
+    "username": "Username",
+    "password": "Password",
+    "password_confirm": "Confirm password",
+    "role": "Role",
+    "role_user": "Chats only",
+    "role_admin": "Admin",
+    "submit": "Create",
+    "cancel": "Cancel",
+    "hint": "Tab/↑↓: field · ←/→: role · Enter: next/create · Esc: cancel",
+    "err_username_short": "Username must be at least 2 characters.",
+    "err_password_short": "Password must be at least 4 characters.",
+    "err_password_mismatch": "Passwords do not match.",
+    "err_username_exists": "Username already exists."
+  },
+  "manage_user_dialog": {
+    "title": "Manage account",
+    "password_optional": "New password (opt.)",
+    "save": "Save",
+    "delete": "Delete",
+    "confirm_delete_prompt": "Delete this account? This cannot be undone.",
+    "confirm_delete_hint": "Enter: delete · Esc: cancel",
+    "hint": "Tab/↑↓: field · ←/→: role · Enter: save · Esc: cancel"
   }
 }

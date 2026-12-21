@@ -1,0 +1,38 @@
+# Bottom Status Footer specification
+# Derived from: taiji-tui/src/status_footer.*, chat_app.cpp, ui_navigation.cpp
+version: 1
+id: status_footer
+test_id: status.footer
+
+targets:
+  tui: taiji-tui/src/status_footer.cpp
+  web: taiji-ui/src/components/StatusFooter.tsx
+
+height: 1_line
+
+layout:
+  left:
+    - id: vim_mode_badge
+      optional: true
+      visible_when: "vim_modal_enabled"
+      values: ["INSERT", "NORMAL"]
+    - id: work_dir_path
+      format: "shorten_home_to_tilde(work_dir)"
+      overflow: ellipsis
+  center: spacer
+  right:
+    - id: status_or_keybind_pills
+      # State-dependent text; segments on " · " render "key: label" as badge pills
+      states:
+        idle_standard: "Tab: focus · Shift+Enter: newline · Enter: send · Esc: stop"
+        idle_vim_insert: "Esc: normal · Ctrl+h/l/j/k: panes · Shift+Enter: newline · Enter: send"
+        idle_vim_normal: "i: insert · a: append · Ctrl+h/l/j/k: panes · Ctrl+T: themes · Ctrl+s: settings"
+        running_no_queue: "Generating... · Esc to stop"
+        running_with_queue: "Generating... · {count} queued"
+        queued_idle: "Enter queues another message"
+        question_active: "Answer the question · Esc: cancel"
+        editing_turn: "Editing message — Enter to resend · Esc to cancel"
+    - id: hud_line
+      optional: true
+      visible_when: "hud_line != ''"
+      separator: " · "

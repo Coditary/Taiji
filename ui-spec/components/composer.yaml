@@ -1,0 +1,150 @@
+# Composer & QuestionComposer specification
+# Derived from: taiji-tui/src/chat_input_bar.*, message_composer.*, question_composer.*, composer_*picker*
+version: 1
+id: composer
+test_id: chat.input-bar
+
+targets:
+  tui:
+    - taiji-tui/src/chat_input_bar.cpp
+    - taiji-tui/src/message_composer.cpp
+    - taiji-tui/src/question_composer.cpp
+  web:
+    - taiji-ui/src/components/Composer.tsx
+    - taiji-ui/src/components/ModelPickerPopover.tsx
+    - taiji-ui/src/components/ApprovalCard.tsx
+
+modes:
+  default: message_composer
+  question_active: question_composer
+
+message_composer:
+  test_id: composer
+  vertical_stack:
+    # Bottom-anchored inside centered chat column; order top-to-bottom:
+    - id: overlay_picker_slot
+      max_rows: 10
+      mutually_exclusive: true
+      pickers:
+        - id: model_picker
+          test_id: composer.model-picker
+          shortcut: "Ctrl+M"
+          title: "Models"
+          features: [fuzzy_filter, custom_model_input, current_checkmark]
+          web_implemented: true
+        - id: thinking_picker
+          shortcut: "Ctrl+R"
+          title: "Thinking"
+        - id: theme_picker
+          test_id: composer.theme-picker
+          shortcut: "Ctrl+T"
+          title: "Color themes"
+          features: [live_preview, revert_on_esc]
+        - id: actor_picker
+          test_id: composer.actor-picker
+          trigger: "@"
+          title: "Context"
+          sources: [actors, context_packs, workspace_files]
+        - id: composer_palette
+          test_id: composer.palette
+          trigger: "plus_button"
+          sections: [mode, skills, files_and_symbols, templates, actors, guided_graph, council, git_diff, clipboard, terminal_output, thinking, mcp_servers, model_switcher]
+
+    - id: image_attachments_bar
+      optional: true
+      visible_when: "image_attachments.length > 0"
+      item_anatomy: [thumbnail, filename, remove_button("×")]
+      on_thumbnail_click: open_composer_image_modal
+
+    - id: chips_bar
+      optional: true
+      visible_when: "context_chips.length > 0"
+      item_anatomy: "[label, remove_button('×')]"
+
+    - id: prompt_frame
+      framed: true
+      busy_animation: perimeter_wave
+      frame_legend:
+        test_id: composer.model-trigger
+        interactive: true
+        action: open_model_picker
+        parts:
+          - { id: model_icon, glyph: "🤖" }
+          - { id: model_label, required: true }
+          - { id: thinking_mode, optional: true }
+          - { id: provider_label, optional: true }
+
+      row:
+        # Exact left-to-right control order inside the prompt frame
+        order: [plus_button, text_input, speech_mic_button, submit_button]
+
+        plus_button:
+          test_id: composer.prompt.plus
+          label_closed: "+"
+          label_open: "×"
+          action: toggle_composer_palette
+          invariants:
+            - "Must either open a palette/menu or be hidden until wired — never a dead button."
+
+        text_input:
+          test_id: composer.prompt.input
+          multiline: true
+          max_visible_lines: 5
+          placeholder: "Write a message..."
+          keys:
+            Enter: "send (unless running; if picker open, confirm picker)"
+            Shift+Enter: "insert newline"
+            Ctrl+V: "paste image if clipboard has image, else paste text"
+          slash_commands_local: ["/compact", "/skills", "/decisions", "/settings"]
+
+        speech_mic_button:
+          test_id: composer.speech-mic
+          optional: true
+          states: [idle, recording, disabled]
+
+        submit_button:
+          test_id: composer.submit
+          states:
+            idle:
+              glyph: "⏎"
+              title: "Send (Enter)"
+              disabled_when: "draft.trim() == ''"
+              action: send
+            running:
+              glyph: "■"
+              title: "Stop (Esc)"
+              variant: danger
+              action: cancel
+
+question_composer:
+  # Replaces message_composer inside chat.input-bar while ask_user / permission is pending
+  framed: true
+  max_rows: 16
+  header:
+    title: "<request.header || 'Question'>"
+    suffix_custom_edit: " - Custom answer"
+    suffix_multi_tab: " (<index>/<total>)"
+    suffix_pending_queue: " [Queue <1>/<pending_count>]"
+  body:
+    scrollable: true
+    parts:
+      - question_text
+      - option_rows:
+          single_select: radio_or_button_row
+          multi_select: checkbox_row
+          fields: [label, optional_description]
+      - custom_answer_row:
+          when: "question.allow_custom"
+          edit_mode: inline_text_input
+  footer_hints:
+    custom_edit: "Enter: apply · Esc: back"
+    multi_select: "↑↓ select · Space: toggle · Enter: next"
+    single_select: "↑↓ select · Enter: confirm"
+  keys:
+    ArrowUp: previous_option
+    ArrowDown: next_option
+    Space: toggle_option_when_multi
+    Enter: confirm_or_advance
+    Tab: next_question_tab
+    Shift+Tab: previous_question_tab
+    Escape: exit_custom_edit_or_reject

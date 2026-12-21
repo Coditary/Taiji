@@ -12,7 +12,9 @@
     "appearance": "Darstellung",
     "appearance_short": "Optik",
     "shortcuts": "Tastenkürzel",
-    "shortcuts_short": "Tasten"
+    "shortcuts_short": "Tasten",
+    "web_users": "Web & Nutzer",
+    "web_users_short": "Web/Nutzer"
   },
   "nav": {
     "categories": "Kategorien"
@@ -49,7 +51,10 @@
     "assistant_messages": "Assistent-Nachrichten",
     "labels_motion": "Beschriftungen & Bewegung",
     "global": "Allgemein",
-    "language": "Sprache"
+    "language": "Sprache",
+    "web_lan": "Web & QR",
+    "pending_requests": "Profil-Anfragen",
+    "web_accounts": "Konten"
   },
   "rows": {
     "permission_add": {
@@ -59,6 +64,42 @@
     "permission_rule": {
       "label": "Rule",
       "hint": "Neue Regel. Enter bearbeitet Aktion | Ressource. Links/rechts schaltet ask, allow, deny. Leerer Text löscht."
+    },
+    "web_lan_server": {
+      "label": "LAN-Webserver",
+      "hint": "Startet/stoppt den LAN-Webserver (0.0.0.0:7331) oder zeigt eine laufende Instanz."
+    },
+    "web_qr_mode": {
+      "label": "QR-Code-Modus",
+      "hint": "Normal öffnet die Login-Seite; Admin verbindet direkt mit vollen Admin-Rechten."
+    },
+    "web_show_qr": {
+      "label": "QR-Code anzeigen",
+      "hint": "Enter/Leertaste öffnet den scanbaren QR-Code (Links/Rechts oder Tab wechselt Normal/Admin)."
+    },
+    "web_qr_url": {
+      "label": "Freigabe-URL",
+      "hint": "URL, die im QR-Code für den gewählten Modus kodiert ist."
+    },
+    "web_revoke_paired": {
+      "label": "Gekoppelte Geräte",
+      "hint": "Enter/Leertaste widerruft alle gekoppelten Admin-Geräte."
+    },
+    "web_allow_signup": {
+      "label": "Profil-Anfragen erlauben",
+      "hint": "Erlaubt LAN-Gästen ein neues Profil anzufragen, das du hier freigibst."
+    },
+    "web_create_user": {
+      "label": "Konto anlegen",
+      "hint": "Enter/Leertaste öffnet das Dialogfenster für Benutzername und bestätigtes Passwort."
+    },
+    "web_pending_user": {
+      "label": "Offene Anfrage",
+      "hint": "Links/Rechts wählt Freigeben (Chats), Freigeben (Admin) oder Ablehnen. Enter führt aus."
+    },
+    "web_account_user": {
+      "label": "Konto",
+      "hint": "Links/Rechts wählt Behalten, Rolle wechseln oder Löschen. Enter führt aus."
     },
     "session_name": {
       "label": "Chat-Name",
@@ -411,6 +452,33 @@
     "skills_none": "(nicht geladen)",
     "packs_none": "(keine — .taiji/packs/<name>/ anlegen)",
     "builtin_tools_none": "(keine)",
-    "council_actors_none": "(mit /council add <id>)"
+    "council_actors_none": "(mit /council add <id>)",
+    "pending_none": "(keine offenen Anfragen)",
+    "web_accounts_none": "(noch keine Konten)"
+  },
+  "create_user_dialog": {
+    "title": "Konto anlegen",
+    "username": "Benutzername",
+    "password": "Passwort",
+    "password_confirm": "Passwort wiederholen",
+    "role": "Rolle",
+    "role_user": "Nur Chats",
+    "role_admin": "Admin",
+    "submit": "Anlegen",
+    "cancel": "Abbrechen",
+    "hint": "Tab/↑↓: Feld · ←/→: Rolle · Enter: weiter/anlegen · Esc: Abbrechen",
+    "err_username_short": "Benutzername muss mind. 2 Zeichen haben.",
+    "err_password_short": "Passwort muss mind. 4 Zeichen haben.",
+    "err_password_mismatch": "Passwörter stimmen nicht überein.",
+    "err_username_exists": "Benutzername ist bereits vergeben."
+  },
+  "manage_user_dialog": {
+    "title": "Konto verwalten",
+    "password_optional": "Neues Passwort (opt.)",
+    "save": "Speichern",
+    "delete": "Löschen",
+    "confirm_delete_prompt": "Dieses Konto wirklich löschen? Dies kann nicht rückgängig gemacht werden.",
+    "confirm_delete_hint": "Enter: löschen · Esc: Abbrechen",
+    "hint": "Tab/↑↓: Feld · ←/→: Rolle · Enter: speichern · Esc: Abbrechen"
   }
 }

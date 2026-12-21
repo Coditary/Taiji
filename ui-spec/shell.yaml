@@ -1,0 +1,144 @@
+# Top-level Taiji UI shell layout & invariants
+# Derived from: taiji-tui/src/chat_app.cpp, left_anchored_split.*, right_anchored_split.*
+version: 1
+id: app.shell
+test_id: app.shell
+
+targets:
+  tui: taiji-tui/src/chat_app.cpp
+  web: taiji-ui/src/App.tsx
+
+horizontal_panes:
+  order:
+    - id: sidebar
+      component: components/sidebar.yaml
+      test_id: session.sidebar
+      tui_width_cols: { default: 26, min: 16 }
+      web_width_px: { default: 260 }
+      collapsible_desktop: false
+      mobile_mode: drawer_left
+
+    - id: main_pane
+      flex: 1
+      tui_min_cols: 16
+
+    - id: context_panel
+      component: components/context_panel.yaml
+      test_id: context.panel
+      tui_width_cols: { default: 28, min: 12 }
+      web_width_px: { default: 280 }
+      collapsible_desktop: false
+      mobile_mode: drawer_right
+
+main_pane:
+  vertical_slots:
+    # Exact top-to-bottom order. Never reorder without updating this spec.
+    - id: header
+      test_id: chat.session-header
+      height: 1_line
+      content:
+        left: [folder_icon, project_name, separator("/"), session_name, optional_persona_chip]
+        right_web_only: [mobile_scan_button, mobile_context_toggle, provider_model_pill, new_session_button]
+
+    - id: mobile_install_banner
+      test_id: mobile.install-banner
+      optional: true
+      visible_when: "web_android_browser && mobile_apk_available && !native_app && !dismissed"
+      targets_note: "Web-only Android browser prompt to download personalized Taiji.apk or open installed app."
+      content:
+        left: [app_badge, install_copy]
+        right: [open_app_button("mobile.open-app-btn"), install_apk_button("mobile.install-btn"), dismiss_button]
+
+    - id: mobile_update_banner
+      test_id: mobile.update-banner
+      optional: true
+      visible_when: "native_app && mobile_apk_update_available && !dismissed"
+      targets_note: "In-app banner shown inside TaijiAndroid when the server hosts a newer Taiji.apk build."
+      content:
+        left: [update_badge, update_copy]
+        right: [install_update_button("mobile.update-btn"), dismiss_button]
+
+    - id: error_banner
+      test_id: chat.error-banner
+      optional: true
+      visible_when: "error != null"
+      targets_note: "Web transient error banner; TUI reports errors inline/toast."
+
+    - id: graph
+      test_id: graph.panel
+      optional: true
+      visible_when: "graph.active == true"
+      tui_heights: { inactive: 0, compact: 2, expanded: 14 }
+      interactions:
+        click: toggle_compact
+        shortcut_tree_overlay: "Ctrl+G"
+    - id: feed
+      component: components/chat_feed.yaml
+      test_id: chat.middle-pane
+      flex: 1
+      scrollable: true
+      modes:
+        empty: chat.empty-state
+        has_turns: chat.turn-list
+
+    - id: bottom_bar
+      gap: 0
+      vertical_slots:
+        - id: queue_bar
+          test_id: queue.status-bar
+          optional: true
+          visible_when: "queued_messages.length > 0"
+          content:
+            left: "» <preview> (+N)"
+            right: [promote_button("↑"), drop_button("🗑")]
+
+        - id: input_slot
+          component: components/composer.yaml
+          test_id: chat.input-bar
+          centered_column: true
+          modes:
+            default: message_composer
+            question_active: question_composer
+
+        - id: status_footer
+          component: components/status_footer.yaml
+          test_id: status.footer
+          height: 1_line
+
+overlays:
+  # Painted above the 3-pane shell
+  - id: auth_login_screen
+    test_id: auth.login-screen
+    optional: true
+    web_only: true
+    visible_when: "!auth.authenticated"
+    targets_note: "Full-screen web sign-in gate shown for unauthenticated remote/LAN clients."
+  - id: session_context_menu
+    component: components/modals.yaml#session_context_menu
+    test_id: session.context-menu
+  - id: settings_modal
+    component: components/modals.yaml#settings_modal
+    test_id: settings.modal
+  - id: composer_image_modal
+    component: components/modals.yaml#composer_image_modal
+    test_id: composer.image-modal
+  - id: agent_transcript_modal
+    component: components/modals.yaml#agent_transcript_modal
+    test_id: agent.transcript-modal
+
+invariants:
+  - id: status_footer_below_input
+    rule: "status.footer MUST always render strictly below chat.input-bar at the bottom of main_pane."
+    check: "rect('status.footer').top >= rect('chat.input-bar').bottom"
+  - id: header_above_feed
+    rule: "chat.session-header MUST render above chat.middle-pane."
+    check: "rect('chat.session-header').bottom <= rect('chat.middle-pane').top"
+  - id: feed_above_input
+    rule: "chat.middle-pane MUST render above chat.input-bar."
+    check: "rect('chat.middle-pane').bottom <= rect('chat.input-bar').top"
+  - id: single_active_input_mode
+    rule: "chat.input-bar renders EITHER MessageComposer OR QuestionComposer, never both simultaneously."
+  - id: no_brand_logo_in_left_sidebar
+    rule: "The TAIJI block logo belongs in chat.empty-state, not in session.sidebar."
+  - id: single_canonical_connection_indicator
+    rule: "In Web, show live WS connection state in context.panel footer (not duplicated across multiple bars)."

@@ -69,7 +69,7 @@
     "mcp_servers": "MCP servers"
   },
   "question": {
-    "custom_placeholder": "Custom answer...",
+    "custom_placeholder": "Type your answer...",
     "custom_label": "Custom answer",
     "footer_apply": "Enter: apply  ·  Esc: back"
   },

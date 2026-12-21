@@ -2,6 +2,7 @@
 
 #include <tuinator/tuinator.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -17,7 +18,33 @@ class SettingsModal : public tuinator::Widget {
         Audio,
         Appearance,
         Shortcuts,
+        WebUsers,
         Count
+    };
+
+    struct WebUserEntry {
+        std::string id;
+        std::string username;
+        std::string role = "user";
+        std::string status = "approved"; // "approved" | "pending"
+        std::string pending_action = "approve_user"; // "approve_user" | "approve_admin" | "reject"
+        std::string account_action = "keep"; // "keep" | "toggle_role" | "delete"
+    };
+
+    struct WebAdminState {
+        bool running = false;
+        bool managed_by_tui = false;
+        std::string addr;
+        std::string login_url;
+        std::string admin_pair_url;
+        std::string pairing_code;
+        std::string qr_login;
+        std::string qr_admin;
+        int paired_devices_count = 0;
+        bool allow_signup = true;
+        std::string qr_mode = "login"; // "login" | "admin_pair"
+        std::string status_message;
+        std::vector<WebUserEntry> users;
     };
 
     struct TemplateOption {
@@ -148,8 +175,20 @@ class SettingsModal : public tuinator::Widget {
     void open_theme_fuzzy();
     void close(bool applied);
     bool is_open() const { return open_; }
+    void set_web_admin_state_for_test(const WebAdminState& state);
+    void select_category_for_test(Category cat);
+    void open_qr_overlay_for_test();
+    void open_create_user_overlay_for_test();
+    bool qr_overlay_open() const { return qr_overlay_open_; }
+    bool create_user_overlay_open() const { return create_user_open_; }
+    bool manage_user_overlay_open() const { return manage_user_open_; }
+    const WebAdminState& web_admin_state() const { return web_admin_; }
+    const std::string& last_web_admin_action_for_test() const { return last_web_admin_action_; }
     void persist_chat_ui_theme(const std::string& theme_id);
     void sync_pointer_from_screen(tuinator::Point root_point);
+    /// Periodically refreshes live state (e.g. pending web profile requests) while open.
+    void poll_live_updates();
+    void apply_live_web_admin_json_for_test(const std::string& json);
     /// Rebuild row labels after ui_set_locale (live preview while settings are open).
     void refresh_translated_content();
 
@@ -226,6 +265,7 @@ class SettingsModal : public tuinator::Widget {
         int skill_index = -1;
         int pack_index = -1;
         int permission_index = -1;
+        int web_user_index = -1;
     };
 
     void reload_from_backend();
@@ -348,6 +388,50 @@ class SettingsModal : public tuinator::Widget {
     void paint_model_detail_overlay(tuinator::Canvas& clipped, const PanelRect& panel) const;
     bool handle_model_detail_event(const tuinator::Event& event);
     bool hit_model_row_help(tuinator::Point local) const;
+    void reload_web_admin_state();
+    void parse_web_admin_state_json(const std::string& json);
+    void run_web_admin_action(const std::string& payload_json, const std::string& ok_message);
+    void toggle_web_lan_server();
+    void cycle_web_user_action(int row, int direction);
+    void execute_web_user_action(int row);
+    void paint_qr_overlay(tuinator::Canvas& canvas) const;
+    bool handle_qr_overlay_event(const tuinator::Event& event);
+    void open_create_user_overlay();
+    void close_create_user_overlay();
+    void submit_create_user_overlay();
+    void paint_create_user_overlay(tuinator::Canvas& canvas) const;
+    bool handle_create_user_overlay_event(const tuinator::Event& event);
+    void open_manage_user_overlay(int web_user_index);
+    void close_manage_user_overlay();
+    void submit_manage_user_overlay();
+    void delete_from_manage_user_overlay();
+    void paint_manage_user_overlay(tuinator::Canvas& canvas) const;
+    bool handle_manage_user_overlay_event(const tuinator::Event& event);
+    bool web_admin_test_override_ = false;
+    WebAdminState web_admin_;
+    std::string last_web_admin_json_;
+    std::chrono::steady_clock::time_point last_web_admin_poll_{};
+    std::string last_web_admin_action_;
+    bool web_pending_expanded_ = false;
+    bool web_accounts_expanded_ = false;
+    bool qr_overlay_open_ = false;
+    bool create_user_open_ = false;
+    int create_user_field_ = 0; // 0: username, 1: password, 2: confirm, 3: role
+    std::string create_user_username_;
+    std::string create_user_password_;
+    std::string create_user_password_confirm_;
+    std::string create_user_role_ = "user";
+    std::string create_user_error_;
+    bool manage_user_open_ = false;
+    bool manage_user_confirm_delete_ = false;
+    int manage_user_field_ = 0; // 0: username, 1: password (opt), 2: confirm, 3: role
+    std::string manage_user_id_;
+    std::string manage_user_orig_username_;
+    std::string manage_user_username_;
+    std::string manage_user_password_;
+    std::string manage_user_password_confirm_;
+    std::string manage_user_role_ = "user";
+    std::string manage_user_error_;
     bool fuzzy_open_ = false;
     FuzzyPickerMode fuzzy_picker_mode_ = FuzzyPickerMode::Model;
     std::string fuzzy_theme_revert_id_;

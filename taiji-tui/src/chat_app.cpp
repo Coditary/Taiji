@@ -1644,6 +1644,7 @@ void ChatApp::poll_updates() {
         if (const std::optional<tuinator::Point> pointer = app_.pointer_position()) {
             settings_modal_->sync_pointer_from_screen(*pointer);
         }
+        settings_modal_->poll_live_updates();
     }
 
     poll_background_init();

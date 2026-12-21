@@ -1,0 +1,80 @@
+# Left Session & Workspace Sidebar specification
+# Derived from: taiji-tui/src/session_sidebar.*, session_context_menu.*
+version: 1
+id: sidebar
+test_id: session.sidebar
+
+targets:
+  tui: taiji-tui/src/session_sidebar.cpp
+  web: taiji-ui/src/components/Sidebar.tsx
+
+vertical_slots:
+  - id: scrollable_list
+    flex: 1
+    scrollable: true
+    keys: ["ArrowUp", "ArrowDown", "k", "j"]
+    sections:
+      - id: folders
+        title: "FOLDERS"
+        visible_when: "role == 'admin'"
+        trailing_action:
+          test_id: session.sidebar.add-folder
+          glyph: "+"
+          action: open_workspace_folder
+      - id: projects
+        title: "PROJECTS"
+        visible_when: "role == 'admin'"
+        trailing_action: null
+      - id: user_chats
+        title: "CHATS"
+        web_only: true
+        visible_when: "role == 'user'"
+        trailing_action:
+          test_id: session.sidebar.new-chat
+          glyph: "+"
+          action: create_user_chat
+
+    group_row:
+      test_id_pattern: "session.sidebar.project.<token(root)>"
+      order: [collapse_chevron("▸"|"▾"), group_name, trailing_new_button]
+      trailing_new_button:
+        test_id_pattern: "session.sidebar.project.<token(root)>.new"
+        glyph: "+"
+        action: create_session_in_project
+      empty_hint: "(no chats yet)"
+
+    session_row:
+      test_id_pattern: "session.sidebar.session.<token(id)>"
+      order: [active_bar, status_glyph, session_name, relative_age]
+      relative_age_format: ["now", "<N>m", "<N>h", "<N>d"]
+      states:
+        inactive: { active_bar: none }
+        active: { active_bar: "▎", full_row_bg: list_active_bg, bold_title: true }
+        hovered: { full_row_bg: badge_bg, uniform_across_label_and_timestamp: true }
+        generating: { status_glyph: braille_spinner }
+        just_completed: { status_glyph: "✓", pulse_ms: 2800, color: status_ok }
+      interactions:
+        click: select_session
+        right_click: open_session_context_menu
+
+  - id: footer
+    height: 1_line
+    order:
+      left:
+        test_id: session.sidebar.settings
+        label: "⚙ Settings"
+        visible_when: "role == 'admin'"
+        action: open_settings_modal
+      right:
+        hint: "R-Click: menu"
+        tui_only: true
+      web_account:
+        test_id: session.sidebar.logout
+        label: "Sign out"
+        web_only: true
+        visible_when: "!auth.local && auth.authenticated"
+        action: logout_user
+
+invariants:
+  - "No TAIJI brand logo inside session.sidebar (logo belongs in chat.empty-state)."
+  - "Hover background must span the entire session row uniformly across name and timestamp."

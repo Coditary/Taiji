@@ -1,0 +1,103 @@
+# Global keyboard shortcuts & exact Escape priority chain
+# Derived from: taiji-tui/src/chat_app.cpp, ui_keybindings.cpp, ui_navigation.cpp, message_composer.cpp
+version: 1
+id: shortcuts
+
+targets:
+  tui: taiji-tui/src/chat_app.cpp
+  web: taiji-ui/src/App.tsx
+
+# Exact order in which Escape MUST be evaluated. First matching entry consumes Esc.
+escape_priority:
+  - rank: 1
+    scope: settings_modal
+    when: "settings_modal.open"
+    sub_order:
+      - close_model_detail_overlay
+      - close_fuzzy_overlay
+      - cancel_inline_text_edit
+      - discard_and_close_settings_modal
+
+  - rank: 2
+    scope: agent_transcript_modal
+    when: "agent_transcript_modal.open"
+    action: close_agent_transcript_modal
+
+  - rank: 3
+    scope: lightweight_modals
+    when: "composer_image_modal.open || session_context_menu.open"
+    action: close_active_popup
+
+  - rank: 4
+    scope: composer_overlays
+    sub_order:
+      - { when: "model_picker.open", action: close_model_picker }
+      - { when: "thinking_picker.open", action: close_thinking_picker }
+      - { when: "theme_picker.open", action: revert_preview_and_close_theme_picker }
+      - { when: "actor_picker.open", action: close_actor_picker }
+      - { when: "composer_palette.open", action: close_composer_palette }
+
+  - rank: 5
+    scope: question_composer
+    when: "question_active && !running"
+    sub_order:
+      - { when: "editing_custom_answer", action: exit_custom_answer_edit }
+      - { when: "otherwise", action: reject_question }
+
+  - rank: 6
+    scope: active_run
+    when: "running"
+    action: cancel_active_run
+
+  - rank: 7
+    scope: edit_turn
+    when: "pending_edit_turn != null"
+    action: cancel_edit_turn
+
+  - rank: 8
+    scope: vim_modal
+    when: "vim_modal_enabled && vim_mode == insert"
+    action: switch_to_vim_normal
+
+  - rank: 9
+    scope: fallback
+    action: swallow_no_exit
+
+global_shortcuts:
+  - keys: ["Ctrl+S"]
+    web_note: "Web also supports Ctrl+, / Cmd+, to avoid browser Save-Page conflict."
+    action: toggle_settings_modal
+    inside_settings_modal: apply_and_close
+
+  - keys: ["Ctrl+M"]
+    action: toggle_model_picker
+
+  - keys: ["Ctrl+R"]
+    action: toggle_thinking_picker
+
+  - keys: ["Ctrl+T"]
+    configurable: true
+    action: toggle_theme_picker
+
+  - keys: ["Ctrl+G"]
+    when: "graph.active"
+    action: toggle_graph_tree_overlay
+
+  - keys: ["Ctrl+H", "Ctrl+L", "Ctrl+J", "Ctrl+K"]
+    action: focus_pane_left_right_down_up
+    tui_only: true
+
+  - keys: ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9"]
+    when: "graph.active && !settings_modal.open"
+    action: jump_to_graph_successor
+    web_status: planned
+
+picker_shortcuts:
+  - keys: ["ArrowUp", "Ctrl+P", "Ctrl+K"]
+    action: select_previous_item
+  - keys: ["ArrowDown", "Ctrl+N", "Ctrl+J"]
+    action: select_next_item
+  - keys: ["Enter"]
+    action: confirm_selection
+  - keys: ["Escape"]
+    action: close_picker

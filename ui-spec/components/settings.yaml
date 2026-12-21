@@ -1,0 +1,355 @@
+# Settings Modal full field specification (all 7 categories + project scope)
+# Derived from: taiji-tui/src/settings_modal_ui.cpp, settings_modal_extras.cpp, taiji-tui/locales/en/settings.json
+version: 1
+id: settings_modal
+test_id: settings.modal
+
+targets:
+  tui:
+    - taiji-tui/src/settings_modal.cpp
+    - taiji-tui/src/settings_modal_ui.cpp
+    - taiji-tui/src/settings_modal_extras.cpp
+  web:
+    - taiji-ui/src/components/SettingsModal.tsx
+    - taiji-ui/src/lib/settingsDraft.ts
+
+chrome:
+  scrim: true
+  header:
+    title: "Settings"
+    scope_toggle:
+      options: ["chat", "project"]
+      label_format: "Save to: ◂ Chat|Project ▸"
+    close_button: true
+  footer:
+    hints: "Esc: close · Tab: pane · Space/Enter: change · ←/→: cycle"
+    apply_action: { shortcut: "Ctrl+S", label: "Apply" }
+
+# In TUI, switching scope to "project" short-circuits the category body to this single row.
+project_scope_rows:
+  - id: project_provider
+    label: "Default provider"
+    control: fuzzy_picker_or_select
+    options_source: "provider_options"
+    scope: project_only
+    web_status: planned
+
+# Categories rendered in left navigation when scope == "chat" (order is binding).
+categories:
+  - id: general
+    label: "General & Chat"
+    sections:
+      - id: general
+        fields:
+          - id: session_name
+            label: "Chat name"
+            control: text
+            scope: chat_only
+          - id: preset_combo
+            label: "Preset & template"
+            control: select
+            values_note: "template:<id> (from templates), preset:(''|markdown|whatsapp|story|minimal), presentation:(markdown|whatsapp|bubbles|story|narrative|minimal)"
+            web_note: "Web currently exposes template_id select only; preset/presentation combo is planned."
+
+  - id: model
+    label: "Model"
+    rules:
+      - "Changing provider MUST reload available models for that provider."
+      - "Model MUST present selectable provider models (with search/filter when >8 models) plus optional manual input fallback."
+      - "In TUI, '?'/'i' on the model row opens ModelDetailOverlay (Wuji catalog info)."
+    sections:
+      - id: model
+        fields:
+          - id: provider
+            label: "Provider"
+            control: fuzzy_picker_or_select
+            options_source: "provider_options"
+          - id: model
+            label: "Model"
+            control: fuzzy_picker_or_select
+            options_source: "provider_models"
+            allow_manual_fallback: true
+            detail_overlay_shortcut: ["?", "i"]
+          - id: temperature
+            label: "Temperature"
+            control: number
+            range: { min: 0.0, max: 2.0, step: 0.1 }
+            visible_when: "!model_catalog_known || model_catalog_temperature"
+          - id: max_tokens
+            label: "Max tokens"
+            control: number
+            range: { min: 0, max: 200000, step: 256 }
+            visible_when: "!model_catalog_known || model_catalog_temperature"
+          - id: context_window
+            label: "Context window"
+            control: number_or_fixed
+            range: { min: 1024, max: 2000000 }
+            visible_when: "!model_catalog_known || model_catalog_context > 0"
+            readonly_when: "model_catalog_known && model_catalog_context > 0"
+
+  - id: agent
+    label: "Agent & Behaviour"
+    sections:
+      - id: execution
+        title: "Execution"
+        fields:
+          - id: max_steps
+            label: "Max steps"
+            control: number
+            range: { min: 1, max: 200, step: 1 }
+          - id: decisions_enabled
+            label: "Decisions"
+            control: toggle
+          - id: memory_enabled
+            label: "Memory"
+            control: toggle
+
+      - id: council
+        title: "Council"
+        fields:
+          - id: council_enabled
+            label: "Council enabled"
+            control: toggle
+          - id: council_actors
+            label: "Council actors"
+            control: readonly_summary_or_list
+            empty_hint: "(use /council add <id>)"
+          - id: stream_pacing
+            label: "Stream pacing"
+            control: select
+            values: ["", "natural_typing"]
+            labels: { "": "off", "natural_typing": "natural_typing" }
+
+      - id: thinking
+        title: "Thinking"
+        fields:
+          - id: chain_of_thought
+            label: "Chain of thought"
+            control: select
+            values: ["off", "prompt", "full"]
+            labels: { "off": "Off", "prompt": "Prompt", "full": "Native" }
+          - id: thought_max_chars
+            label: "Thought max chars"
+            control: number
+            range: { min: 0, max: 50000, step: 500 }
+            zero_meaning: "unlimited"
+            visible_when: "chain_of_thought != 'off'"
+
+      - id: prompt
+        title: "Prompt"
+        fields:
+          - id: system_prompt_extra
+            label: "System prompt extra"
+            control: multiline_text
+
+  - id: tools
+    label: "Tools & Skills"
+    sections:
+      - id: mcp_servers
+        title: "MCP Servers"
+        fields:
+          - id: mcp_enabled
+            label: "<server>"
+            control: dynamic_toggle_list
+            options_source: "mcp_available"
+            empty_hint: "(none connected)"
+            expandable_child:
+              id: mcp_tools_deny
+              label: "<tool.name>"
+              control: toggle
+              values: ["allowed", "blocked"]
+              storage: "<server>:<tool>"
+              web_status: planned
+
+      - id: builtin_tools
+        title: "Built-in tools"
+        fields:
+          - id: builtin_tool_policy
+            label: "<tool>"
+            control: dynamic_select_with_exceptions
+            options_source: "builtin_tools_available"
+            values: ["allow", "ask", "deny"]
+            exceptions_format: "<resource>=<effect>"
+            empty_hint: "(none)"
+
+      - id: permissions
+        title: "Permissions"
+        fields:
+          - id: permissions
+            label: "Permission rules"
+            control: permissions_table
+            columns:
+              - { id: action, control: text, default: "shell" }
+              - { id: resource, control: text, default: "*" }
+              - { id: effect, control: select, values: ["ask", "allow", "deny"], default: "ask" }
+            add_action_label: "Add rule"
+            empty_hint: "(no extra rules)"
+
+      - id: skills
+        title: "Skills"
+        fields:
+          - id: skills_policy
+            label: "<skill_name>"
+            control: dynamic_tristate_list
+            options_source: "skills_available"
+            values: ["auto", "pinned", "off"]
+            storage: { pinned: "skills_allow", off: "skills_deny" }
+            empty_hint: "(none loaded)"
+
+      - id: context_packs
+        title: "Context packs"
+        fields:
+          - id: packs_allow
+            label: "<pack_name> (<N> nodes)"
+            control: dynamic_toggle_list
+            options_source: "packs_available"
+            empty_list_meaning: "all enabled"
+            empty_hint: "(none — add .taiji/packs/<name>/)"
+            web_status: planned
+
+  - id: audio
+    label: "Audio & Speech"
+    sections:
+      - id: stt
+        title: "Speech-to-text (Wuji)"
+        fields:
+          - { id: stt_enabled, label: "Voice input enabled", control: toggle }
+          - { id: stt_driver, label: "STT driver", control: select, options_source: "stt_driver_options" }
+          - { id: stt_model, label: "STT model", control: text, empty_meaning: "driver default" }
+          - id: stt_language
+            label: "Transcription language"
+            control: select
+            values: ["auto", "de", "en", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh"]
+          - id: stt_quality
+            label: "Transcription quality"
+            control: select
+            values: ["", "fast", "balanced", "careful"]
+          - { id: stt_trim_silence, label: "Trim silence", control: toggle }
+          - { id: stt_silence_level, label: "Silence level", control: number, range: { min: 0.0, max: 1.0, step: 0.05 }, zero_meaning: "off" }
+          - { id: stt_capture_device, label: "Capture device", control: text, default: "default" }
+          - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 } }
+          - { id: stt_drivers_error, label: "Driver status", control: info, visible_when: "stt_drivers_error != ''" }
+
+  - id: appearance
+    label: "Appearance"
+    sections:
+      - id: language
+        title: "Language"
+        fields:
+          - { id: ui_locale, label: "Interface language", control: select, options_source: "ui_locale_ids" }
+
+      - id: theme
+        title: "Theme"
+        fields:
+          - { id: ui_theme, label: "Color theme", control: fuzzy_picker_or_select, options_source: "ui_list_theme_ids" }
+          - { id: ui_corners, label: "Corner style", control: select, values: ["square", "rounded", "flat"] }
+
+      - id: agent_and_chat
+        title: "Agent & Chat"
+        fields:
+          - { id: tool_call_density, label: "Tool activity", control: select, values: ["inline", "subtree", "clustered", "ignore"] }
+          - { id: file_diff_layout, label: "File diff layout", control: select, values: ["stacked", "side_by_side"] }
+          - { id: activity_spacing_lines, label: "Activity spacing", control: select, values: [0, 1, 2, 3, 4] }
+          - { id: message_spacing_lines, label: "Message spacing", control: select, values: [0, 1, 2, 3, 4] }
+          - { id: activity_show_pipeline_title, label: "Activity model row", control: toggle }
+          - id: tool_expand_sections
+            label: "Tool expand content"
+            control: select
+            values: ["both", "parameters_only", "response_only", "none"]
+            maps_to: ["tool_expand_show_parameters", "tool_expand_show_result"]
+          - { id: tool_expand_args_format, label: "Tool parameter format", control: select, values: ["pretty", "json"], web_status: planned }
+          - { id: tool_expand_result_format, label: "Tool result format", control: select, values: ["text", "json"], web_status: planned }
+          - { id: turn_metrics_preset, label: "Turn metrics", control: select, values: ["off", "compact", "dev"], web_status: planned }
+          - { id: turn_metrics_show_actions, label: "Turn actions", control: toggle }
+          - { id: presentation, label: "Presentation", control: select, values: ["markdown", "whatsapp", "story", "minimal", "bubbles"], web_status: planned }
+
+      - id: user_messages
+        title: "Your messages"
+        fields:
+          - id: user_message_style
+            label: "Message style"
+            control: select
+            values: ["messenger", "cornered", "block", "plain", "header", "terminal", "log", "card", "section"]
+          - id: user_message_align
+            label: "Alignment"
+            control: select
+            values: ["auto", "left", "right", "center"]
+          - { id: user_message_max_width_pct, label: "Max width", control: number, range: { min: 40, max: 100, step: 5 } }
+          - { id: user_message_fill_background, label: "Fill background", control: toggle }
+
+      - id: assistant_messages
+        title: "Assistant messages"
+        fields:
+          - id: assistant_message_style
+            label: "Message style"
+            control: select
+            values: ["messenger", "cornered", "block", "plain", "header", "terminal", "log", "card", "section"]
+          - id: assistant_message_align
+            label: "Alignment"
+            control: select
+            values: ["auto", "left", "right", "center"]
+          - { id: assistant_message_max_width_pct, label: "Max width", control: number, range: { min: 40, max: 100, step: 5 } }
+          - { id: assistant_message_fill_background, label: "Fill background", control: toggle }
+          - { id: message_timestamps, label: "Timestamps", control: toggle }
+          - { id: sticky_user_message, label: "Sticky prompt", control: toggle }
+          - { id: auto_compact_context_pct, label: "Auto-compact", control: select, values: [0, 75, 80, 85, 90], zero_label: "off" }
+          - { id: message_time_clock, label: "Clock format", control: select, values: ["24h", "12h"], visible_when: "message_timestamps == true" }
+          - { id: chat_width, label: "Chat width", control: select, values: ["auto", "narrow", "medium", "wide"] }
+          - { id: code_block_wrap, label: "Code wrap", control: toggle }
+
+      - id: labels_and_motion
+        title: "Labels & Motion"
+        fields:
+          - { id: reduce_motion, label: "Reduce motion", control: toggle }
+
+  - id: shortcuts
+    label: "Keyboard Shortcuts"
+    sections:
+      - id: navigation
+        title: "Navigation"
+        fields:
+          - { id: keybinding_style, label: "Keybinding style", control: select, values: ["standard", "vim"] }
+          - { id: vim_escape_sequence, label: "Vim escape sequence", control: text, default: "jk" }
+          - { id: leader_key, label: "Leader key", control: text, default: "Space" }
+      - id: global
+        title: "Global"
+        fields:
+          - { id: key_open_theme_picker, label: "Theme picker shortcut", control: keybind, default: "Ctrl+T" }
+
+  - id: users
+    label: "Web & Users"
+    test_id: settings.users.panel
+    visible_when: "role == 'admin'"
+    button_style: "filled_pill"
+    sections:
+      - id: web_lan
+        title: "Web & QR"
+        fields:
+          - { id: lan_server, label: "LAN web server", control: toggle, test_id: settings.users.lan-server }
+          - id: qr_mode
+            label: "QR mode"
+            control: select
+            values: ["login", "admin_pair"]
+            test_id: settings.users.qr-mode
+          - { id: show_qr, label: "Show QR code", control: action, test_id: settings.users.qr }
+          - { id: revoke_paired, label: "Revoke paired devices", control: action, test_id: settings.users.revoke-paired }
+      - id: pending_requests
+        title: "Profile requests"
+        test_id: settings.users.pending
+        collapsible_tree: true
+        fields:
+          - { id: allow_signup, label: "Allow profile requests", control: toggle, test_id: settings.users.allow-signup }
+        actions: ["approve_user", "approve_admin", "reject"]
+      - id: create_user
+        title: "Create account"
+        tui_control: modal_dialog
+        fields:
+          - { id: username, label: "Username", control: text, test_id: settings.users.username }
+          - { id: password, label: "Password", control: password, masked: true, test_id: settings.users.password }
+          - { id: password_confirm, label: "Confirm password", control: password, masked: true, test_id: settings.users.password-confirm }
+          - { id: role, label: "Role", control: select, values: ["user", "admin"], test_id: settings.users.role }
+      - id: existing_users
+        title: "Accounts"
+        test_id: settings.users.list
+        collapsible_tree: true
+        actions: ["edit_username", "reset_password", "change_role", "delete"]

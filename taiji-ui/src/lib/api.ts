@@ -1,0 +1,252 @@
+import type {
+  ApiError,
+  ApplyWebSettingsRequest,
+  AuthMeResponse,
+  ContextPanelSnapshot,
+  HealthResponse,
+  LoginResponse,
+  ProjectsSidebar,
+  ProviderModelsResponse,
+  QuestionRequest,
+  RegisterResponse,
+  SessionSnapshot,
+  UserRole,
+  UsersListResponse,
+  UserSummary,
+  WebSettings,
+} from '../types/protocol';
+import { notifyNativeAuthExpired, type MobileStatus } from './mobile';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    cache: 'no-store',
+    ...init,
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    if (res.status === 401) {
+      notifyNativeAuthExpired();
+    }
+    let msg = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as ApiError;
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      if (text) msg = text;
+    }
+    throw new Error(msg);
+  }
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** Exchange a LAN QR pairing code for an HttpOnly session cookie. */
+export async function consumePairingCode(): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('code')?.trim();
+  if (!code) return;
+  const res = await fetch('/api/v1/pair', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) {
+    throw new Error('Pairing failed. Scan the QR code on the computer again.');
+  }
+  params.delete('code');
+  const qs = params.toString();
+  const next = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
+  window.history.replaceState({}, '', next);
+}
+
+export const api = {
+  authMe: () => request<AuthMeResponse>('/api/v1/auth/me'),
+
+  updateMe: (payload: { username?: string; current_password?: string; new_password?: string }) =>
+    request<UserSummary>('/api/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  login: (username: string, password: string) =>
+    request<LoginResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  register: (username: string, password: string) =>
+    request<RegisterResponse>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: () =>
+    request<{ ok: boolean }>('/api/v1/auth/logout', {
+      method: 'POST',
+    }),
+
+  pairWithCode: (code: string) =>
+    request<{ ok: boolean }>('/api/v1/pair', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  listUsers: () => request<UsersListResponse>('/api/v1/admin/users'),
+
+  createUser: (username: string, password: string, role: UserRole) =>
+    request<UserSummary>('/api/v1/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, role }),
+    }),
+
+  approveUser: (userId: string, role: UserRole = 'user') =>
+    request<UserSummary>(`/api/v1/admin/users/${encodeURIComponent(userId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    }),
+
+  updateUser: (userId: string, payload: { username?: string; password?: string; role?: UserRole }) =>
+    request<UserSummary>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (userId: string) =>
+    request<void>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+
+  updateAdminSettings: (payload: { allow_signup?: boolean }) =>
+    request<{ ok: boolean; allow_signup: boolean }>('/api/v1/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  revokePairedDevices: () =>
+    request<{ ok: boolean; revoked: number }>('/api/v1/admin/paired-devices/revoke', {
+      method: 'POST',
+    }),
+
+  health: () => request<HealthResponse>('/api/v1/health'),
+
+  mobileStatus: () => request<MobileStatus>('/api/v1/mobile/status'),
+
+  sidebar: (projectRoot?: string, sessionId?: string) => {
+    const params = new URLSearchParams();
+    if (projectRoot) params.set('project_root', projectRoot);
+    if (sessionId) params.set('session_id', sessionId);
+    const qs = params.toString();
+    return request<ProjectsSidebar>(`/api/v1/sidebar${qs ? `?${qs}` : ''}`);
+  },
+
+  openWorkspace: (path: string, local = false) =>
+    request<ProjectsSidebar>('/api/v1/workspaces/open', {
+      method: 'POST',
+      body: JSON.stringify({ path, local }),
+    }),
+
+  removeWorkspace: (path: string) =>
+    request<ProjectsSidebar>('/api/v1/workspaces/remove', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+
+  createSession: (projectRoot: string, provider = '') =>
+    request<{ session_id: string; project_root: string; name: string }>('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ project_root: projectRoot, provider }),
+    }),
+
+  getSession: (projectRoot: string, sessionId: string) => {
+    const params = new URLSearchParams({ project_root: projectRoot });
+    return request<SessionSnapshot>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`,
+    );
+  },
+
+  deleteSession: (projectRoot: string, sessionId: string) => {
+    const params = new URLSearchParams({ project_root: projectRoot });
+    return request<void>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  sendChat: (
+    projectRoot: string,
+    sessionId: string,
+    goal: string,
+    provider = '',
+    think = '',
+  ) =>
+    request<{ run_id: string; session_id: string }>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/chat`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ project_root: projectRoot, goal, provider, think }),
+      },
+    ),
+
+  cancelChat: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: 'POST',
+    }),
+
+  pendingQuestions: (sessionId?: string) => {
+    const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    return request<{ requests: QuestionRequest[] }>(`/api/v1/questions/pending${qs}`);
+  },
+
+  replyQuestion: (requestId: string, answers: string[][]) =>
+    request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(requestId)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+
+  rejectQuestion: (requestId: string) =>
+    request<{ ok: boolean }>(`/api/v1/questions/${encodeURIComponent(requestId)}/reject`, {
+      method: 'POST',
+    }),
+
+  getContext: (projectRoot: string, sessionId: string) => {
+    const params = new URLSearchParams({ project_root: projectRoot });
+    return request<ContextPanelSnapshot>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/context?${params.toString()}`,
+    );
+  },
+
+  getAgentTranscript: (projectRoot: string, sessionId: string, agentId: string) => {
+    const params = new URLSearchParams({ project_root: projectRoot });
+    return request<{ agent_id: string; transcript: string }>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/transcript?${params.toString()}`,
+    );
+  },
+
+  getSettings: (projectRoot: string, sessionId: string, scope = 'chat') => {
+    const params = new URLSearchParams({
+      project_root: projectRoot,
+      session_id: sessionId,
+      scope,
+    });
+    return request<WebSettings>(`/api/v1/settings?${params.toString()}`);
+  },
+
+  applySettings: (payload: ApplyWebSettingsRequest) =>
+    request<{ ok: boolean }>('/api/v1/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listProviderModels: (providerId: string) =>
+    request<ProviderModelsResponse>(
+      `/api/v1/providers/${encodeURIComponent(providerId)}/models`,
+    ),
+};

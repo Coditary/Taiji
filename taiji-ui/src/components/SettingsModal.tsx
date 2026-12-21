@@ -1,0 +1,901 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { ApplyWebSettingsRequest, PermissionRule, ProviderModelOption, WebSettings } from '../types/protocol';
+import { api } from '../lib/api';
+import { webSettingsToDraft } from '../lib/settingsDraft';
+import { SettingsStringList } from './SettingsStringList';
+import { UsersSettingsTab } from './UsersSettingsTab';
+
+type Tab = 'general' | 'model' | 'agent' | 'tools' | 'appearance' | 'audio' | 'shortcuts' | 'users';
+
+interface SettingsModalProps {
+  projectRoot: string;
+  sessionId: string;
+  isAdmin?: boolean;
+  onClose: () => void;
+  onApplied: () => void;
+}
+
+const BASE_TABS: { id: Tab; label: string }[] = [
+  { id: 'general', label: 'General & Chat' },
+  { id: 'model', label: 'Model' },
+  { id: 'agent', label: 'Agent & Behaviour' },
+  { id: 'tools', label: 'Tools & Skills' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'audio', label: 'Audio & Speech' },
+  { id: 'shortcuts', label: 'Keyboard Shortcuts' },
+];
+
+export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose, onApplied }: SettingsModalProps) {
+  const hasSession = Boolean(projectRoot && sessionId);
+  const tabs = useMemo(() => {
+    const base = hasSession ? BASE_TABS : [];
+    return isAdmin ? [...base, { id: 'users' as Tab, label: 'Users' }] : base;
+  }, [hasSession, isAdmin]);
+
+  const [tab, setTab] = useState<Tab>(hasSession ? 'general' : 'users');
+  const [scope, setScope] = useState<'chat' | 'project'>('chat');
+  const [settings, setSettings] = useState<WebSettings | null>(null);
+  const [draft, setDraft] = useState<ApplyWebSettingsRequest | null>(null);
+  const [loading, setLoading] = useState(hasSession);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [modelOptions, setModelOptions] = useState<ProviderModelOption[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelFilter, setModelFilter] = useState('');
+  const [customModelMode, setCustomModelMode] = useState(false);
+
+  useEffect(() => {
+    if (!hasSession) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoading(true);
+        const s = await api.getSettings(projectRoot, sessionId, scope);
+        if (cancelled) return;
+        setSettings(s);
+        const initialModels: ProviderModelOption[] =
+          s.model_options && s.model_options.length > 0
+            ? s.model_options
+            : (s.provider_models ?? []).map((id) => ({ id, name: id }));
+        setModelOptions(initialModels);
+        setDraft(webSettingsToDraft(s, projectRoot, sessionId, scope));
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasSession, projectRoot, sessionId, scope]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const dirty = draft != null && settings != null;
+
+  const patch = (partial: Partial<ApplyWebSettingsRequest>) => {
+    setDraft((d) => (d ? { ...d, ...partial } : d));
+  };
+
+  const handleProviderChange = async (nextProvider: string) => {
+    patch({ provider: nextProvider });
+    setModelsLoading(true);
+    setModelFilter('');
+    try {
+      const res = await api.listProviderModels(nextProvider);
+      const list = res.models ?? [];
+      setModelOptions(list);
+      if (list.length > 0) {
+        patch({ provider: nextProvider, model: list[0].id });
+        setCustomModelMode(false);
+      }
+    } catch {
+      setModelOptions([]);
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  const filteredModels = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase();
+    if (!q) return modelOptions;
+    return modelOptions.filter(
+      (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
+    );
+  }, [modelOptions, modelFilter]);
+
+  const currentModelInOptions = useMemo(() => {
+    const cur = (draft?.model ?? '').trim();
+    if (!cur) return true;
+    return modelOptions.some((m) => m.id === cur || m.name === cur);
+  }, [draft?.model, modelOptions]);
+
+  const selectedModelValue = useMemo(() => {
+    const cur = (draft?.model ?? '').trim();
+    const match = modelOptions.find((m) => m.id === cur || m.name === cur);
+    return match ? match.id : cur;
+  }, [draft?.model, modelOptions]);
+
+  const apply = async () => {
+    if (!draft) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.applySettings({ ...draft, scope });
+      onApplied();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void apply();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  return (
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="settings-modal" role="dialog" aria-labelledby="settings-title" data-testid="settings.modal" onClick={(e) => e.stopPropagation()}>
+        <header className="settings-modal-header">
+          <h2 id="settings-title">Settings</h2>
+          {tab !== 'users' && hasSession && (
+            <div className="settings-scope-toggle">
+              <button
+                type="button"
+                className={scope === 'chat' ? 'is-active' : ''}
+                onClick={() => setScope('chat')}
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                className={scope === 'project' ? 'is-active' : ''}
+                onClick={() => setScope('project')}
+              >
+                Project
+              </button>
+            </div>
+          )}
+          <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </header>
+
+        <div className="settings-modal-body">
+          <nav className="settings-nav">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={tab === t.id ? 'is-active' : ''}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="settings-form">
+            {tab === 'users' ? (
+              <UsersSettingsTab />
+            ) : (
+              <>
+                {loading && <p>Loading…</p>}
+                {error && <p className="settings-error">{error}</p>}
+              </>
+            )}
+            {tab !== 'users' && !loading && draft && tab === 'general' && (
+              <>
+                <label className="settings-field">
+                  Chat name
+                  <input
+                    value={draft.session_name ?? ''}
+                    onChange={(e) => patch({ session_name: e.target.value })}
+                  />
+                </label>
+                <label className="settings-field">
+                  Template
+                  <select
+                    value={draft.template_id ?? ''}
+                    onChange={(e) => patch({ template_id: e.target.value })}
+                  >
+                    <option value="">—</option>
+                    {(settings?.templates ?? []).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+            {!loading && draft && tab === 'model' && (
+              <>
+                <label className="settings-field">
+                  Provider
+                  <select
+                    value={draft.provider ?? ''}
+                    onChange={(e) => void handleProviderChange(e.target.value)}
+                  >
+                    {(settings?.provider_options ?? []).map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="settings-field">
+                  <div className="settings-field-head">
+                    <span>Model {modelsLoading ? '(loading…)' : `(${modelOptions.length})`}</span>
+                    {modelOptions.length > 0 && (
+                      <button
+                        type="button"
+                        className="settings-link-btn"
+                        onClick={() => setCustomModelMode((v) => !v)}
+                      >
+                        {customModelMode ? 'Pick from list' : 'Manual input'}
+                      </button>
+                    )}
+                  </div>
+                  {!customModelMode && modelOptions.length > 0 ? (
+                    <>
+                      {modelOptions.length > 8 && (
+                        <input
+                          type="search"
+                          placeholder="Filter models…"
+                          value={modelFilter}
+                          onChange={(e) => setModelFilter(e.target.value)}
+                        />
+                      )}
+                      <select
+                        value={selectedModelValue}
+                        onChange={(e) => patch({ model: e.target.value })}
+                      >
+                        {!currentModelInOptions && draft.model && (
+                          <option value={draft.model}>{draft.model} (current)</option>
+                        )}
+                        {filteredModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name !== m.id ? `${m.name} (${m.id})` : m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  ) : (
+                    <input
+                      value={draft.model ?? ''}
+                      onChange={(e) => patch({ model: e.target.value })}
+                      placeholder="Model ID"
+                    />
+                  )}
+                </div>
+                <label className="settings-field">
+                  Temperature
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={draft.temperature ?? 0}
+                    onChange={(e) =>
+                      patch({ temperature: Number(e.target.value), temperature_set: true })
+                    }
+                  />
+                </label>
+                <label className="settings-field">
+                  Max tokens
+                  <input
+                    type="number"
+                    value={draft.max_tokens ?? 0}
+                    onChange={(e) =>
+                      patch({ max_tokens: Number(e.target.value), max_tokens_set: true })
+                    }
+                  />
+                </label>
+                <label className="settings-field">
+                  Thinking
+                  <select
+                    value={draft.thinking_level ?? ''}
+                    onChange={(e) => patch({ thinking_level: e.target.value })}
+                  >
+                    {(settings?.thinking_levels ?? []).map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Context window
+                  <input
+                    type="number"
+                    value={draft.context_window ?? 0}
+                    onChange={(e) =>
+                      patch({
+                        context_window: Number(e.target.value),
+                        context_window_set: true,
+                      })
+                    }
+                  />
+                  <span className="settings-hint">
+                    Default: {settings?.context_window_default ?? '—'}
+                    {settings?.context_window_default ? (
+                      <button
+                        type="button"
+                        className="settings-link-btn"
+                        onClick={() =>
+                          patch({
+                            context_window: settings.context_window_default,
+                            context_window_set: true,
+                          })
+                        }
+                      >
+                        Use default
+                      </button>
+                    ) : null}
+                  </span>
+                </label>
+              </>
+            )}
+            {!loading && draft && tab === 'agent' && (
+              <>
+                <label className="settings-field">
+                  Max steps
+                  <input
+                    type="number"
+                    value={draft.max_steps ?? 0}
+                    onChange={(e) => patch({ max_steps: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="settings-field">
+                  Chain of thought
+                  <input
+                    value={draft.chain_of_thought ?? ''}
+                    onChange={(e) => patch({ chain_of_thought: e.target.value })}
+                  />
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.decisions_enabled}
+                    onChange={(e) => patch({ decisions_enabled: e.target.checked })}
+                  />
+                  Decisions enabled
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.memory_enabled}
+                    onChange={(e) => patch({ memory_enabled: e.target.checked })}
+                  />
+                  Memory enabled
+                </label>
+                <label className="settings-field">
+                  Thought max chars
+                  <input
+                    type="number"
+                    value={draft.thought_max_chars ?? 0}
+                    onChange={(e) => patch({ thought_max_chars: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="settings-field">
+                  Stream pacing
+                  <select
+                    value={draft.stream_pacing ?? ''}
+                    onChange={(e) => patch({ stream_pacing: e.target.value })}
+                  >
+                    <option value="">Default</option>
+                    <option value="instant">instant</option>
+                    <option value="natural">natural</option>
+                  </select>
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.council_enabled}
+                    onChange={(e) => patch({ council_enabled: e.target.checked })}
+                  />
+                  Council enabled
+                </label>
+                <label className="settings-field">
+                  Council actors (comma-separated)
+                  <input
+                    value={(draft.council_actors ?? []).join(', ')}
+                    onChange={(e) =>
+                      patch({
+                        council_actors: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                  />
+                </label>
+                <label className="settings-field">
+                  System prompt extra
+                  <textarea
+                    rows={4}
+                    value={draft.system_prompt_extra ?? ''}
+                    onChange={(e) => patch({ system_prompt_extra: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+            {!loading && draft && tab === 'tools' && (
+              <>
+                <SettingsStringList
+                  label="MCP servers"
+                  available={settings?.mcp_available ?? []}
+                  selected={draft.mcp_enabled ?? []}
+                  onChange={(mcp_enabled) => patch({ mcp_enabled })}
+                  hint="Enabled servers for this chat"
+                />
+                <SettingsStringList
+                  label="Skills allow"
+                  available={settings?.skills_available ?? []}
+                  selected={draft.skills_allow ?? []}
+                  onChange={(skills_allow) => patch({ skills_allow })}
+                />
+                <SettingsStringList
+                  label="Skills deny"
+                  available={settings?.skills_available ?? []}
+                  selected={draft.skills_deny ?? []}
+                  onChange={(skills_deny) => patch({ skills_deny })}
+                />
+                <SettingsStringList
+                  label="Builtin tools allow"
+                  available={settings?.builtin_tools_available ?? []}
+                  selected={draft.builtin_tools_allow ?? []}
+                  onChange={(builtin_tools_allow) => patch({ builtin_tools_allow })}
+                />
+                <SettingsStringList
+                  label="Builtin tools deny"
+                  available={settings?.builtin_tools_available ?? []}
+                  selected={draft.builtin_tools_deny ?? []}
+                  onChange={(builtin_tools_deny) => patch({ builtin_tools_deny })}
+                />
+              </>
+            )}
+            {!loading && draft && tab === 'tools' && (
+              <PermissionsEditor
+                rules={draft.permissions ?? []}
+                onChange={(permissions) => patch({ permissions })}
+              />
+            )}
+            {!loading && draft && tab === 'audio' && (
+              <>
+                <label className="settings-toggle">
+                  <input type="checkbox" checked={!!draft.stt_enabled} onChange={(e) => patch({ stt_enabled: e.target.checked })} />
+                  Voice input enabled
+                </label>
+                <label className="settings-field">
+                  STT driver
+                  <select value={draft.stt_driver ?? ''} onChange={(e) => patch({ stt_driver: e.target.value })}>
+                    <option value="">driver default</option>
+                    {(settings?.stt_driver_options ?? ['llama']).filter(Boolean).map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-field">
+                  STT model
+                  <input value={draft.stt_model ?? ''} onChange={(e) => patch({ stt_model: e.target.value })} />
+                </label>
+                <label className="settings-field">
+                  Transcription language
+                  <select value={draft.stt_language ?? 'auto'} onChange={(e) => patch({ stt_language: e.target.value })}>
+                    {['auto', 'de', 'en', 'fr', 'es', 'it', 'nl', 'pl', 'pt', 'ru', 'ja', 'zh'].map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Transcription quality
+                  <select value={draft.stt_quality ?? ''} onChange={(e) => patch({ stt_quality: e.target.value })}>
+                    {['', 'fast', 'balanced', 'careful'].map((id) => (
+                      <option key={id || 'off'} value={id}>{id || 'driver default'}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-toggle">
+                  <input type="checkbox" checked={!!draft.stt_trim_silence} onChange={(e) => patch({ stt_trim_silence: e.target.checked })} />
+                  Trim silence
+                </label>
+                <label className="settings-field">
+                  Silence level
+                  <input type="number" min={0} max={1} step={0.05} value={draft.stt_silence_level ?? 0} onChange={(e) => patch({ stt_silence_level: Number(e.target.value) })} />
+                </label>
+                <label className="settings-field">
+                  Capture device
+                  <input value={draft.stt_capture_device ?? 'default'} onChange={(e) => patch({ stt_capture_device: e.target.value })} />
+                </label>
+                <label className="settings-field">
+                  Sample rate
+                  <input type="number" min={8000} max={48000} step={1000} value={draft.stt_sample_rate ?? 16000} onChange={(e) => patch({ stt_sample_rate: Number(e.target.value) })} />
+                </label>
+              </>
+            )}
+            {!loading && draft && tab === 'shortcuts' && (
+              <>
+                <label className="settings-field">
+                  Keybinding style
+                  <select value={draft.keybinding_style ?? 'standard'} onChange={(e) => patch({ keybinding_style: e.target.value })}>
+                    <option value="standard">standard</option>
+                    <option value="vim">vim</option>
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Vim escape sequence
+                  <input value={draft.vim_escape_sequence ?? 'jk'} onChange={(e) => patch({ vim_escape_sequence: e.target.value })} />
+                </label>
+                <label className="settings-field">
+                  Leader key
+                  <input value={draft.leader_key ?? 'Space'} onChange={(e) => patch({ leader_key: e.target.value })} />
+                </label>
+                <label className="settings-field">
+                  Theme picker shortcut
+                  <input value={draft.key_open_theme_picker ?? 'Ctrl+T'} onChange={(e) => patch({ key_open_theme_picker: e.target.value })} />
+                </label>
+              </>
+            )}
+            {!loading && draft && tab === 'appearance' && (
+              <>
+                <label className="settings-field">
+                  UI locale
+                  <input
+                    value={draft.ui_locale ?? 'en'}
+                    onChange={(e) => patch({ ui_locale: e.target.value })}
+                  />
+                </label>
+                <label className="settings-field">
+                  Theme
+                  <select
+                    value={draft.ui_theme ?? 'dark'}
+                    onChange={(e) => patch({ ui_theme: e.target.value })}
+                  >
+                    {(settings?.theme_options ?? ['dark']).map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Corners
+                  <select
+                    value={draft.ui_corners ?? 'square'}
+                    onChange={(e) => patch({ ui_corners: e.target.value })}
+                  >
+                    <option value="square">square</option>
+                    <option value="rounded">rounded</option>
+                    <option value="flat">flat</option>
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Tool call density
+                  <select
+                    value={draft.tool_call_density ?? 'normal'}
+                    onChange={(e) => patch({ tool_call_density: e.target.value })}
+                  >
+                    <option value="inline">inline</option>
+                    <option value="subtree">subtree</option>
+                    <option value="clustered">clustered</option>
+                    <option value="ignore">ignore</option>
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Chat width
+                  <select
+                    value={draft.chat_width ?? 'auto'}
+                    onChange={(e) => patch({ chat_width: e.target.value })}
+                  >
+                    <option value="auto">auto</option>
+                    <option value="narrow">narrow (88)</option>
+                    <option value="medium">medium (120)</option>
+                    <option value="wide">wide (160)</option>
+                  </select>
+                </label>
+                <label className="settings-field">
+                  File diff layout
+                  <select
+                    value={draft.file_diff_layout ?? 'unified'}
+                    onChange={(e) => patch({ file_diff_layout: e.target.value })}
+                  >
+                    <option value="stacked">stacked</option>
+                    <option value="side_by_side">side_by_side</option>
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Activity spacing (lines)
+                  <input
+                    type="number"
+                    min={0}
+                    max={4}
+                    value={draft.activity_spacing_lines ?? 0}
+                    onChange={(e) => patch({ activity_spacing_lines: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="settings-field">
+                  Message spacing (lines)
+                  <input
+                    type="number"
+                    min={0}
+                    max={4}
+                    value={draft.message_spacing_lines ?? 0}
+                    onChange={(e) => patch({ message_spacing_lines: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.message_timestamps}
+                    onChange={(e) => patch({ message_timestamps: e.target.checked })}
+                  />
+                  Message timestamps
+                </label>
+                <label className="settings-field">
+                  Message time clock
+                  <select
+                    value={draft.message_time_clock ?? '24h'}
+                    onChange={(e) => patch({ message_time_clock: e.target.value })}
+                  >
+                    <option value="24h">24h</option>
+                    <option value="12h">12h</option>
+                  </select>
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.turn_metrics_show_actions}
+                    onChange={(e) => patch({ turn_metrics_show_actions: e.target.checked })}
+                  />
+                  Turn metrics: show actions
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={draft.code_block_wrap !== false}
+                    onChange={(e) => patch({ code_block_wrap: e.target.checked })}
+                  />
+                  Wrap code blocks
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.reduce_motion}
+                    onChange={(e) => patch({ reduce_motion: e.target.checked })}
+                  />
+                  Reduce motion
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.sticky_user_message}
+                    onChange={(e) => patch({ sticky_user_message: e.target.checked })}
+                  />
+                  Sticky user message
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.activity_show_pipeline_title}
+                    onChange={(e) => patch({ activity_show_pipeline_title: e.target.checked })}
+                  />
+                  Activity: pipeline title
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.tool_expand_show_parameters}
+                    onChange={(e) => patch({ tool_expand_show_parameters: e.target.checked })}
+                  />
+                  Tool expand: parameters
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.tool_expand_show_result}
+                    onChange={(e) => patch({ tool_expand_show_result: e.target.checked })}
+                  />
+                  Tool expand: result
+                </label>
+                <label className="settings-field">
+                  Auto-compact context (%)
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={draft.auto_compact_context_pct ?? 0}
+                    onChange={(e) => patch({ auto_compact_context_pct: Number(e.target.value) })}
+                  />
+                </label>
+                <details className="settings-details">
+                  <summary>Message chrome</summary>
+                  <label className="settings-field">
+                    User style
+                    <select
+                      value={draft.user_message_style ?? 'messenger'}
+                      onChange={(e) => patch({ user_message_style: e.target.value })}
+                    >
+                      <option value="messenger">messenger</option>
+                      <option value="plain">plain</option>
+                      <option value="cornered">cornered</option>
+                      <option value="header">header</option>
+                      <option value="terminal">terminal</option>
+                      <option value="card">card</option>
+                      <option value="block">block</option>
+                      <option value="section">section</option>
+                      <option value="log">log</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    Assistant style
+                    <select
+                      value={draft.assistant_message_style ?? 'header'}
+                      onChange={(e) => patch({ assistant_message_style: e.target.value })}
+                    >
+                      <option value="header">header (frame)</option>
+                      <option value="messenger">messenger</option>
+                      <option value="plain">plain</option>
+                      <option value="cornered">cornered</option>
+                      <option value="terminal">terminal</option>
+                      <option value="card">card</option>
+                      <option value="block">block</option>
+                      <option value="section">section</option>
+                      <option value="log">log</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    User align
+                    <select
+                      value={draft.user_message_align ?? 'end'}
+                      onChange={(e) => patch({ user_message_align: e.target.value })}
+                    >
+                      <option value="start">start</option>
+                      <option value="center">center</option>
+                      <option value="end">end</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    Assistant align
+                    <select
+                      value={draft.assistant_message_align ?? 'start'}
+                      onChange={(e) => patch({ assistant_message_align: e.target.value })}
+                    >
+                      <option value="start">start</option>
+                      <option value="center">center</option>
+                      <option value="end">end</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    User max width (%)
+                    <input
+                      type="number"
+                      min={20}
+                      max={100}
+                      value={draft.user_message_max_width_pct ?? 85}
+                      onChange={(e) => patch({ user_message_max_width_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    Assistant max width (%)
+                    <input
+                      type="number"
+                      min={20}
+                      max={100}
+                      value={draft.assistant_message_max_width_pct ?? 100}
+                      onChange={(e) =>
+                        patch({ assistant_message_max_width_pct: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label className="settings-toggle">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.message_fill_background}
+                      onChange={(e) => patch({ message_fill_background: e.target.checked })}
+                    />
+                    Message fill background
+                  </label>
+                  <label className="settings-toggle">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.user_message_fill_background}
+                      onChange={(e) => patch({ user_message_fill_background: e.target.checked })}
+                    />
+                    User fill background
+                  </label>
+                  <label className="settings-toggle">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.assistant_message_fill_background}
+                      onChange={(e) => patch({ assistant_message_fill_background: e.target.checked })}
+                    />
+                    Assistant fill background
+                  </label>
+                </details>
+              </>
+            )}
+          </div>
+        </div>
+
+        <footer className="settings-modal-footer">
+          <span>Esc: close</span>
+          {tab !== 'users' && (
+            <button type="button" className="settings-apply" disabled={!dirty || saving} onClick={() => void apply()}>
+              Apply
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function PermissionsEditor({
+  rules,
+  onChange,
+}: {
+  rules: PermissionRule[];
+  onChange: (rules: PermissionRule[]) => void;
+}) {
+  const updateRow = (index: number, partial: Partial<PermissionRule>) => {
+    const next = rules.map((r, i) => (i === index ? { ...r, ...partial } : r));
+    onChange(next);
+  };
+  const addRow = () => {
+    onChange([...rules, { action: '', resource: '*', effect: 'ask' }]);
+  };
+  const removeRow = (index: number) => {
+    onChange(rules.filter((_, i) => i !== index));
+  };
+
+  return (
+    <div className="settings-permissions">
+      <p className="settings-hint">Project-scoped rules (same store as the TUI).</p>
+      {rules.length === 0 && <p className="settings-hint">No rules — add one below.</p>}
+      {rules.map((rule, index) => (
+        <div key={index} className="settings-perm-row">
+          <input
+            placeholder="action"
+            value={rule.action}
+            onChange={(e) => updateRow(index, { action: e.target.value })}
+          />
+          <input
+            placeholder="resource"
+            value={rule.resource}
+            onChange={(e) => updateRow(index, { resource: e.target.value })}
+          />
+          <select value={rule.effect} onChange={(e) => updateRow(index, { effect: e.target.value })}>
+            <option value="allow">allow</option>
+            <option value="deny">deny</option>
+            <option value="ask">ask</option>
+          </select>
+          <button type="button" className="settings-link-btn" onClick={() => removeRow(index)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <button type="button" className="settings-link-btn" onClick={addRow}>
+        Add rule
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,89 @@
+# Right Context Panel specification
+# Derived from: taiji-tui/src/context_panel.*, sidebar_section_column.*, sidebar_section_list.*, mcp_server_list.*, session_todo_panel.*, sidebar_footer.*
+version: 1
+id: context_panel
+test_id: context.panel
+
+targets:
+  tui:
+    - taiji-tui/src/context_panel.cpp
+    - taiji-tui/src/sidebar_section_column.cpp
+    - taiji-tui/src/mcp_server_list.cpp
+    - taiji-tui/src/session_todo_panel.cpp
+    - taiji-tui/src/sidebar_footer.cpp
+  web: taiji-ui/src/components/ContextPanel.tsx
+
+vertical_slots:
+  - id: context_summary
+    test_id: context.panel
+    rows:
+      - row: 0
+        left: "CONTEXT"
+        right: "<pct>%  <context_tokens> / <context_window>"
+      - row: 1
+        format: "<tokens> Tok · <tok/s_or_cost> · <model_label> [thinking_mode]"
+        rules:
+          - "Local providers or active TPS show '<tps> tok/s' (plus sparkline in TUI); cloud providers with cost show '$<cost>'."
+
+  - id: divider_top
+    kind: divider
+
+  - id: sections_column
+    flex: 1
+    scrollable: true
+    reorderable: true
+    # Default top-to-bottom section order
+    sections:
+      - id: skills
+        test_id: sidebar.skills
+        title: "SKILLS"
+        collapsible: true
+        item_prefix: "●"
+
+      - id: decisions
+        test_id: sidebar.decisions
+        title: "DECISIONS"
+        collapsible: true
+        item_prefix: "●"
+
+      - id: lsp
+        test_id: sidebar.lsp
+        title: "LSP"
+        collapsible: true
+        note: "Title-only placeholder when empty."
+
+      - id: agents
+        test_id: sidebar.agents
+        title: "AGENTS"
+        collapsible: true
+        selectable: true
+        interactions:
+          click: select_agent_for_state_panel
+          double_click: open_agent_transcript_modal
+
+      - id: actor_state
+        test_id: sidebar.actor-state
+        title: "AGENT STATE"
+        collapse_when_empty: true
+        source: "agent_states[selected_agent_id]"
+
+      - id: mcp
+        test_id: sidebar.mcp
+        title: "MCP"
+        collapsible: true
+        item_prefix: "●"
+        pulse_dot_when_active: true
+
+      - id: todos
+        test_id: session.todo-panel
+        title: "TODOS"
+        collapsible: true
+        status_glyphs:
+          done: "✓"
+          in_progress: "◐"
+          pending: "○"
+
+  - id: footer
+    height: 1_line
+    left_web_only: connection_status_badge
+    right: version_label # "taiji-tui v0.1" / "taiji-ui v0.1"

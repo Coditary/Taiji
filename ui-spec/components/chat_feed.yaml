@@ -1,0 +1,87 @@
+# Chat Feed & Turn Anatomy specification
+# Derived from: taiji-tui/src/chat_middle_pane.*, chat_empty_state.*, chat_message.*, activity_log.*, assistant_markdown.*, turn_metrics_note.*
+version: 1
+id: chat_feed
+test_id: chat.middle-pane
+
+targets:
+  tui:
+    - taiji-tui/src/chat_middle_pane.cpp
+    - taiji-tui/src/chat_empty_state.cpp
+    - taiji-tui/src/activity_log.cpp
+    - taiji-tui/src/assistant_markdown.cpp
+    - taiji-tui/src/turn_metrics_note.cpp
+  web:
+    - taiji-ui/src/components/ChatFeed.tsx
+    - taiji-ui/src/components/TaijiLogo.tsx
+    - taiji-ui/src/components/UserMessage.tsx
+    - taiji-ui/src/components/ActivityTrace.tsx
+    - taiji-ui/src/components/ThinkingIndicator.tsx
+    - taiji-ui/src/components/AssistantMessage.tsx
+    - taiji-ui/src/components/TurnMetricsRow.tsx
+
+modes:
+  empty:
+    test_id: chat.empty-state
+    centered: true
+    vertical_order:
+      - id: brand_logo
+        description: "TAIJI 5x7 pixel-block logo with subtle shimmer."
+      - id: quick_actions
+        items:
+          - { shortcut: "1/c", label: "Index codebase" }
+          - { shortcut: "2/t", label: "Generate tests" }
+          - { shortcut: "3/g", label: "Analyze git diff" }
+      - id: git_status_line
+        optional: true
+        format: "<branch_icon> <branch> • <N> uncommitted change(s)"
+      - id: start_hint
+        text: "Send a message to start"
+
+  has_turns:
+    scrollable: true
+    sticky_user_preview:
+      optional: true
+      max_body_lines: 3
+      web_status: planned
+
+    turn_anatomy:
+      # Exact top-to-bottom order for each chat turn
+      - id: user_column
+        gap: 0
+        parts:
+          - id: user_message
+            fields: [author("You"), optional_timestamp, body]
+            edit_highlight_when: "pending_edit_turn == turn.index"
+          - id: user_actions
+            visible_when: "turn.done && hover(user_column)"
+            align: right
+            actions: [edit, copy]
+
+      - id: response_column
+        gap: 1
+        parts:
+          - id: activity_log
+            test_id: activity.log
+            visible_when: "events.length > 0 || thinking_text != ''"
+            trace_modes: [subtree, clustered, inline, ignore]
+            entry_types: [thinking, tool, mcp, skill, decision, question, file_diff]
+            entry_row: [tree_connector("├─"|"╰─"), status_glyph("spinner"|"✓"|"✗"), title_and_duration, expand_chevron]
+            file_diff_card:
+              tools: [edit_file, write_file, batch_edit, manage_file]
+              header: [file_type_badge, basename, "+added", "-removed"]
+              layouts: [stacked, side_by_side]
+            generating_tail: "╰─ <spinner> Generating response…"
+
+          - id: thinking_indicator
+            visible_when: "turn.running && activity_entries.length == 0 && answer_text == ''"
+            content: [spinner, label("Working…")]
+
+          - id: assistant_message
+            parts: [optional_lead_preamble, markdown_body]
+            frame_header: [author_or_model_label]
+
+          - id: turn_metrics_row
+            visible_when: "turn.done"
+            left: formatted_metrics
+            right_on_hover: [redo, copy, branch, optional_version_pager("< i/N >")]

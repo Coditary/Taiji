@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 445,
+  "key_count": 491,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -79,12 +79,37 @@
       "categories.shortcuts_short",
       "categories.tools",
       "categories.tools_short",
+      "categories.web_users",
+      "categories.web_users_short",
+      "create_user_dialog.cancel",
+      "create_user_dialog.err_password_mismatch",
+      "create_user_dialog.err_password_short",
+      "create_user_dialog.err_username_exists",
+      "create_user_dialog.err_username_short",
+      "create_user_dialog.hint",
+      "create_user_dialog.password",
+      "create_user_dialog.password_confirm",
+      "create_user_dialog.role",
+      "create_user_dialog.role_admin",
+      "create_user_dialog.role_user",
+      "create_user_dialog.submit",
+      "create_user_dialog.title",
+      "create_user_dialog.username",
       "empty.builtin_tools_none",
       "empty.council_actors_none",
       "empty.mcp_none",
       "empty.packs_none",
+      "empty.pending_none",
       "empty.permissions_none",
       "empty.skills_none",
+      "empty.web_accounts_none",
+      "manage_user_dialog.confirm_delete_hint",
+      "manage_user_dialog.confirm_delete_prompt",
+      "manage_user_dialog.delete",
+      "manage_user_dialog.hint",
+      "manage_user_dialog.password_optional",
+      "manage_user_dialog.save",
+      "manage_user_dialog.title",
       "nav.categories",
       "options.auto_compact.off",
       "options.bool.off",
@@ -274,6 +299,24 @@
       "rows.user_message_max_width_pct.label",
       "rows.user_message_style.hint",
       "rows.user_message_style.label",
+      "rows.web_account_user.hint",
+      "rows.web_account_user.label",
+      "rows.web_allow_signup.hint",
+      "rows.web_allow_signup.label",
+      "rows.web_create_user.hint",
+      "rows.web_create_user.label",
+      "rows.web_lan_server.hint",
+      "rows.web_lan_server.label",
+      "rows.web_pending_user.hint",
+      "rows.web_pending_user.label",
+      "rows.web_qr_mode.hint",
+      "rows.web_qr_mode.label",
+      "rows.web_qr_url.hint",
+      "rows.web_qr_url.label",
+      "rows.web_revoke_paired.hint",
+      "rows.web_revoke_paired.label",
+      "rows.web_show_qr.hint",
+      "rows.web_show_qr.label",
       "scope.chat",
       "scope.project",
       "scope.save_to",
@@ -287,12 +330,15 @@
       "sections.language",
       "sections.mcp_servers",
       "sections.packs",
+      "sections.pending_requests",
       "sections.permissions",
       "sections.prompt",
       "sections.skills",
       "sections.speech_to_text",
       "sections.theme",
       "sections.thinking",
+      "sections.web_accounts",
+      "sections.web_lan",
       "sections.your_messages",
       "values.capture_device_default",
       "values.chars_suffix",
@@ -733,6 +779,86 @@
     },
     {
       "module": "settings",
+      "key": "categories.web_users",
+      "en": "Web & Users"
+    },
+    {
+      "module": "settings",
+      "key": "categories.web_users_short",
+      "en": "Web/Users"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.cancel",
+      "en": "Cancel"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.err_password_mismatch",
+      "en": "Passwords do not match."
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.err_password_short",
+      "en": "Password must be at least 4 characters."
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.err_username_exists",
+      "en": "Username already exists."
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.err_username_short",
+      "en": "Username must be at least 2 characters."
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.hint",
+      "en": "Tab/↑↓: field · ←/→: role · Enter: next/create · Esc: cancel"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.password",
+      "en": "Password"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.password_confirm",
+      "en": "Confirm password"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.role",
+      "en": "Role"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.role_admin",
+      "en": "Admin"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.role_user",
+      "en": "Chats only"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.submit",
+      "en": "Create"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.title",
+      "en": "Create account"
+    },
+    {
+      "module": "settings",
+      "key": "create_user_dialog.username",
+      "en": "Username"
+    },
+    {
+      "module": "settings",
       "key": "empty.builtin_tools_none",
       "en": "(none)"
     },
@@ -753,6 +879,11 @@
     },
     {
       "module": "settings",
+      "key": "empty.pending_none",
+      "en": "(no pending requests)"
+    },
+    {
+      "module": "settings",
       "key": "empty.permissions_none",
       "en": "(no extra rules)"
     },
@@ -760,6 +891,46 @@
       "module": "settings",
       "key": "empty.skills_none",
       "en": "(none loaded)"
+    },
+    {
+      "module": "settings",
+      "key": "empty.web_accounts_none",
+      "en": "(no accounts yet)"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.confirm_delete_hint",
+      "en": "Enter: delete · Esc: cancel"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.confirm_delete_prompt",
+      "en": "Delete this account? This cannot be undone."
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.delete",
+      "en": "Delete"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.hint",
+      "en": "Tab/↑↓: field · ←/→: role · Enter: save · Esc: cancel"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.password_optional",
+      "en": "New password (opt.)"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.save",
+      "en": "Save"
+    },
+    {
+      "module": "settings",
+      "key": "manage_user_dialog.title",
+      "en": "Manage account"
     },
     {
       "module": "settings",
@@ -1708,6 +1879,96 @@
     },
     {
       "module": "settings",
+      "key": "rows.web_account_user.hint",
+      "en": "Left/Right chooses Keep, Switch Role, or Delete. Enter executes."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_account_user.label",
+      "en": "Account"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_allow_signup.hint",
+      "en": "Allow LAN visitors to request a profile that you approve here."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_allow_signup.label",
+      "en": "Allow profile requests"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_create_user.hint",
+      "en": "Enter/Space opens the Create account dialog with username and masked password confirmation."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_create_user.label",
+      "en": "Add account"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_lan_server.hint",
+      "en": "Toggle the LAN web server (0.0.0.0:7331) or show an external running server."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_lan_server.label",
+      "en": "LAN web server"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_pending_user.hint",
+      "en": "Left/Right chooses Approve (Chats), Approve (Admin), or Reject. Enter executes."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_pending_user.label",
+      "en": "Pending request"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_qr_mode.hint",
+      "en": "Normal opens the login screen; Admin pairs directly with full admin access."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_qr_mode.label",
+      "en": "QR code mode"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_qr_url.hint",
+      "en": "URL encoded in the QR code for the selected mode."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_qr_url.label",
+      "en": "Share URL"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_revoke_paired.hint",
+      "en": "Enter/Space revokes all paired admin device tokens."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_revoke_paired.label",
+      "en": "Paired devices"
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_show_qr.hint",
+      "en": "Enter/Space opens the scannable QR code (Left/Right or Tab switches Normal/Admin)."
+    },
+    {
+      "module": "settings",
+      "key": "rows.web_show_qr.label",
+      "en": "Show QR code"
+    },
+    {
+      "module": "settings",
       "key": "scope.chat",
       "en": "Chat"
     },
@@ -1773,6 +2034,11 @@
     },
     {
       "module": "settings",
+      "key": "sections.pending_requests",
+      "en": "Profile requests"
+    },
+    {
+      "module": "settings",
       "key": "sections.permissions",
       "en": "Permissions"
     },
@@ -1800,6 +2066,16 @@
       "module": "settings",
       "key": "sections.thinking",
       "en": "Thinking"
+    },
+    {
+      "module": "settings",
+      "key": "sections.web_accounts",
+      "en": "Accounts"
+    },
+    {
+      "module": "settings",
+      "key": "sections.web_lan",
+      "en": "Web & QR"
     },
     {
       "module": "settings",
@@ -2039,7 +2315,7 @@
     {
       "module": "shell",
       "key": "question.custom_placeholder",
-      "en": "Custom answer..."
+      "en": "Type your answer..."
     },
     {
       "module": "shell",
