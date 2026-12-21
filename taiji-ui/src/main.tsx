@@ -10,6 +10,24 @@ import { applyWebAppearance, DEFAULT_APPEARANCE } from './lib/appearance';
 
 applyWebAppearance(DEFAULT_APPEARANCE);
 
+// Keep the app locked to the visible viewport height when a mobile soft
+// keyboard opens (fallback for browsers that ignore interactive-widget).
+function syncAppViewportHeight() {
+  const vv = window.visualViewport;
+  const height = vv ? Math.round(vv.height) : window.innerHeight;
+  if (height > 0) {
+    document.documentElement.style.setProperty('--app-height', `${height}px`);
+  }
+  if (vv && (window.scrollY !== 0 || vv.offsetTop !== 0)) {
+    window.scrollTo(0, 0);
+  }
+}
+
+syncAppViewportHeight();
+window.addEventListener('resize', syncAppViewportHeight);
+window.visualViewport?.addEventListener('resize', syncAppViewportHeight);
+window.visualViewport?.addEventListener('scroll', syncAppViewportHeight);
+
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 

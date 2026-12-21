@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ChatTurn, InFlightTurn } from '../types/protocol';
 import { visibleActivityEvents } from '../lib/activityVisibility';
+import { isNearBottom, shouldAutoScroll } from '../lib/autoScroll';
 import { renderMarkdown } from '../lib/markdown';
 import { TaijiLogo } from './TaijiLogo';
 import { ActivityTrace } from './ActivityTrace';
@@ -75,16 +76,37 @@ export function ChatFeed({
   onBranchTurn,
   onEditUser,
 }: ChatFeedProps) {
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const lastRunKeyRef = useRef<string>('');
 
   const inFlightActivity = visibleActivityEvents(inFlight?.events);
   const toolsStarted = inFlightActivity.length > 0;
   const showWaitSpinner =
     running && !toolsStarted && !inFlight?.answer_text?.trim();
 
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    stickToBottomRef.current = isNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
+  }, []);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [turns.length, inFlight?.answer_text, inFlight?.thinking_text, inFlight?.events?.length]);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const runKey = inFlight ? `inflight:${inFlight.run_id || inFlight.goal}` : `turns:${turns.length}`;
+    const isNewTurnOrRun = runKey !== lastRunKeyRef.current && Boolean(inFlight);
+    lastRunKeyRef.current = runKey;
+
+    if (isNewTurnOrRun) {
+      stickToBottomRef.current = true;
+    }
+
+    if (shouldAutoScroll({ stickToBottom: stickToBottomRef.current, isNewTurnOrRun })) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [turns.length, inFlight?.run_id, inFlight?.goal, inFlight?.answer_text, inFlight?.thinking_text, inFlight?.events?.length]);
 
   const isEmpty = turns.length === 0 && !inFlight;
 
@@ -119,7 +141,12 @@ export function ChatFeed({
   }
 
   return (
-    <div className="chat-scroll" data-testid="chat.middle-pane">
+    <div
+      ref={scrollContainerRef}
+      className="chat-scroll"
+      data-testid="chat.middle-pane"
+      onScroll={handleScroll}
+    >
       <div className="chat-stream-column">
         {turns.map((turn, idx) => {
           const activity = visibleActivityEvents(turn.activity);
@@ -218,7 +245,6 @@ export function ChatFeed({
             </div>
           </div>
         ) : null}
-        <div ref={bottomRef} />
       </div>
     </div>
   );
