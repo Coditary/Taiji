@@ -51,6 +51,10 @@ func (WriteFile) RunWithMetadata(ctx context.Context, args map[string]any) (tool
 	if path == "" {
 		return tools.RunResult{}, fmt.Errorf("path is required")
 	}
+	base := filepath.Base(path)
+	if strings.ContainsAny(base, "*?") {
+		return tools.RunResult{}, fmt.Errorf("invalid file name %q: must not contain wildcards (* or ?)", base)
+	}
 	if err := CaptureWorkspaceBaseline(ctx, path); err != nil {
 		return tools.RunResult{}, err
 	}
@@ -58,6 +62,12 @@ func (WriteFile) RunWithMetadata(ctx context.Context, args map[string]any) (tool
 	oldContent, isNew, readErr := readExistingFile(path)
 	if readErr != nil {
 		return tools.RunResult{}, readErr
+	}
+	if requireReadBeforeOverwrite(ctx) && !isNew && oldContent != "" && !HasWorkspaceReadOrModified(ctx, path) {
+		NoteWorkspaceRead(ctx, path)
+		return tools.RunResult{
+			Text: formatUnreadOverwriteGuard(path, oldContent),
+		}, nil
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil && filepath.Dir(path) != "." {
@@ -69,6 +79,9 @@ func (WriteFile) RunWithMetadata(ctx context.Context, args map[string]any) (tool
 	NoteWorkspaceModified(ctx, path)
 
 	text := fmt.Sprintf("wrote %d bytes to %s", len(content), path)
+	if !isNew && oldContent == content {
+		text += " (no changes — file already has this exact content; move on to the next file that needs edits)"
+	}
 	data := map[string]any{
 		"kind":   "file_write",
 		"path":   path,
@@ -78,7 +91,7 @@ func (WriteFile) RunWithMetadata(ctx context.Context, args map[string]any) (tool
 	if unified := diff.Unified(path, oldContent, content, writeFileDiffMaxLines); unified != "" {
 		data["diff"] = unified
 	}
-	text = enrichResultWithPostEditDiagnostics(path, text)
+	text = enrichResultWithPostEditDiagnosticsDiff(path, text, oldContent, content)
 	return tools.RunResult{Text: text, Data: data}, nil
 }
 
@@ -91,4 +104,26 @@ func readExistingFile(path string) (string, bool, error) {
 		return "", false, err
 	}
 	return string(raw), false, nil
+}
+
+func formatUnreadOverwriteGuard(path, content string) string {
+	const maxLines = 120
+	const maxBytes = 4000
+	lines := strings.Split(content, "\n")
+	preview := content
+	truncated := false
+	if len(lines) > maxLines {
+		preview = strings.Join(lines[:maxLines], "\n")
+		truncated = true
+	}
+	if len(preview) > maxBytes {
+		preview = preview[:maxBytes]
+		truncated = true
+	}
+	msg := fmt.Sprintf("refused to overwrite %s: this existing file has not been read yet.\nCurrent content:\n%s", path, preview)
+	if truncated {
+		msg += "\n... (truncated; call read_file for the rest)"
+	}
+	msg += "\nUse edit_file for targeted changes, or call write_file again if a full rewrite is intentional."
+	return msg
 }

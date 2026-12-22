@@ -27,6 +27,9 @@ type completeOptions struct {
 	profile                 taijicfg.ModelProfile
 	profileActive           bool
 	reasoningOnly           *bool
+	recoveredFromEmpty      *bool
+	toolChoice              string
+	maxTokens               int
 }
 
 func resolveContinueConfig(cfg *taijicfg.Config) continueConfig {
@@ -127,6 +130,14 @@ func isEmptyModelResponse(err error) bool {
 	return strings.Contains(msg, "empty response from model") ||
 		strings.Contains(msg, "empty choices") ||
 		strings.Contains(msg, "empty response")
+}
+
+func isRepeatLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "repeat limit") || strings.Contains(msg, "token repeat")
 }
 
 func isEmptyCompletionResponse(resp *provider.CompletionResponse) bool {
@@ -234,17 +245,25 @@ func completeWithRetryOpts(
 	} else {
 		compReq = buildCompletionRequest(req, p, working, toolDefs, step, toolNudged, onDelta, onThink)
 	}
+	if tc := strings.TrimSpace(opts.toolChoice); tc != "" {
+		compReq.ToolChoice = tc
+	}
+	if opts.maxTokens > 0 {
+		compReq.MaxTokens = opts.maxTokens
+	}
 	var lastErr error
-	lastWasEmpty := false
+	lastNeedsTempBump := false
+	prevLargeDropped := false
+	canTextFallback := opts.recoveredFromEmpty != nil && compReq.ToolChoice != "none" && len(compReq.Tools) > 0
 	for attempt := 0; attempt <= maxCompletionRetries; attempt++ {
 		reqCopy := compReq
 		if attempt > 0 {
 			if reqCopy.ToolChoice == "required" {
 				reqCopy.ToolChoice = "auto"
 			}
-			// Gently nudge temperature on empty-response retries to break out of
-			// deterministic EOS-only decoding loops without stripping tools.
-			if lastWasEmpty {
+			// Gently nudge temperature on empty-response or repeat-limit retries to break out of
+			// deterministic EOS-only or token-repetition decoding loops without stripping tools.
+			if lastNeedsTempBump {
 				base := reqCopy.Temperature
 				if base < 0.1 {
 					base = 0.1
@@ -274,12 +293,52 @@ func completeWithRetryOpts(
 			metrics.OnCompletionFinished()
 		}
 		if err == nil {
-			err = fmt.Errorf("empty response from model")
+			if resp != nil && strings.TrimSpace(resp.FinishReason) != "" {
+				err = fmt.Errorf("empty response from model (finish_reason=%s)", strings.TrimSpace(resp.FinishReason))
+			} else {
+				err = fmt.Errorf("empty response from model")
+			}
+			// If a local runner drops a large generation (>= 400 output tokens) as empty
+			// twice in a row (or truncates to finish=length with empty payload), stop
+			// burning 15-35s per retry and drop straight to the fast tc="none" fallback.
+			if canTextFallback && resp != nil && resp.Usage.OutputTokens >= 400 {
+				if strings.TrimSpace(resp.FinishReason) == "length" || (attempt >= 1 && prevLargeDropped) {
+					lastErr = err
+					break
+				}
+				prevLargeDropped = true
+			}
 		}
 		lastErr = err
-		lastWasEmpty = isEmptyModelResponse(err)
+		lastWasEmpty := isEmptyModelResponse(err)
+		lastNeedsTempBump = lastWasEmpty || isRepeatLimitError(err)
 		if !isRetryableCompletionErr(err) {
 			return nil, err
+		}
+	}
+	// If every tool-enabled attempt returned an empty response, make one bounded
+	// text-only recovery turn (preserving KV cache via tool_choice="none") so a
+	// stuck tool-call decoder on a local runner doesn't abort the entire run.
+	if isEmptyModelResponse(lastErr) && canTextFallback {
+		fbReq := compReq
+		fbReq.ToolChoice = "none"
+		fbReq.MaxTokens = 400
+		fbMsgs := append([]provider.Message(nil), compReq.Messages...)
+		fbMsgs = append(fbMsgs, provider.Message{
+			Role:    provider.RoleUser,
+			Content: "Briefly state your next concrete step in 1-2 sentences (no code yet).",
+		})
+		fbReq.Messages = fbMsgs
+		if metrics != nil {
+			metrics.OnCompletionStart()
+		}
+		resp, err := p.Complete(ctx, fbReq)
+		if metrics != nil {
+			metrics.OnCompletionFinished()
+		}
+		if err == nil && !isEmptyCompletionResponse(resp) {
+			*opts.recoveredFromEmpty = true
+			return resp, nil
 		}
 	}
 	return nil, lastErr

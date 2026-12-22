@@ -211,7 +211,11 @@ func replaceOnce(content, oldText, newText string) (string, int, error) {
 		return "", 0, fmt.Errorf("old_text matched %d times; include more surrounding context so it is unique\n%s",
 			count, lineContextForNeedle(content, oldText))
 	}
-	replaced, line, ok := replaceOnceWhitespaceTolerant(content, oldText, newText)
+	replaced, line, ok := replaceOnceIndentNormalized(content, oldText, newText)
+	if ok {
+		return replaced, line, nil
+	}
+	replaced, line, ok = replaceOnceWhitespaceTolerant(content, oldText, newText)
 	if ok {
 		return replaced, line, nil
 	}
@@ -285,10 +289,17 @@ func replaceOnceCollapsedWhitespace(content, oldText, newText string) (string, i
 	}
 	start := matches[0]
 	end := start + len(oldLines)
+	hadTrailingNewline := strings.HasSuffix(content, "\n")
 	newLines := splitContentLines(newText)
-	merged := append(append(fileLines[:start], newLines...), fileLines[end:]...)
-	lineNum := start + 1
-	return joinContentLines(merged), lineNum, true
+	merged := make([]string, 0, len(fileLines)-(end-start)+len(newLines))
+	merged = append(merged, fileLines[:start]...)
+	merged = append(merged, newLines...)
+	merged = append(merged, fileLines[end:]...)
+	out := joinContentLines(merged)
+	if hadTrailingNewline && out != "" {
+		out += "\n"
+	}
+	return out, start + 1, true
 }
 
 func collapseInlineSpaces(s string) string {
@@ -327,10 +338,112 @@ func replaceOnceWhitespaceTolerant(content, oldText, newText string) (string, in
 	}
 	start := matches[0]
 	end := start + len(oldLines)
+	hadTrailingNewline := strings.HasSuffix(content, "\n")
 	newLines := splitContentLines(newText)
-	merged := append(append(fileLines[:start], newLines...), fileLines[end:]...)
-	lineNum := start + 1
-	return joinContentLines(merged), lineNum, true
+	merged := make([]string, 0, len(fileLines)-(end-start)+len(newLines))
+	merged = append(merged, fileLines[:start]...)
+	merged = append(merged, newLines...)
+	merged = append(merged, fileLines[end:]...)
+	out := joinContentLines(merged)
+	if hadTrailingNewline && out != "" {
+		out += "\n"
+	}
+	return out, start + 1, true
+}
+
+func commonLeadingIndent(lines []string) string {
+	first := true
+	prefix := ""
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		indent := line[:len(line)-len(trimmed)]
+		if first {
+			prefix = indent
+			first = false
+			continue
+		}
+		n := min(len(prefix), len(indent))
+		i := 0
+		for i < n && prefix[i] == indent[i] {
+			i++
+		}
+		prefix = prefix[:i]
+		if prefix == "" {
+			break
+		}
+	}
+	return prefix
+}
+
+func stripIndentLines(lines []string, indent string) []string {
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			out[i] = ""
+			continue
+		}
+		out[i] = strings.TrimPrefix(line, indent)
+	}
+	return out
+}
+
+func replaceOnceIndentNormalized(content, oldText, newText string) (string, int, bool) {
+	oldLines := splitContentLines(oldText)
+	if len(oldLines) == 0 {
+		return "", 0, false
+	}
+	fileLines := splitContentLines(content)
+	if len(fileLines) < len(oldLines) {
+		return "", 0, false
+	}
+	oldBase := commonLeadingIndent(oldLines)
+	normOld := stripIndentLines(oldLines, oldBase)
+	var matches []int
+	var matchBase string
+	for start := 0; start <= len(fileLines)-len(oldLines); start++ {
+		win := fileLines[start : start+len(oldLines)]
+		base := commonLeadingIndent(win)
+		normWin := stripIndentLines(win, base)
+		same := true
+		for i := range normOld {
+			if normWin[i] != normOld[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			matches = append(matches, start)
+			matchBase = base
+		}
+	}
+	if len(matches) != 1 || matchBase == oldBase {
+		return "", 0, false
+	}
+	start := matches[0]
+	end := start + len(oldLines)
+	hadTrailingNewline := strings.HasSuffix(content, "\n")
+	rawNewLines := splitContentLines(newText)
+	newLines := make([]string, len(rawNewLines))
+	for i, line := range rawNewLines {
+		if strings.TrimSpace(line) == "" {
+			newLines[i] = ""
+			continue
+		}
+		stripped := strings.TrimPrefix(line, oldBase)
+		newLines[i] = matchBase + stripped
+	}
+	merged := make([]string, 0, len(fileLines)-(end-start)+len(newLines))
+	merged = append(merged, fileLines[:start]...)
+	merged = append(merged, newLines...)
+	merged = append(merged, fileLines[end:]...)
+	out := joinContentLines(merged)
+	if hadTrailingNewline && out != "" {
+		out += "\n"
+	}
+	return out, start + 1, true
 }
 
 func linesMatchTrimmed(a, b []string) bool {

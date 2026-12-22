@@ -78,7 +78,7 @@ func validateAndRepairToolCalls(
 	}
 
 	maxRetries := profile.MaxSchemaRetries
-	if maxRetries <= 0 {
+	if maxRetries <= 0 || strings.EqualFold(strings.TrimSpace(resp.FinishReason), "length") {
 		return baseMessages, resp, nil
 	}
 

@@ -67,3 +67,32 @@ func TestGlobSearchPureGoFallbackWorksWithoutTaijiTools(t *testing.T) {
 		t.Fatalf("unexpected match in output:\n%s", out)
 	}
 }
+
+func TestGlobSearchExpandsBracePatterns(t *testing.T) {
+	dir := t.TempDir()
+	SetWorkspaceRootsForTest(dir, dir)
+	t.Cleanup(func() { SetWorkspaceRootsForTest(".", "") })
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"a.go", "sub/b.go", "notes.txt", "README.md"} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := (GlobSearch{}).Run(t.Context(), map[string]any{
+		"pattern": "**/*{go,txt}",
+		"path":    dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a.go", "sub/b.go", "notes.txt"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in output:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "README.md") {
+		t.Fatalf("did not expect README.md in output:\n%s", out)
+	}
+}

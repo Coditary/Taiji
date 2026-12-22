@@ -49,6 +49,7 @@ func (ReadFile) Run(ctx context.Context, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	NoteWorkspaceRead(ctx, path)
 	start := intArg(args, "start_line")
 	end := intArg(args, "end_line")
 	opts := readWindowOptionsFromContext(ctx)

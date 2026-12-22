@@ -64,13 +64,28 @@ func (GlobSearch) Run(ctx context.Context, args map[string]any) (string, error) 
 		return "", fmt.Errorf("%s is not a directory", root)
 	}
 
-	matches, err := runGlobwalkBinary(ctx, root, pattern, maxResults)
-	if err != nil {
-		if resolveTaijiToolsBinary() == "" || strings.Contains(err.Error(), "taiji-tools not found") {
-			matches, err = globWalkPureGo(root, pattern, maxResults)
-		}
+	patterns := expandGlobBraces(pattern)
+	seen := map[string]bool{}
+	var matches []string
+	for _, pat := range patterns {
+		part, err := runGlobwalkBinary(ctx, root, pat, maxResults)
 		if err != nil {
-			return "", err
+			if resolveTaijiToolsBinary() == "" || strings.Contains(err.Error(), "taiji-tools not found") {
+				part, err = globWalkPureGo(root, pat, maxResults)
+			}
+			if err != nil {
+				return "", err
+			}
+		}
+		for _, m := range part {
+			if !seen[m] {
+				seen[m] = true
+				matches = append(matches, m)
+			}
+		}
+		if len(matches) >= maxResults {
+			matches = matches[:maxResults]
+			break
 		}
 	}
 	if len(matches) == 0 {
@@ -160,4 +175,28 @@ func matchGlobSegments(pSegs, rSegs []string) bool {
 		return false
 	}
 	return matchGlobSegments(pSegs[1:], rSegs[1:])
+}
+
+func expandGlobBraces(pattern string) []string {
+	open := strings.IndexByte(pattern, '{')
+	if open < 0 {
+		return []string{pattern}
+	}
+	closeIdx := strings.IndexByte(pattern[open+1:], '}')
+	if closeIdx < 0 {
+		return []string{pattern}
+	}
+	closeIdx += open + 1
+	prefix := pattern[:open]
+	suffix := pattern[closeIdx+1:]
+	alts := strings.Split(pattern[open+1:closeIdx], ",")
+	var out []string
+	for _, alt := range alts {
+		expanded := prefix + strings.TrimSpace(alt) + suffix
+		out = append(out, expandGlobBraces(expanded)...)
+		if len(out) >= 16 {
+			return out[:16]
+		}
+	}
+	return out
 }

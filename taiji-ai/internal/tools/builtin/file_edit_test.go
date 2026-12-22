@@ -346,3 +346,53 @@ func TestEditFileRejectsNoOpIdenticalReplacement(t *testing.T) {
 		t.Fatalf("expected no-op edit error when old_text == new_text, got: %v", err)
 	}
 }
+
+func TestReplaceOncePreservesTrailingNewlineOnFuzzyMatch(t *testing.T) {
+	orig := "package demo\n\nfunc Foo() int {\n\treturn 1  \n}\n"
+	out, _, err := applyFileEdits(orig, []fileEdit{{
+		OldText: "func Foo() int {\n\treturn 1\n}",
+		NewText: "func Foo() int {\n\treturn 2\n}",
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.HasSuffix(out, "\n") {
+		t.Fatalf("expected trailing newline to be preserved, got %q", out)
+	}
+
+	origCollapsed := "package demo\n\nfunc Bar() int {\n\treturn   1\n}\n"
+	out2, _, err := applyFileEdits(origCollapsed, []fileEdit{{
+		OldText: "func Bar() int {\n\treturn 1\n}",
+		NewText: "func Bar() int {\n\treturn 3\n}",
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.HasSuffix(out2, "\n") {
+		t.Fatalf("expected trailing newline to be preserved on collapsed match, got %q", out2)
+	}
+}
+
+func TestReplaceOnceIndentNormalizedReappliesRealIndent(t *testing.T) {
+	orig := "func main() {\n\tif true {\n\t\tx := 1\n\t\ty := x + 1\n\t\t_ = y\n\t}\n}\n"
+	out, _, err := applyFileEdits(orig, []fileEdit{{
+		OldText: "x := 1\ny := x + 1\n_ = y",
+		NewText: "x := 2\ny := x * 3\n_ = y",
+	}})
+	if err != nil {
+		t.Fatalf("expected indent-normalized match to succeed, got: %v", err)
+	}
+	want := "func main() {\n\tif true {\n\t\tx := 2\n\t\ty := x * 3\n\t\t_ = y\n\t}\n}\n"
+	if out != want {
+		t.Fatalf("got:\n%q\nwant:\n%q", out, want)
+	}
+
+	// Ambiguous unindented block must NOT be applied.
+	dup := "func f() {\n\tif a {\n\t\tx := 1\n\t}\n\tif b {\n\t\tx := 1\n\t}\n}\n"
+	if _, _, err := applyFileEdits(dup, []fileEdit{{
+		OldText: "x := 1",
+		NewText: "x := 2",
+	}}); err == nil {
+		t.Fatal("expected ambiguous indent-normalized match to fail")
+	}
+}

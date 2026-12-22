@@ -265,6 +265,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		ctx = session.WithActiveSession(ctx, req.Session)
 	}
 	ctx = builtin.WithToolSessionID(ctx, sessionID)
+	if req.Tools != nil {
+		ctx = builtin.WithRequireReadBeforeOverwrite(ctx)
+	}
 	if profileActive {
 		ctx = builtin.WithReadWindowOptions(ctx, builtin.ReadWindowOptions{
 			MaxLines: profile.ReadDefaultLines,
@@ -417,6 +420,10 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	editEpoch := 0
 	reasoningContinueRetries := 0
 	const maxReasoningContinueRetries = 2
+	forcePlanReset := false
+	planResetTarget := ""
+	planResets := 0
+	const maxPlanResets = 2
 	thrashingThreshold := 3
 	if profileActive && profile.ThrashingThreshold > 0 {
 		thrashingThreshold = profile.ThrashingThreshold
@@ -488,14 +495,36 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		if strings.EqualFold(interactionMode, "plan") {
 			stepMessages = attachStepContext(stepMessages, "Plan mode: write a structured plan only. Do not call tools except switch_agent_mode to return to agent mode.")
 		}
+		isPlanResetStep := false
+		stepToolChoice := ""
+		stepMaxTokens := 0
+		if forcePlanReset && !req.SubRun.Enabled && !strings.EqualFold(interactionMode, "plan") {
+			forcePlanReset = false
+			isPlanResetStep = true
+			planResets++
+			stepToolChoice = "none"
+			stepMaxTokens = 450
+			target := planResetTarget
+			if target == "" {
+				target = "the failing file"
+			}
+			planResetTarget = ""
+			stepMessages = attachStepContext(stepMessages, fmt.Sprintf(
+				"STOP writing code for this turn. Write a concise 5-8 line implementation blueprint for %s: exact data structures, state transitions, edge cases, and cleanup/return path. Avoid extra goroutines or abstractions you do not need. Next turn you will implement it cleanly.",
+				target))
+		}
 		completionStart := time.Now()
 		reasoningOnly := false
+		recoveredFromEmpty := false
 		messages, resp, err = completeWithContinues(ctx, p, stepMessages, stepToolDefs, req, step, continueCfg, completeOptions{
-			useTaggedCoT:  tagCoT,
-			allowContinue: shouldUseThoughtChain(req.Goal, cotMode),
-			profile:       profile,
-			profileActive: profileActive,
-			reasoningOnly: &reasoningOnly,
+			useTaggedCoT:       tagCoT,
+			allowContinue:      shouldUseThoughtChain(req.Goal, cotMode),
+			profile:            profile,
+			profileActive:      profileActive,
+			reasoningOnly:      &reasoningOnly,
+			recoveredFromEmpty: &recoveredFromEmpty,
+			toolChoice:         stepToolChoice,
+			maxTokens:          stepMaxTokens,
 		}, emit, metrics)
 		completionMs := time.Since(completionStart).Milliseconds()
 		if err != nil {
@@ -504,6 +533,23 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			runMetrics := metrics.Finalize("")
 			runMetrics.Steps = step
 			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, err
+		}
+
+		if len(resp.ToolCalls) > 0 && strings.EqualFold(strings.TrimSpace(resp.FinishReason), "length") && !req.SubRun.Enabled && planResets < maxPlanResets && step < maxSteps {
+			metrics.AddFormatViolation()
+			for _, tc := range resp.ToolCalls {
+				messages = append(messages, provider.Message{
+					Role:       provider.RoleTool,
+					Name:       tc.Name,
+					ToolCallID: tc.ID,
+					Content:    "error: tool call truncated at output token limit. Do NOT write brainstorming comments inside source code; keep implementations concise.",
+				})
+			}
+			forcePlanReset = true
+			if p := toolPath(resp.ToolCalls[0].Name, resp.ToolCalls[0].Args); p != "" {
+				planResetTarget = p
+			}
+			continue
 		}
 
 		if profileActive && len(resp.ToolCalls) > 0 {
@@ -518,6 +564,20 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 
 		if len(resp.ToolCalls) == 0 {
+			if isPlanResetStep && step < maxSteps {
+				messages = append(messages, provider.Message{
+					Role:    provider.RoleUser,
+					Content: "Now implement that blueprint cleanly in one complete write_file or edit_file call (no placeholder returns or brainstorming comments), then run the tests.",
+				})
+				continue
+			}
+			if recoveredFromEmpty && step < maxSteps {
+				messages = append(messages, provider.Message{
+					Role:    provider.RoleUser,
+					Content: "Proceed with the next concrete tool call.",
+				})
+				continue
+			}
 			if reasoningOnly && reasoningContinueRetries < maxReasoningContinueRetries && step < maxSteps {
 				reasoningContinueRetries++
 				messages = append(messages, provider.Message{Role: provider.RoleUser, Content: "Proceed with the next tool call or final answer."})
@@ -606,8 +666,23 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				}
 			}
 			if !req.SubRun.Enabled {
-				if breaker := thrashing.observeToolOutcome(tc.Name, tc.Args, out, hadError, thrashingThreshold); breaker != "" {
+				wsState := workspaceStateFingerprint(req.WorkDir, editEpoch)
+				if isEditToolName(tc.Name) && isPlaceholderStubOutput(out) && planResets < maxPlanResets {
+					forcePlanReset = true
+					if p := toolPath(tc.Name, tc.Args); p != "" {
+						planResetTarget = p
+					}
+				}
+				if breaker := thrashing.observeToolOutcomeWithState(tc.Name, tc.Args, out, wsState, hadError, thrashingThreshold); breaker != "" {
 					out += "\n\n" + breaker
+					if shouldTriggerPlanReset(breaker) && planResets < maxPlanResets {
+						forcePlanReset = true
+						if p := toolPath(tc.Name, tc.Args); p != "" {
+							planResetTarget = p
+						} else {
+							planResetTarget = "the failing tests"
+						}
+					}
 				}
 				stuckThreshold := 3
 				stuckAbort := false
@@ -615,7 +690,6 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 					stuckThreshold = profile.StuckLoopThreshold
 					stuckAbort = profile.AbortOnStuckLoop
 				}
-				wsState := workspaceStateFingerprint(req.WorkDir, editEpoch)
 				nudge, shouldAbort := stuckLoop.observeWithState(tc.Name, tc.Args, wsState, hadError, stuckThreshold, stuckAbort)
 				if nudge != "" {
 					metrics.AddStuckLoop()

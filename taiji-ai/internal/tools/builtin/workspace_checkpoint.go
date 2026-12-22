@@ -93,3 +93,26 @@ func CaptureWorkspaceBaseline(ctx context.Context, path string) error {
 func NoteWorkspaceModified(ctx context.Context, path string) {
 	DefaultWorkspace().noteModified(ToolSessionIDFrom(ctx), path)
 }
+
+type requireReadBeforeOverwriteKey struct{}
+
+// WithRequireReadBeforeOverwrite enables the guard that prevents write_file
+// from blindly overwriting an existing non-empty file that has not been read yet.
+func WithRequireReadBeforeOverwrite(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requireReadBeforeOverwriteKey{}, true)
+}
+
+func requireReadBeforeOverwrite(ctx context.Context) bool {
+	v, _ := ctx.Value(requireReadBeforeOverwriteKey{}).(bool)
+	return v
+}
+
+// NoteWorkspaceRead marks a path as read/inspected in the current session.
+func NoteWorkspaceRead(ctx context.Context, path string) {
+	DefaultWorkspace().noteRead(ToolSessionIDFrom(ctx), path)
+}
+
+// HasWorkspaceReadOrModified reports whether path was already read or modified in this session.
+func HasWorkspaceReadOrModified(ctx context.Context, path string) bool {
+	return DefaultWorkspace().hasReadOrModified(ToolSessionIDFrom(ctx), path)
+}

@@ -3,11 +3,15 @@ package builtin
 import (
 	"bytes"
 	"context"
+	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -42,6 +46,17 @@ func enrichResultWithGoDiagnostics(path string, text string) string {
 }
 
 func runGoDiagnostics(path string) string {
+	warn, note := runGoDiagnosticsWithNote(path)
+	if warn == "" {
+		return note
+	}
+	if note == "" {
+		return warn
+	}
+	return note + "\n\n" + warn
+}
+
+func runGoDiagnosticsWithNote(path string) (diagWarning, autoNote string) {
 	start := time.Now()
 	defer func() {
 		goDiagnosticsDurationNs.Add(time.Since(start).Nanoseconds())
@@ -54,19 +69,99 @@ func runGoDiagnostics(path string) string {
 	}
 	if msg := goSyntaxDiagnostics(path); msg != "" {
 		parts = append(parts, msg)
-		return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n")
+		return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n"), ""
 	}
 	if toolsSettings.AutoVetOrDefault() {
-		if out := runGoBuildModule(path); out != "" {
-			parts = append(parts, out)
+		buildOut := runGoBuildModule(path)
+		if buildOut != "" && toolsSettings.AutoFormatOrDefault() {
+			if removed := autoRemoveUnusedGoImports(path, buildOut); len(removed) > 0 {
+				quoted := make([]string, len(removed))
+				for i, pkg := range removed {
+					quoted[i] = strconv.Quote(pkg)
+				}
+				autoNote = "(auto-removed unused import(s): " + strings.Join(quoted, ", ") + ")"
+				buildOut = runGoBuildModule(path)
+			}
+		}
+		if buildOut != "" {
+			parts = append(parts, buildOut)
 		} else if out := runGoVetPackage(path); out != "" {
 			parts = append(parts, out)
 		}
 	}
 	if len(parts) == 0 {
-		return ""
+		return "", autoNote
 	}
-	return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n")
+	return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n"), autoNote
+}
+
+var unusedImportRe = regexp.MustCompile(`([^\s:]+\.go):\d+:\d+:\s*"([^"]+)"\s+imported and not used`)
+
+func autoRemoveUnusedGoImports(path, buildOut string) []string {
+	base := filepath.Base(path)
+	unused := map[string]bool{}
+	for _, m := range unusedImportRe.FindAllStringSubmatch(buildOut, -1) {
+		if filepath.Base(m[1]) == base {
+			unused[m[2]] = true
+		}
+	}
+	if len(unused) == 0 {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, raw, parser.ParseComments)
+	if err != nil {
+		return nil
+	}
+	var removed []string
+	var keptDecls []ast.Decl
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.IMPORT {
+			keptDecls = append(keptDecls, decl)
+			continue
+		}
+		var keptSpecs []ast.Spec
+		for _, spec := range gd.Specs {
+			imp, ok := spec.(*ast.ImportSpec)
+			if !ok {
+				keptSpecs = append(keptSpecs, spec)
+				continue
+			}
+			// Never touch blank (_) or dot (.) imports.
+			if imp.Name != nil && (imp.Name.Name == "_" || imp.Name.Name == ".") {
+				keptSpecs = append(keptSpecs, spec)
+				continue
+			}
+			impPath, err := strconv.Unquote(imp.Path.Value)
+			if err == nil && unused[impPath] {
+				removed = append(removed, impPath)
+				continue
+			}
+			keptSpecs = append(keptSpecs, spec)
+		}
+		if len(keptSpecs) == 0 {
+			continue
+		}
+		gd.Specs = keptSpecs
+		keptDecls = append(keptDecls, gd)
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	file.Decls = keptDecls
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, fset, file); err != nil {
+		return nil
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		return nil
+	}
+	return removed
 }
 
 func findGoModuleRoot(dir string) string {

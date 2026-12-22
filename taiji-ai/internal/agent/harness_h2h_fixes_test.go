@@ -100,6 +100,95 @@ func TestReasoningOnlyStopTriggersContinuationNudge(t *testing.T) {
 	}
 }
 
+func TestForcedPlanResetUsesToolChoiceNoneAfterCompileBreaker(t *testing.T) {
+	dir := t.TempDir()
+	builtin.SetWorkspaceRootsForTest(dir, dir)
+	t.Cleanup(func() { builtin.SetWorkspaceRootsForTest(".", "") })
+	reg := tools.NewRegistry()
+	builtin.Register(reg)
+
+	target := filepath.Join(dir, "bad.go")
+	callArgs1 := `{"path":"` + target + `","content":"package p\nfunc F( {\nvar x = 1\n"}`
+	callArgs2 := `{"path":"` + target + `","content":"package p\nfunc F( {\nvar x = 2\n"}`
+	callArgs3 := `{"path":"` + target + `","content":"package p\nfunc F( {\nvar x = 3\n"}`
+	rec := &kvRecordingProvider{
+		id: "frontier-mock",
+		responses: []provider.CompletionResponse{
+			{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "write_file", Args: callArgs1}}},
+			{ToolCalls: []provider.ToolCall{{ID: "c2", Name: "write_file", Args: callArgs2}}},
+			{ToolCalls: []provider.ToolCall{{ID: "c3", Name: "write_file", Args: callArgs3}}},
+			{Content: "1. Define state\n2. Write clean function\n3. Return nil"},
+			{Content: "All done."},
+		},
+	}
+	providers := provider.NewStaticRegistry("frontier-mock", map[string]provider.Provider{"frontier-mock": rec})
+	cfg := &taijicfg.Config{
+		Root:  dir,
+		Agent: taijicfg.AgentConfig{MaxSteps: 8, ModelProfile: string(taijicfg.ModelProfileFrontierChat), ThrashingThreshold: 3},
+	}
+	_, err := Run(context.Background(), RunRequest{
+		Goal:      "Implement bad.go",
+		Providers: providers,
+		Tools:     reg,
+		Config:    cfg,
+		WorkDir:   dir,
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if len(rec.requests) < 5 {
+		t.Fatalf("expected at least 5 requests (3 writes + 1 forced blueprint + 1 resume), got %d", len(rec.requests))
+	}
+	if rec.requests[3].ToolChoice != "none" || rec.requests[3].MaxTokens != 450 {
+		t.Fatalf("expected turn 4 to force tool_choice=none & max_tokens=450, got tool_choice=%q max_tokens=%d",
+			rec.requests[3].ToolChoice, rec.requests[3].MaxTokens)
+	}
+	if rec.requests[4].ToolChoice == "none" {
+		t.Fatalf("expected turn 5 to resume normal tool_choice (not none), got %q", rec.requests[4].ToolChoice)
+	}
+}
+
+func TestTruncatedToolCallSkipsSchemaRetryAndForcesBlueprintReset(t *testing.T) {
+	dir := t.TempDir()
+	reg := tools.NewRegistry()
+	builtin.Register(reg)
+
+	rec := &kvRecordingProvider{
+		id: "frontier-mock",
+		responses: []provider.CompletionResponse{
+			{
+				FinishReason: "length",
+				ToolCalls:    []provider.ToolCall{{ID: "t1", Name: "write_file", Args: `{"path":"apply.go","content":"package p // trunc`}},
+			},
+			{Content: "1. Split lines\n2. Match hunks\n3. Apply atomically"},
+			{Content: "Done."},
+		},
+	}
+	providers := provider.NewStaticRegistry("frontier-mock", map[string]provider.Provider{"frontier-mock": rec})
+	cfg := &taijicfg.Config{
+		Root:  dir,
+		Agent: taijicfg.AgentConfig{MaxSteps: 6, ModelProfile: string(taijicfg.ModelProfileFrontierChat)},
+	}
+	_, err := Run(context.Background(), RunRequest{
+		Goal:      "Implement apply.go",
+		Providers: providers,
+		Tools:     reg,
+		Config:    cfg,
+		WorkDir:   dir,
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if len(rec.requests) < 3 {
+		t.Fatalf("expected at least 3 requests (truncated + blueprint + resume), got %d", len(rec.requests))
+	}
+	// Turn 2 must NOT be a blind schema retry; it must be a forced text-only blueprint turn.
+	if rec.requests[1].ToolChoice != "none" || rec.requests[1].MaxTokens != 450 {
+		t.Fatalf("expected turn 2 to be forced blueprint (tool_choice=none, max_tokens=450), got tool_choice=%q max_tokens=%d",
+			rec.requests[1].ToolChoice, rec.requests[1].MaxTokens)
+	}
+}
+
 func TestCodingProfileSkipsAutoCodePrefetch(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "cache.ts"), []byte("export const TTL = 1;\n"), 0o644)

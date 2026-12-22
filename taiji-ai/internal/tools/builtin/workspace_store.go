@@ -34,6 +34,7 @@ type sessionWorkspace struct {
 	sessionID     string
 	baselines     map[string]fileBaseline
 	modifiedPaths map[string]bool
+	readPaths     map[string]bool
 }
 
 // WorkspaceManager tracks per-session file baselines and checkpoints.
@@ -71,6 +72,7 @@ func (m *WorkspaceManager) session(id string) *sessionWorkspace {
 			sessionID:     id,
 			baselines:     map[string]fileBaseline{},
 			modifiedPaths: map[string]bool{},
+			readPaths:     map[string]bool{},
 		}
 		m.sessions[id] = sw
 	}
@@ -109,6 +111,29 @@ func (m *WorkspaceManager) noteModified(sessionID, path string) {
 	sw.mu.Lock()
 	sw.modifiedPaths[path] = true
 	sw.mu.Unlock()
+}
+
+func (m *WorkspaceManager) noteRead(sessionID, path string) {
+	path, err := canonicalWorkspacePath(path)
+	if err != nil {
+		return
+	}
+	sw := m.session(sessionID)
+	sw.mu.Lock()
+	sw.readPaths[path] = true
+	sw.mu.Unlock()
+}
+
+func (m *WorkspaceManager) hasReadOrModified(sessionID, path string) bool {
+	path, err := canonicalWorkspacePath(path)
+	if err != nil {
+		return false
+	}
+	sw := m.session(sessionID)
+	sw.mu.Lock()
+	seen := sw.readPaths[path] || sw.modifiedPaths[path]
+	sw.mu.Unlock()
+	return seen
 }
 
 func (m *WorkspaceManager) CreateCheckpoint(sessionID, label string) (string, string, error) {

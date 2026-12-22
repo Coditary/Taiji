@@ -95,6 +95,6 @@ func (EditFile) RunWithMetadata(ctx context.Context, args map[string]any) (tools
 	if unified := diff.Unified(path, oldContent, newContent, editFileDiffMaxLines); unified != "" {
 		data["diff"] = unified
 	}
-	text = enrichResultWithPostEditDiagnostics(path, text)
+	text = enrichResultWithPostEditDiagnosticsDiff(path, text, oldContent, newContent)
 	return tools.RunResult{Text: text, Data: data}, nil
 }
