@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 )
 
@@ -69,7 +70,8 @@ func (r *Registry) List() []Tool {
 	return out
 }
 
-// Definitions returns provider tool definitions.
+// Definitions returns provider tool definitions in deterministic alphabetical order
+// so prompt/tool prefixes stay static for KV-cache and prompt caching.
 func (r *Registry) Definitions() []Definition {
 	tools := r.List()
 	out := make([]Definition, 0, len(tools))
@@ -79,6 +81,9 @@ func (r *Registry) Definitions() []Definition {
 		}
 		out = append(out, ToDefinition(t))
 	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name
+	})
 	return out
 }
 
@@ -105,10 +110,37 @@ func (r *Registry) Run(ctx context.Context, name string, argsJSON string) (RunRe
 		}
 	}
 	if mt, ok := t.(MetadataTool); ok {
-		return mt.RunWithMetadata(ctx, args)
+		res, err := mt.RunWithMetadata(ctx, args)
+		res = sanitizeRunResult(t, res)
+		return res, err
 	}
 	out, err := t.Run(ctx, args)
-	return RunResult{Text: out}, err
+	res := sanitizeRunResult(t, RunResult{Text: out})
+	return res, err
+}
+
+func sanitizeRunResult(t Tool, res RunResult) RunResult {
+	if res.Text == "" {
+		return res
+	}
+	opts := OutputHygieneOptions{}
+	if opt, ok := t.(OutputCapOptOut); ok && opt.SkipOutputCap() {
+		opts.SkipCap = true
+	}
+	if tailOpt, ok := t.(TailOutputTool); ok && tailOpt.UseTailTruncation() {
+		opts.TailOnly = true
+		opts.TailLines = 2000
+		opts.MaxBytes = 50 * 1024
+	}
+	cleaned, overflow := SanitizeToolOutput(res.Text, opts)
+	res.Text = cleaned
+	if overflow != "" {
+		if res.Data == nil {
+			res.Data = map[string]any{}
+		}
+		res.Data["overflow_path"] = overflow
+	}
+	return res
 }
 
 func stringsTrim(s string) string {

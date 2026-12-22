@@ -82,6 +82,7 @@ func systemPromptSections(req RunRequest, agentRT session.AgentRuntime, activeSk
 			systemPrompt += appendix
 		}
 	}
+	systemPrompt += "\n\n" + taijicfg.MultiPersonaPromptAppendix()
 	if extra := strings.TrimSpace(agentRT.SystemPromptExtra); extra != "" {
 		systemPrompt += "\n\n" + extra
 	}

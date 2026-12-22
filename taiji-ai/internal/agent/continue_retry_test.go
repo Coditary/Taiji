@@ -2,57 +2,237 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/coditary/taiji/internal/events"
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/provider"
 )
 
-func TestCompleteWithRetryEventuallyAfterEmptyResponses(t *testing.T) {
-	attempts := 0
-	p := &retryStubProvider{fn: func() (*provider.CompletionResponse, error) {
-		attempts++
-		if attempts < 3 {
-			return nil, errEmptyResponse
-		}
-		return &provider.CompletionResponse{Content: "recovered"}, nil
-	}}
-	resp, err := completeWithRetry(context.Background(), p, RunRequest{}, nil, nil, 1, false, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
+type scriptedRetryProvider struct {
+	id       string
+	outcomes []struct {
+		resp *provider.CompletionResponse
+		err  error
 	}
-	if resp.Content != "recovered" || attempts != 3 {
-		t.Fatalf("content=%q attempts=%d", resp.Content, attempts)
+	requests []provider.CompletionRequest
+}
+
+func (p *scriptedRetryProvider) ID() string   { return p.id }
+func (p *scriptedRetryProvider) Type() string { return "mock" }
+func (p *scriptedRetryProvider) Complete(ctx context.Context, req provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	idx := len(p.requests)
+	p.requests = append(p.requests, req)
+	if idx >= len(p.outcomes) {
+		return &provider.CompletionResponse{Content: "done"}, nil
+	}
+	return p.outcomes[idx].resp, p.outcomes[idx].err
+}
+
+func withNoRetrySleep(t *testing.T) {
+	t.Helper()
+	orig := retrySleep
+	retrySleep = func(ctx context.Context, d time.Duration) error {
+		return ctx.Err()
+	}
+	t.Cleanup(func() { retrySleep = orig })
+}
+
+func TestCompleteWithRetryHandlesTransientErrorsAndPreservesTools(t *testing.T) {
+	withNoRetrySleep(t)
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"empty_model_response", errors.New("remote generate text: rpc error: code = Unknown desc = empty response from model")},
+		{"truncated_stream_eof", errors.New("stream recv: unexpected EOF")},
+		{"http_502", errors.New("openai api 502 Bad Gateway: upstream crashed")},
+		{"http_503", errors.New("anthropic api 503 Service Unavailable: overloaded")},
+		{"http_504", errors.New("openai api 504 Gateway Timeout")},
+		{"rpc_unavailable", errors.New("rpc error: code = Unavailable desc = transport is closing")},
+	}
+
+	tools := []provider.ToolDef{{Name: "edit_file", Description: "edit"}}
+	msgs := []provider.Message{
+		{Role: provider.RoleSystem, Content: "sys"},
+		{Role: provider.RoleUser, Content: "fix bug"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &scriptedRetryProvider{
+				id: "p",
+				outcomes: []struct {
+					resp *provider.CompletionResponse
+					err  error
+				}{
+					{err: tc.err},
+					{err: tc.err},
+					{resp: &provider.CompletionResponse{
+						ToolCalls: []provider.ToolCall{{ID: "tc1", Name: "edit_file", Args: `{"path":"a.go"}`}},
+					}},
+				},
+			}
+			working := append([]provider.Message(nil), msgs...)
+			resp, err := completeWithRetryOpts(
+				context.Background(),
+				p,
+				RunRequest{Goal: "fix bug"},
+				working,
+				tools,
+				2,
+				false,
+				completeOptions{profile: taijicfg.ModelProfileForTier(taijicfg.ModelProfileLocal16GB), profileActive: true},
+				nil,
+				nil,
+				newRunMetricsCollector(),
+			)
+			if err != nil {
+				t.Fatalf("expected retry recovery, got err=%v", err)
+			}
+			if resp == nil || len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != "edit_file" {
+				t.Fatalf("expected tool call response, got %+v", resp)
+			}
+			if len(p.requests) != 3 {
+				t.Fatalf("expected 3 attempts, got %d", len(p.requests))
+			}
+			// Must NOT strip tools or append broken turns to working history.
+			for i, r := range p.requests {
+				if len(r.Tools) != 1 {
+					t.Fatalf("attempt %d stripped tools: %+v", i, r.Tools)
+				}
+				if len(r.Messages) != len(msgs) {
+					t.Fatalf("attempt %d mutated message history: got %d want %d", i, len(r.Messages), len(msgs))
+				}
+			}
+		})
 	}
 }
 
-func TestCompleteWithContinuesWithStreamDelta(t *testing.T) {
-	p := &sequenceProvider{
-		id:        "seq",
-		responses: []provider.CompletionResponse{{Content: "streamed answer"}},
+func TestCompleteWithRetryRetriesEmptyPayloadResponse(t *testing.T) {
+	withNoRetrySleep(t)
+	tools := []provider.ToolDef{{Name: "read_file", Description: "read"}}
+	msgs := []provider.Message{
+		{Role: provider.RoleSystem, Content: "sys"},
+		{Role: provider.RoleUser, Content: "read file"},
 	}
-	var deltas []string
-	_, _, err := completeWithContinues(
-		context.Background(), p,
-		[]provider.Message{{Role: provider.RoleSystem, Content: "sys"}},
-		nil,
-		RunRequest{
-			Goal: "hi",
-			StreamDelta: func(delta string) error {
-				deltas = append(deltas, delta)
-				return nil
-			},
+	p := &scriptedRetryProvider{
+		id: "p",
+		outcomes: []struct {
+			resp *provider.CompletionResponse
+			err  error
+		}{
+			// Provider returned nil error but completely empty response.
+			{resp: &provider.CompletionResponse{Content: "   "}},
+			{resp: &provider.CompletionResponse{Content: ""}},
+			{resp: &provider.CompletionResponse{
+				ToolCalls: []provider.ToolCall{{ID: "1", Name: "read_file", Args: `{"path":"a.go"}`}},
+			}},
 		},
+	}
+
+	resp, err := completeWithRetryOpts(
+		context.Background(),
+		p,
+		RunRequest{Goal: "read file"},
+		msgs,
+		tools,
 		1,
-		continueConfig{},
+		false,
 		completeOptions{},
-		func(events.Event) {},
 		nil,
+		nil,
+		newRunMetricsCollector(),
 	)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("expected empty payload retry to succeed, got %v", err)
 	}
-	if len(deltas) == 0 {
-		t.Fatal("expected stream deltas")
+	if len(resp.ToolCalls) != 1 {
+		t.Fatalf("expected tool call on 3rd attempt, got %+v", resp)
+	}
+	if len(p.requests) != 3 {
+		t.Fatalf("expected 3 attempts, got %d", len(p.requests))
+	}
+}
+
+func TestCompleteWithRetryDoesNotRetryNonTransientErrors(t *testing.T) {
+	withNoRetrySleep(t)
+	for _, msg := range []string{
+		"openai api 400 Bad Request: invalid schema",
+		"anthropic api 401 Unauthorized: invalid api key",
+		"openai api 403 Forbidden",
+	} {
+		p := &scriptedRetryProvider{
+			id: "p",
+			outcomes: []struct {
+				resp *provider.CompletionResponse
+				err  error
+			}{
+				{err: errors.New(msg)},
+				{resp: &provider.CompletionResponse{Content: "should not be reached"}},
+			},
+		}
+		_, err := completeWithRetryOpts(
+			context.Background(),
+			p,
+			RunRequest{Goal: "hi"},
+			[]provider.Message{{Role: provider.RoleUser, Content: "hi"}},
+			nil,
+			1,
+			false,
+			completeOptions{},
+			nil,
+			nil,
+			newRunMetricsCollector(),
+		)
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("expected immediate error %q, got %v", msg, err)
+		}
+		if len(p.requests) != 1 {
+			t.Fatalf("expected 1 attempt for non-transient %q, got %d", msg, len(p.requests))
+		}
+	}
+}
+
+func TestCompleteWithRetryKeepsToolsOnFinalAttempt(t *testing.T) {
+	withNoRetrySleep(t)
+	tools := []provider.ToolDef{{Name: "verify", Description: "verify"}}
+	p := &scriptedRetryProvider{
+		id: "p",
+		outcomes: []struct {
+			resp *provider.CompletionResponse
+			err  error
+		}{
+			{err: errors.New("empty response from model")},
+			{err: errors.New("empty response from model")},
+			{err: errors.New("empty response from model")},
+			{resp: &provider.CompletionResponse{
+				ToolCalls: []provider.ToolCall{{ID: "v1", Name: "verify", Args: `{}`}},
+			}},
+		},
+	}
+	resp, err := completeWithRetryOpts(
+		context.Background(),
+		p,
+		RunRequest{Goal: "verify"},
+		[]provider.Message{{Role: provider.RoleUser, Content: "verify"}},
+		tools,
+		2,
+		false,
+		completeOptions{},
+		nil,
+		nil,
+		newRunMetricsCollector(),
+	)
+	if err != nil {
+		t.Fatalf("expected recovery on final attempt, got %v", err)
+	}
+	if len(resp.ToolCalls) != 1 {
+		t.Fatalf("expected tool call on final attempt, got %+v", resp)
+	}
+	if len(p.requests) != 4 || len(p.requests[3].Tools) != 1 || p.requests[3].ToolChoice == "none" {
+		t.Fatalf("final attempt must preserve tools, got req=%+v", p.requests[len(p.requests)-1])
 	}
 }

@@ -18,6 +18,10 @@ const (
 
 type pruneOptions struct {
 	cacheFriendly bool
+	stepAge       int
+	sizeThreshold int
+	headTailLines int
+	aggressive    bool
 }
 
 type toolMsgInfo struct {
@@ -26,17 +30,67 @@ type toolMsgInfo struct {
 	args     string
 }
 
+type readSpan struct {
+	step      int
+	startLine int
+	endLine   int
+}
+
+func (r readSpan) covers(earlier readSpan) bool {
+	// Full-file read covers any earlier read of the same file.
+	if r.startLine <= 0 && r.endLine <= 0 {
+		return true
+	}
+	// A partial read only covers an earlier partial read whose line range it encloses.
+	if earlier.startLine > 0 && earlier.endLine > 0 && r.startLine > 0 && r.endLine > 0 {
+		return r.startLine <= earlier.startLine && r.endLine >= earlier.endLine
+	}
+	return false
+}
+
+func readFileSpan(argsJSON string, step int) readSpan {
+	span := readSpan{step: step}
+	argsJSON = strings.TrimSpace(argsJSON)
+	if argsJSON == "" {
+		return span
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return span
+	}
+	if v, ok := args["start_line"].(float64); ok && v > 0 {
+		span.startLine = int(v)
+	}
+	if v, ok := args["end_line"].(float64); ok && v > 0 {
+		span.endLine = int(v)
+	}
+	return span
+}
+
 // pruneStaleToolObservations compacts stale or oversized tool observations before a model call.
 func pruneStaleToolObservations(messages []provider.Message, currentStep int, opts pruneOptions) []provider.Message {
 	if len(messages) == 0 || currentStep <= 0 {
 		return messages
 	}
-	sizePruneAllowed := !opts.cacheFriendly || (currentStep%pruneStepAgeThreshold == 0)
+	stepAge := opts.stepAge
+	if stepAge <= 0 {
+		stepAge = pruneStepAgeThreshold
+	}
+	sizeThreshold := opts.sizeThreshold
+	if sizeThreshold <= 0 {
+		sizeThreshold = pruneSizeThreshold
+	}
+	headTailLines := opts.headTailLines
+	if headTailLines <= 0 {
+		headTailLines = pruneHeadTailLines
+	}
+	sizePruneAllowed := opts.aggressive || !opts.cacheFriendly || (currentStep%stepAge == 0)
 	meta := indexToolMessages(messages)
 	out := append([]provider.Message{}, messages...)
 
 	lastMutation := map[string]int{}
-	lastRead := map[string]int{}
+	readsByPath := map[string][]readSpan{}
+	lastVerifyStep := 0
 
 	for i, m := range out {
 		if m.Role != provider.RoleTool {
@@ -65,8 +119,13 @@ func pruneStaleToolObservations(messages []provider.Message, currentStep int, op
 				}
 			}
 		case "read_file":
-			if path != "" {
-				lastRead[normalizePathKey(path)] = info.step
+			if path != "" && !toolHadError(m.Content) {
+				key := normalizePathKey(path)
+				readsByPath[key] = append(readsByPath[key], readFileSpan(info.args, info.step))
+			}
+		case "verify", "run_tests":
+			if info.step > lastVerifyStep {
+				lastVerifyStep = info.step
 			}
 		}
 	}
@@ -85,17 +144,29 @@ func pruneStaleToolObservations(messages []provider.Message, currentStep int, op
 				if mutStep := lastMutation[path]; mutStep > 0 && info.step < mutStep {
 					content = staleReadPlaceholder(toolPath(info.toolName, info.args))
 					changed = true
-				} else if readStep := lastRead[path]; readStep > 0 && info.step < readStep {
-					content = staleReadPlaceholder(toolPath(info.toolName, info.args))
-					changed = true
+				} else {
+					curSpan := readFileSpan(info.args, info.step)
+					for _, later := range readsByPath[path] {
+						if later.step > info.step && later.covers(curSpan) {
+							content = staleReadPlaceholder(toolPath(info.toolName, info.args))
+							changed = true
+							break
+						}
+					}
 				}
 			}
 		}
 
-		if sizePruneAllowed && !changed && currentStep-info.step > pruneStepAgeThreshold && len(content) > pruneSizeThreshold {
-			if info.toolName == "read_file" || info.toolName == "grep" || info.toolName == "shell" {
+		if !changed && (info.toolName == "verify" || info.toolName == "run_tests") && lastVerifyStep > 0 && info.step < lastVerifyStep && len(content) > 400 {
+			content = staleVerifyPlaceholder(info.toolName, info.step)
+			changed = true
+		}
+
+		if sizePruneAllowed && !changed && currentStep-info.step > stepAge && len(content) > sizeThreshold {
+			switch info.toolName {
+			case "read_file", "grep", "shell", "verify", "run_tests", "glob_search", "list_dir":
 				if !strings.Contains(content, pruneSizeMarker) {
-					content = pruneOversizedObservation(content)
+					content = pruneOversizedObservationWithLines(content, headTailLines)
 					changed = true
 				}
 			}
@@ -189,14 +260,25 @@ func staleReadPlaceholder(path string) string {
 	return "[Pruned stale read_file output for " + path + " (superseded by later edit/read)]"
 }
 
+func staleVerifyPlaceholder(toolName string, step int) string {
+	return "[Pruned stale " + toolName + " output from step " + itoa(step) + " (superseded by later verification run)]"
+}
+
 func pruneOversizedObservation(content string) string {
+	return pruneOversizedObservationWithLines(content, pruneHeadTailLines)
+}
+
+func pruneOversizedObservationWithLines(content string, keepLines int) string {
+	if keepLines <= 0 {
+		keepLines = pruneHeadTailLines
+	}
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	if len(lines) <= pruneHeadTailLines*2 {
+	if len(lines) <= keepLines*2 {
 		return content
 	}
-	pruned := len(lines) - pruneHeadTailLines*2
-	head := strings.Join(lines[:pruneHeadTailLines], "\n")
-	tail := strings.Join(lines[len(lines)-pruneHeadTailLines:], "\n")
+	pruned := len(lines) - keepLines*2
+	head := strings.Join(lines[:keepLines], "\n")
+	tail := strings.Join(lines[len(lines)-keepLines:], "\n")
 	return head + "\n[... " + itoa(pruned) + " lines pruned from older step to save context ...]\n" + tail
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/coditary/taiji/internal/agentsdoc"
 	taijicfg "github.com/coditary/taiji/internal/config"
@@ -33,34 +34,36 @@ type RunRequest struct {
 	Think string
 	// Model overrides the provider default when the run has no session, as with a sub-agent.
 	Model string
+	// ModelProfile optionally selects the cognitive harness tier (auto, local_16gb, frontier_chat, frontier_reasoning).
+	ModelProfile string
 	// History is a copied transcript placed after the system prompt. The goal is appended after it.
 	History []provider.Message
 	// DisplayGoal is the raw composer text (may include @-mentions); persisted for the TUI.
-	DisplayGoal        string
+	DisplayGoal string
 	// SystemPromptSections optionally overrides the base system prompt sections for this run (useful for tests/A-B evals).
 	SystemPromptSections *taijicfg.SystemPromptSections
 	ProviderID           string
-	SkillNames         []string
-	Session            *session.Session
-	Providers          *provider.Registry
-	Tools              *tools.Registry
-	Skills             *skills.Loader
-	SkillsCatalog      *skills.Catalog
-	Config             *taijicfg.Config
-	RAG                *rag.Service
-	Memory             *memory.Service
-	MCP                *mcp.Bridge
-	DecisionProfiles   *decisions.Loader
-	PackIndex          *packs.Index
-	Hooks              *hooks.Runner
-	Questions          *question.Service
-	WorkDir            string
-	EventHandler       func(events.Event)
-	StreamDelta        func(delta string) error
-	StreamThinkDelta   func(delta string) error
-	StreamThoughtStart func(thoughtNum int) error
-	StreamEnd          func() error
-	SubRun             SubRunConfig
+	SkillNames           []string
+	Session              *session.Session
+	Providers            *provider.Registry
+	Tools                *tools.Registry
+	Skills               *skills.Loader
+	SkillsCatalog        *skills.Catalog
+	Config               *taijicfg.Config
+	RAG                  *rag.Service
+	Memory               *memory.Service
+	MCP                  *mcp.Bridge
+	DecisionProfiles     *decisions.Loader
+	PackIndex            *packs.Index
+	Hooks                *hooks.Runner
+	Questions            *question.Service
+	WorkDir              string
+	EventHandler         func(events.Event)
+	StreamDelta          func(delta string) error
+	StreamThinkDelta     func(delta string) error
+	StreamThoughtStart   func(thoughtNum int) error
+	StreamEnd            func() error
+	SubRun               SubRunConfig
 }
 
 // RunResult is the final agent output.
@@ -99,6 +102,10 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	} else if req.Config != nil {
 		agentRT = (&session.Session{}).AgentRuntimeForRun(req.Config)
 	}
+	profile, profileActive := resolveRunProfile(req, p, providerID, agentRT)
+	if profileActive {
+		metrics.SetModelProfile(string(profile.Tier))
+	}
 	maxSteps := agentRT.MaxSteps
 	if req.SubRun.Enabled && req.SubRun.MaxSteps > 0 {
 		maxSteps = req.SubRun.MaxSteps
@@ -117,17 +124,31 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				systemPrompt += appendix
 			}
 		}
-	} else if req.Config != nil {
-		if sp := strings.TrimSpace(req.Config.Agent.SystemPrompt); sp != "" {
-			systemPrompt = sp
+	} else {
+		customPrompt := ""
+		if req.Config != nil {
+			customPrompt = strings.TrimSpace(req.Config.Agent.SystemPrompt)
+		}
+		if customPrompt != "" {
+			systemPrompt = customPrompt
 		} else if usesTaggedCoT(cotMode) {
 			systemPrompt = taijicfg.DefaultTaggedCoTSystemPrompt()
+		} else if profileActive && strings.TrimSpace(profile.SystemPrompt) != "" {
+			systemPrompt = profile.SystemPrompt
 		}
-		if appendix := cotMode.SystemPromptAppendix(); appendix != "" {
-			systemPrompt += appendix
+		if req.Config != nil {
+			if appendix := cotMode.SystemPromptAppendix(); appendix != "" {
+				systemPrompt += appendix
+			}
 		}
 	}
 	if !req.SubRun.Enabled {
+		if !profileActive {
+			systemPrompt += "\n\n" + taijicfg.MultiPersonaPromptAppendix()
+		}
+		if modelName := activeModelNameForPrompt(req, p, providerID, agentRT); modelName != "" && profileActive {
+			systemPrompt += "\n\n<model>\nYou are powered by " + modelName + ".\n</model>"
+		}
 		if extra := strings.TrimSpace(agentRT.SystemPromptExtra); extra != "" {
 			systemPrompt += "\n\n" + extra
 		}
@@ -147,46 +168,49 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		} else if appendix != "" {
 			systemPrompt += "\n\n" + appendix
 		}
-		if appendix := rag.SystemPromptAppendix(req.RAG); appendix != "" {
-			systemPrompt += "\n\n" + appendix
-		}
-		if agentRT.MemoryEnabled {
-			if appendix := memory.SystemPromptAppendix(req.Memory); appendix != "" {
+		leanCoding := profileActive && (profile.Toolset == taijicfg.ToolsetCore || profile.DeferNonCoreTools)
+		if !leanCoding {
+			if appendix := rag.SystemPromptAppendix(req.RAG); appendix != "" {
 				systemPrompt += "\n\n" + appendix
 			}
-		}
-		systemPrompt += "\n\n" + router.SystemPromptAppendix()
-		if req.Tools != nil {
-			if _, ok := req.Tools.Get(delegateTaskToolName); ok && agentRT.BuiltinToolAllowed(delegateTaskToolName) {
-				if note := delegateControlAppendix(); note != "" {
-					systemPrompt += "\n\n" + note
-				}
-			}
-		}
-		if appendix := mcp.SystemPromptAppendix(req.MCP); appendix != "" {
-			systemPrompt += "\n\n" + appendix
-		}
-		if agentRT.DecisionsEnabled && req.DecisionProfiles != nil {
-			if appendix, err := decisions.SystemPromptAppendix(req.DecisionProfiles); err != nil {
-				return nil, err
-			} else if appendix != "" {
-				systemPrompt += "\n\n" + appendix
-			}
-		}
-		if req.Skills != nil {
-			if appendix, err := skills.SystemPromptAppendix(req.Skills); err != nil {
-				return nil, err
-			} else if appendix != "" {
-				systemPrompt += "\n\n" + appendix
-			}
-			if len(req.SkillNames) > 0 {
-				all, err := req.Skills.LoadAll()
-				if err != nil {
-					return nil, err
-				}
-				appendix := skills.BuildSystemAppendix(all, req.SkillNames)
-				if appendix != "" {
+			if agentRT.MemoryEnabled {
+				if appendix := memory.SystemPromptAppendix(req.Memory); appendix != "" {
 					systemPrompt += "\n\n" + appendix
+				}
+			}
+			systemPrompt += "\n\n" + router.SystemPromptAppendix()
+			if req.Tools != nil {
+				if _, ok := req.Tools.Get(delegateTaskToolName); ok && agentRT.BuiltinToolAllowed(delegateTaskToolName) {
+					if note := delegateControlAppendix(); note != "" {
+						systemPrompt += "\n\n" + note
+					}
+				}
+			}
+			if appendix := mcp.SystemPromptAppendix(req.MCP); appendix != "" {
+				systemPrompt += "\n\n" + appendix
+			}
+			if agentRT.DecisionsEnabled && req.DecisionProfiles != nil {
+				if appendix, err := decisions.SystemPromptAppendix(req.DecisionProfiles); err != nil {
+					return nil, err
+				} else if appendix != "" {
+					systemPrompt += "\n\n" + appendix
+				}
+			}
+			if req.Skills != nil {
+				if appendix, err := skills.SystemPromptAppendix(req.Skills); err != nil {
+					return nil, err
+				} else if appendix != "" {
+					systemPrompt += "\n\n" + appendix
+				}
+				if len(req.SkillNames) > 0 {
+					all, err := req.Skills.LoadAll()
+					if err != nil {
+						return nil, err
+					}
+					appendix := skills.BuildSystemAppendix(all, req.SkillNames)
+					if appendix != "" {
+						systemPrompt += "\n\n" + appendix
+					}
 				}
 			}
 		}
@@ -203,6 +227,19 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 	toolReg := dynamic.ExtendRegistry(req.Tools, req.Session, req.WorkDir)
 	toolDefs := filterProviderTools(toolReg, agentRT)
+	var deferredTools []deferredToolEntry
+	if profileActive {
+		toolDefs = applyProfileTools(toolDefs, profile)
+		if profile.DeferNonCoreTools {
+			toolDefs, deferredTools = applyDeferredToolSurfaceWithRegistry(toolDefs, toolReg, profile.StrictToolSchemas)
+		} else if profile.StrictToolSchemas {
+			for i := range toolDefs {
+				if strictCoreTools[toolDefs[i].Name] {
+					toolDefs[i].Strict = true
+				}
+			}
+		}
+	}
 	memTracker := newMemoryRunTracker()
 	continueCfg := resolveContinueConfig(req.Config)
 	tagCoT := usesTaggedCoT(cotMode)
@@ -228,6 +265,12 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		ctx = session.WithActiveSession(ctx, req.Session)
 	}
 	ctx = builtin.WithToolSessionID(ctx, sessionID)
+	if profileActive {
+		ctx = builtin.WithReadWindowOptions(ctx, builtin.ReadWindowOptions{
+			MaxLines: profile.ReadDefaultLines,
+			MaxBytes: profile.ReadMaxBytes,
+		})
+	}
 
 	if req.Questions != nil {
 		ctx = permissions.WithQuestionDecider(ctx, req.Questions, func(action, resource, effect string) {
@@ -265,11 +308,19 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	if req.SubRun.SkipTurnRouter {
 		routed = turnRouterResult{goal: goal, plan: router.Plan{Action: router.ActionUnknown, Reason: "sub-agent run"}}
 	} else {
-		routed = runTurnRouter(ctx, req, goal, emit)
+		skipCodePrefetch := profileActive && profile.StaticSystemPrefix
+		routed = runTurnRouterWithOptions(ctx, req, goal, skipCodePrefetch, emit)
 	}
+	keepStaticPrefix := profileActive && profile.StaticSystemPrefix
+	var dynamicTurnContext []string
+
 	packResult := runPackAssembly(ctx, req, goal, emit)
 	if packResult.systemAppendix != "" {
-		systemPrompt += "\n\n" + packResult.systemAppendix
+		if keepStaticPrefix {
+			dynamicTurnContext = append(dynamicTurnContext, packResult.systemAppendix)
+		} else {
+			systemPrompt += "\n\n" + packResult.systemAppendix
+		}
 	}
 	if routed.plan.Action == router.ActionStop {
 		answer := routed.stopAnswer
@@ -292,14 +343,27 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	if !req.SubRun.Enabled {
 		planAppendix := router.PlanAppendix(routed.plan)
 		skillAppendix := skillPrefetchAppendix(routed.skillMatches)
-		if planAppendix != "" {
-			systemPrompt += "\n\n" + planAppendix
-		}
-		if skillAppendix != "" {
-			systemPrompt += "\n\n" + skillAppendix
-		}
-		if todoAppendix := todoPlanAppendix(sessionID); todoAppendix != "" {
-			systemPrompt += "\n\n" + todoAppendix
+		todoAppendix := todoPlanAppendix(sessionID)
+		if keepStaticPrefix {
+			if planAppendix != "" {
+				dynamicTurnContext = append(dynamicTurnContext, planAppendix)
+			}
+			if skillAppendix != "" {
+				dynamicTurnContext = append(dynamicTurnContext, skillAppendix)
+			}
+			if todoAppendix != "" {
+				dynamicTurnContext = append(dynamicTurnContext, todoAppendix)
+			}
+		} else {
+			if planAppendix != "" {
+				systemPrompt += "\n\n" + planAppendix
+			}
+			if skillAppendix != "" {
+				systemPrompt += "\n\n" + skillAppendix
+			}
+			if todoAppendix != "" {
+				systemPrompt += "\n\n" + todoAppendix
+			}
 		}
 	}
 	messages[0].Content = systemPrompt
@@ -321,6 +385,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 	}
 	messages = append(messages, provider.Message{Role: provider.RoleUser, Content: userContent})
+	if len(dynamicTurnContext) > 0 {
+		messages = appendTrailingContext(messages, strings.Join(dynamicTurnContext, "\n\n"))
+	}
 	if req.Session != nil && !req.SubRun.Enabled {
 		if focus := session.BuildTurnSceneReminder(req.WorkDir, req.Goal, req.Session.State.Settings); focus != "" {
 			messages = append(messages, provider.Message{Role: provider.RoleSystem, Content: focus})
@@ -345,33 +412,63 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	var resp *provider.CompletionResponse
 	var lastStep int
 	thrashing := newThrashingState()
+	stuckLoop := newStuckLoopDetector()
+	verifyGate := &verifyGateState{}
+	editEpoch := 0
+	reasoningContinueRetries := 0
+	const maxReasoningContinueRetries = 2
 	thrashingThreshold := 3
+	if profileActive && profile.ThrashingThreshold > 0 {
+		thrashingThreshold = profile.ThrashingThreshold
+	}
 	cacheFriendlyPrune := true
 	if req.Config != nil {
-		thrashingThreshold = req.Config.Agent.ThrashingThresholdOrDefault()
+		if req.Config.Agent.ThrashingThreshold > 0 {
+			thrashingThreshold = req.Config.Agent.ThrashingThreshold
+		}
 		cacheFriendlyPrune = req.Config.Agent.CacheFriendlyPruningOrDefault()
 	}
 	for step := 1; step <= maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			runMetrics := metrics.Finalize("")
+			runMetrics.Steps = lastStep
+			return &RunResult{Steps: lastStep, Messages: messages, Metrics: runMetrics}, err
 		}
 		lastStep = step
 		if !shouldRunPlanPass(req.Goal, cotMode) || step > 1 {
 			emit(events.Event{Type: events.TypeStep, Step: step, Text: fmt.Sprintf("step %d", step)})
 		}
 
-		stepMessages := messages
-		if !req.SubRun.Enabled {
-			if rem := todoPlanAppendix(sessionID); rem != "" {
-				stepMessages = appendHookContext(messages, rem)
-			}
-		}
 		pruneObs := true
 		if req.Config != nil {
 			pruneObs = req.Config.Agent.PruneStaleObservationsOrDefault()
 		}
-		if pruneObs && !req.SubRun.Enabled {
-			messages = pruneStaleToolObservations(messages, step, pruneOptions{cacheFriendly: cacheFriendlyPrune})
+		if pruneObs && !req.SubRun.Enabled && (!profileActive || profile.PruneInPlace) {
+			pOpts := pruneOptions{cacheFriendly: cacheFriendlyPrune}
+			if profileActive {
+				pOpts.stepAge = profile.PruneStepAge
+				pOpts.sizeThreshold = profile.PruneSizeThreshold
+				pOpts.headTailLines = profile.PruneHeadTailLines
+			}
+			messages = pruneStaleToolObservations(messages, step, pOpts)
+		}
+		if profileActive && !req.SubRun.Enabled {
+			var compacted bool
+			messages, compacted = compactMessagesForBudget(messages, step, profile)
+			if compacted {
+				metrics.AddCompaction()
+			}
+		}
+
+		attachStepContext := appendHookContext
+		if keepStaticPrefix {
+			attachStepContext = appendTrailingContext
+		}
+		stepMessages := messages
+		if !req.SubRun.Enabled {
+			if rem := todoPlanAppendix(sessionID); rem != "" {
+				stepMessages = attachStepContext(stepMessages, rem)
+			}
 		}
 
 		if req.Hooks != nil {
@@ -379,27 +476,59 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			if hookErr != nil {
 				emit(events.Event{Type: events.TypeError, Step: step, Text: hookErr.Error()})
 				runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), hookErr)
-				return nil, hookErr
+				runMetrics := metrics.Finalize("")
+				runMetrics.Steps = step
+				return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, hookErr
 			}
-			stepMessages = appendHookContext(messages, ctxData.AdditionalSystem)
+			stepMessages = attachStepContext(stepMessages, ctxData.AdditionalSystem)
 		}
 
 		interactionMode := sessionInteractionMode(req.Session, agentRT)
 		stepToolDefs := applyInteractionModeTools(toolDefs, interactionMode)
 		if strings.EqualFold(interactionMode, "plan") {
-			stepMessages = appendHookContext(stepMessages, "Plan mode: write a structured plan only. Do not call tools except switch_agent_mode to return to agent mode.")
+			stepMessages = attachStepContext(stepMessages, "Plan mode: write a structured plan only. Do not call tools except switch_agent_mode to return to agent mode.")
 		}
+		completionStart := time.Now()
+		reasoningOnly := false
 		messages, resp, err = completeWithContinues(ctx, p, stepMessages, stepToolDefs, req, step, continueCfg, completeOptions{
 			useTaggedCoT:  tagCoT,
 			allowContinue: shouldUseThoughtChain(req.Goal, cotMode),
+			profile:       profile,
+			profileActive: profileActive,
+			reasoningOnly: &reasoningOnly,
 		}, emit, metrics)
+		completionMs := time.Since(completionStart).Milliseconds()
 		if err != nil {
 			emit(events.Event{Type: events.TypeError, Step: step, Text: err.Error()})
 			runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), err)
-			return nil, err
+			runMetrics := metrics.Finalize("")
+			runMetrics.Steps = step
+			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, err
+		}
+
+		if profileActive && len(resp.ToolCalls) > 0 {
+			messages, resp, err = validateAndRepairToolCalls(ctx, p, req, messages, stepMessages, stepToolDefs, step, profile, resp, metrics)
+			if err != nil {
+				emit(events.Event{Type: events.TypeError, Step: step, Text: err.Error()})
+				runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), err)
+				runMetrics := metrics.Finalize("")
+				runMetrics.Steps = step
+				return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, err
+			}
 		}
 
 		if len(resp.ToolCalls) == 0 {
+			if reasoningOnly && reasoningContinueRetries < maxReasoningContinueRetries && step < maxSteps {
+				reasoningContinueRetries++
+				messages = append(messages, provider.Message{Role: provider.RoleUser, Content: "Proceed with the next tool call or final answer."})
+				continue
+			}
+			if profileActive && profile.VerifyBeforeDone && !req.SubRun.Enabled && step < maxSteps {
+				if failMsg := runVerifyBeforeDoneGate(ctx, toolReg, verifyGate, req.WorkDir); failMsg != "" {
+					messages = append(messages, provider.Message{Role: provider.RoleUser, Content: failMsg})
+					continue
+				}
+			}
 			finalAnswer = extractAnswerText(resp, resp.Content, tagCoT)
 			if req.StreamEnd != nil {
 				_ = req.StreamEnd()
@@ -409,23 +538,52 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 
 		var skillObservations []string
-		outcomes := executeToolCalls(ctx, req.Hooks, toolReg, hookEnvFor(req, step, goal), resp.ToolCalls, messages)
+		var stuckAbortErr error
+		outcomes := executeToolCallsWithOptions(ctx, req.Hooks, toolReg, hookEnvFor(req, step, goal), resp.ToolCalls, messages, toolExecOptions{
+			singleToolPerTurn: profileActive && profile.SingleToolPerTurn,
+			deferredTools:     deferredTools,
+		})
 		for i, tc := range resp.ToolCalls {
 			outcome := outcomes[i]
 			metrics.AddToolExecution(outcome.durationMs)
+			outcome.durationMs = toolShownDurationMs(outcome.durationMs, completionMs, len(resp.ToolCalls), i)
 			mcpServer, isMCP := mcpServerOf(toolReg, tc.Name)
 			isSkill := tc.Name == skills.InvokeSkillToolName
 			out := outcome.text
 			if !outcome.duplicate {
 				out = outcome.result.Text
 				if outcome.err != nil {
-					out = "error: " + outcome.err.Error()
+					if strings.TrimSpace(out) != "" {
+						out = strings.TrimSpace(out) + "\nerror: " + outcome.err.Error()
+					} else {
+						out = "error: " + outcome.err.Error()
+					}
 				}
 			}
-			hadError := outcome.err != nil
+			isTimeout := strings.Contains(out, "[TIMEOUT:")
+			if isTimeout {
+				metrics.AddTimeout()
+			}
+			hadError := outcome.err != nil || outcome.result.IsError || isTimeout
 			if !hadError && !isMemoryTool(tc.Name) {
 				lower := strings.ToLower(strings.TrimSpace(out))
 				hadError = strings.HasPrefix(lower, "error:") || strings.Contains(lower, "(error:")
+			}
+			if !outcome.duplicate && (tc.Name == "edit_file" || tc.Name == "batch_edit") {
+				metrics.RecordEditAttempt(hadError && isEditMatchFailure(out))
+			}
+			if !hadError && !outcome.duplicate {
+				if isEditToolName(tc.Name) {
+					editEpoch++
+					verifyGate.recordEdit(step, tc.Args)
+				} else if tc.Name == "verify" || tc.Name == "run_tests" || (tc.Name == "shell" && isShellVerifyCommand(tc.Args)) {
+					verifyGate.recordVerifyPass(step)
+				}
+			}
+			if !hadError && !outcome.duplicate && !strings.Contains(out, "[DIAGNOSTICS WARNING]") && profileActive && profile.AutoVerifyAfterEdit && isEditToolName(tc.Name) {
+				if av := runAutoVerifyAfterEdit(ctx, toolReg, tc.Name, tc.Args, req.WorkDir); av != "" {
+					out += "\n\n" + av
+				}
 			}
 			autoRecall := false
 			if req.Memory != nil && shouldAutoRecallMemory(tc.Name, out, outcome.err) {
@@ -450,6 +608,24 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			if !req.SubRun.Enabled {
 				if breaker := thrashing.observeToolOutcome(tc.Name, tc.Args, out, hadError, thrashingThreshold); breaker != "" {
 					out += "\n\n" + breaker
+				}
+				stuckThreshold := 3
+				stuckAbort := false
+				if profileActive {
+					stuckThreshold = profile.StuckLoopThreshold
+					stuckAbort = profile.AbortOnStuckLoop
+				}
+				wsState := workspaceStateFingerprint(req.WorkDir, editEpoch)
+				nudge, shouldAbort := stuckLoop.observeWithState(tc.Name, tc.Args, wsState, hadError, stuckThreshold, stuckAbort)
+				if nudge != "" {
+					metrics.AddStuckLoop()
+					out += "\n\n" + nudge
+				}
+				if shouldAbort {
+					metrics.AddStuckLoop()
+					if stuckAbortErr == nil {
+						stuckAbortErr = fmt.Errorf("%w: tool %s failed repeatedly with identical arguments", ErrStuckLoop, tc.Name)
+					}
 				}
 			}
 			if isSkill {
@@ -496,13 +672,24 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				Name:       tc.Name,
 				ToolCallID: tc.ID,
 				Content:    out,
+				IsError:    hadError,
 			})
+		}
+		if stuckAbortErr != nil {
+			emit(events.Event{Type: events.TypeError, Step: step, Text: stuckAbortErr.Error()})
+			runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), stuckAbortErr)
+			runMetrics := metrics.Finalize("")
+			runMetrics.Steps = step
+			emit(events.Event{Type: events.TypeTurnMetrics, Data: turnMetricsEventData(runMetrics)})
+			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, stuckAbortErr
 		}
 		if len(skillObservations) > 0 {
 			messages = appendSkillContinuation(messages)
 		}
 		if step == maxSteps {
-			return nil, fmt.Errorf("max steps (%d) reached", maxSteps)
+			runMetrics := metrics.Finalize("")
+			runMetrics.Steps = step
+			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, fmt.Errorf("max steps (%d) reached", maxSteps)
 		}
 	}
 

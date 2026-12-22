@@ -22,6 +22,7 @@ type Message struct {
 	Name       string     `json:"name,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	IsError    bool       `json:"is_error,omitempty"`
 }
 
 // ToolDef describes a callable tool for the model.
@@ -30,6 +31,7 @@ type ToolDef struct {
 	Namespace   string         `json:"namespace,omitempty"`
 	Description string         `json:"description"`
 	Parameters  map[string]any `json:"parameters"`
+	Strict      bool           `json:"strict,omitempty"`
 }
 
 // LoRARef attaches an adapter to a base model.
@@ -56,6 +58,7 @@ type CompletionRequest struct {
 	LoRAs             []LoRARef
 	ContextWindow     int
 	ToolChoice        string // "auto", "required", or "none"
+	ParallelToolCalls *bool  // nil keeps provider default; false enforces single-tool-per-turn
 	Think             string // selected level; empty keeps the driver default
 	OnDelta           func(delta string) error
 	OnThinkDelta      func(delta string) error
@@ -70,11 +73,13 @@ type ToolCall struct {
 
 // Usage reports token usage when available.
 type Usage struct {
-	InputTokens      int     `json:"input_tokens"`
-	OutputTokens     int     `json:"output_tokens"`
-	LatencyMs        int64   `json:"latency_ms,omitempty"`
-	TokensPerSec     float64 `json:"tokens_per_sec,omitempty"`
-	EstimatedCostUSD float64 `json:"estimated_cost_usd,omitempty"`
+	InputTokens       int     `json:"input_tokens"`
+	CachedInputTokens int     `json:"cached_input_tokens,omitempty"`
+	OutputTokens      int     `json:"output_tokens"`
+	LatencyMs         int64   `json:"latency_ms,omitempty"`
+	TTFTMs            int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec      float64 `json:"tokens_per_sec,omitempty"`
+	EstimatedCostUSD  float64 `json:"estimated_cost_usd,omitempty"`
 }
 
 // ThinkingBlock is one reasoning segment from the model.

@@ -3,7 +3,10 @@ package config
 import (
 	"os"
 	"strings"
+	"time"
 )
+
+const defaultShellTimeoutSeconds = 45
 
 // ToolsConfig controls built-in agent tool behavior.
 type ToolsConfig struct {
@@ -12,6 +15,7 @@ type ToolsConfig struct {
 	AllowLocalFetch     *bool  `yaml:"allow_local_fetch,omitempty"`
 	BraveSearchAPIKey   string `yaml:"brave_search_api_key,omitempty"`
 	WebSearchMaxResults int    `yaml:"web_search_max_results,omitempty"`
+	ShellTimeoutSeconds int    `yaml:"shell_timeout_seconds,omitempty"`
 }
 
 // DefaultToolsConfig returns built-in tool defaults.
@@ -50,6 +54,9 @@ func mergeTools(dst *ToolsConfig, src ToolsConfig) {
 	if src.WebSearchMaxResults > 0 {
 		dst.WebSearchMaxResults = src.WebSearchMaxResults
 	}
+	if src.ShellTimeoutSeconds > 0 {
+		dst.ShellTimeoutSeconds = src.ShellTimeoutSeconds
+	}
 }
 
 func (t ToolsConfig) AutoFormatOrDefault() bool {
@@ -85,4 +92,12 @@ func (t ToolsConfig) BraveSearchKey() string {
 		return k
 	}
 	return strings.TrimSpace(os.Getenv("BRAVE_API_KEY"))
+}
+
+// ShellTimeoutOrDefault returns the default strict timeout for shell commands (default 45s).
+func (t ToolsConfig) ShellTimeoutOrDefault() time.Duration {
+	if t.ShellTimeoutSeconds > 0 {
+		return time.Duration(t.ShellTimeoutSeconds) * time.Second
+	}
+	return defaultShellTimeoutSeconds * time.Second
 }

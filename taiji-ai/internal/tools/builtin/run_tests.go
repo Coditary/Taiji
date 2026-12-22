@@ -12,6 +12,9 @@ type RunTests struct{}
 
 func (RunTests) Name() string { return "run_tests" }
 
+// UseTailTruncation keeps failing test summaries at the end of output visible.
+func (RunTests) UseTailTruncation() bool { return true }
+
 func (RunTests) Description() string {
 	return "Run Go tests with compact JSON output: one-line summary on success, failed tests and logs only on failure."
 }

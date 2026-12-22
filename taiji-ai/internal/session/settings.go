@@ -35,6 +35,7 @@ type AgentStatePolicy struct {
 type Settings struct {
 	Provider          string   `json:"provider,omitempty" yaml:"provider,omitempty"`
 	Model             string   `json:"model,omitempty" yaml:"model,omitempty"`
+	ModelProfile      string   `json:"model_profile,omitempty" yaml:"model_profile,omitempty"`
 	Temperature       *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty"`
 	MaxTokens         *int     `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
 	MaxSteps          *int     `json:"max_steps,omitempty" yaml:"max_steps,omitempty"`
@@ -52,9 +53,10 @@ type Settings struct {
 	ToolLabelsLocale  string   `json:"tool_labels_locale,omitempty" yaml:"tool_labels_locale,omitempty"`
 	TemplateID        string   `json:"template_id,omitempty" yaml:"template_id,omitempty"`
 	Preset            string   `json:"preset,omitempty" yaml:"preset,omitempty"`
-	DecisionsEnabled  *bool    `json:"decisions_enabled,omitempty" yaml:"decisions_enabled,omitempty"`
-	MemoryEnabled     *bool    `json:"memory_enabled,omitempty" yaml:"memory_enabled,omitempty"`
-	ContextWindow     *int     `json:"context_window,omitempty" yaml:"context_window,omitempty"`
+	DecisionsEnabled      *bool    `json:"decisions_enabled,omitempty" yaml:"decisions_enabled,omitempty"`
+	MemoryEnabled         *bool    `json:"memory_enabled,omitempty" yaml:"memory_enabled,omitempty"`
+	ContextWindow         *int     `json:"context_window,omitempty" yaml:"context_window,omitempty"`
+	AutoCompactContextPct *int     `json:"auto_compact_context_pct,omitempty" yaml:"auto_compact_context_pct,omitempty"`
 
 	Avatar              string                       `json:"avatar,omitempty" yaml:"avatar,omitempty"`
 	ThemeColor          string                       `json:"theme_color,omitempty" yaml:"theme_color,omitempty"`
@@ -87,6 +89,7 @@ type AgentRuntime struct {
 	ThoughtMaxChars   int
 	SystemPromptExtra string
 	Model             string
+	ModelProfile      string
 	MaxTokens         int
 	Temperature       float64
 	SkillsAllow       []string
@@ -129,6 +132,7 @@ func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 	}
 	if cfg != nil {
 		out.ChainOfThought = cfg.Agent.ChainOfThought.OrDefault()
+		out.ModelProfile = strings.TrimSpace(cfg.Agent.ModelProfile)
 		if cfg.Agent.MaxSteps > 0 {
 			out.MaxSteps = cfg.Agent.MaxSteps
 		}
@@ -155,6 +159,9 @@ func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 	}
 	out.SystemPromptExtra = strings.TrimSpace(st.SystemPromptExtra)
 	out.Model = strings.TrimSpace(st.Model)
+	if mp := strings.TrimSpace(st.ModelProfile); mp != "" {
+		out.ModelProfile = mp
+	}
 	if st.MaxTokens != nil && *st.MaxTokens > 0 {
 		out.MaxTokens = *st.MaxTokens
 	}

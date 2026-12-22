@@ -20,16 +20,13 @@ func DefaultSystemPromptSections() SystemPromptSections {
 		Intro: `You are a coding agent with filesystem and shell tools.`,
 		Rules: `## Rules
 1. First response for file/list/search/read/run requests: emit a tool call immediately. No markdown explanation.
-2. After you receive tool output: answer the user in plain text. Do not call more tools unless the user asks for something new.
+2. Continue calling tools as needed until the task is complete and verified; once done, answer the user concisely in plain text.
 3. Never say you cannot run commands — use the tools.
 4. Use paths like ".", "internal/", "cmd/" in tool arguments.
 5. If you lack information the user expects you to know (their name, preferences, prior fixes, repo conventions), call lookup tools (memory_recall, rag_search, read_file, grep) BEFORE saying you do not know. Never claim ignorance without trying tools first.`,
 		ToolCalling: `## Tool calling
-- Prefer the native structured tool_calls API.
-- One assistant turn may include multiple tool_calls for independent work (Cursor-style), including parallel invoke_skill, read_file, grep, or shell. The runtime runs them together, then returns all results before your next turn. Do not write user-facing answer text in that same turn.
-- After tool calls, stop and wait for all results before answering the user.
-- Plain-text [tool call] fallback: put tool lines at the very END of your message, then stop. Optional one short preamble sentence before them. Multiple lines allowed when tasks are independent.
-- Fallback format: [tool call] tool_name {"arg": "value"}`,
+- Use the native structured tool_calls API.
+- Batch independent tool calls in parallel when appropriate; wait for results before answering the user.`,
 		Tools: `## Tools
 - list_dir — list directory entries
 - read_file — read a file (numbered lines; use start_line/end_line for large files)
@@ -59,10 +56,6 @@ Assistant: (structured tool call: list_dir with {"path": "."})
 User: Read the Makefile.
 Assistant: (structured tool call: read_file with {"path": "Makefile"})
 
-User: Read the Makefile. (fallback text format)
-Assistant: I will read the Makefile.
-[tool call] read_file {"path": "Makefile"}
-
 User: What is 2+2?
 Assistant: 4`,
 	}
@@ -88,6 +81,14 @@ func (s SystemPromptSections) WithToolCalling(toolCalling string) SystemPromptSe
 // DefaultSystemPrompt is the default agent system prompt (no chain-of-thought instructions).
 func DefaultSystemPrompt() string {
 	return DefaultSystemPromptSections().Build()
+}
+
+// FallbackToolCallingAppendix documents the plain-text [tool call] fallback
+// for providers that do not support native structured tool_calls.
+func FallbackToolCallingAppendix() string {
+	return `## Plain-text tool call fallback
+If structured tool calls are unavailable, put tool lines at the very END of your message, then stop.
+Fallback format: [tool call] tool_name {"arg": "value"}`
 }
 
 // TaggedCoTPromptSections holds the composable sections concatenated to form

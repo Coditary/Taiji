@@ -16,7 +16,7 @@ type EditFile struct{}
 func (EditFile) Name() string { return "edit_file" }
 
 func (EditFile) Description() string {
-	return "Search-and-replace edits on one file (path+edits) or many files atomically (files). Prefer over write_file for partial changes."
+	return "Edit a single file using exact search-and-replace edits (path+edits, or flat old_text+new_text). Prefer over write_file for partial changes."
 }
 
 func (EditFile) Parameters() map[string]any {
@@ -31,24 +31,13 @@ func (EditFile) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"path": map[string]any{"type": "string", "description": "Single-file path"},
+			"path": map[string]any{"type": "string", "description": "File path to edit"},
 			"edits": map[string]any{
 				"type":  "array",
 				"items": editItem,
 			},
-			"files": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"path":  map[string]any{"type": "string"},
-						"edits": map[string]any{"type": "array", "items": editItem},
-					},
-					"required": []string{"path", "edits"},
-				},
-				"description": "Multi-file batch (alternative to path+edits)",
-			},
 		},
+		"required": []string{"path"},
 	}
 }
 
@@ -58,13 +47,10 @@ func (EditFile) Run(ctx context.Context, args map[string]any) (string, error) {
 }
 
 func (EditFile) RunWithMetadata(ctx context.Context, args map[string]any) (tools.RunResult, error) {
-	if _, hasFiles := args["files"]; hasFiles {
-		return runBatchEdit(ctx, args)
-	}
 	path, _ := args["path"].(string)
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return tools.RunResult{}, fmt.Errorf("path and edits are required (or use files for batch edits)")
+		return tools.RunResult{}, fmt.Errorf("path and edits are required")
 	}
 	if err := CaptureWorkspaceBaseline(ctx, path); err != nil {
 		return tools.RunResult{}, err
@@ -86,6 +72,9 @@ func (EditFile) RunWithMetadata(ctx context.Context, args map[string]any) (tools
 	if err != nil {
 		return tools.RunResult{}, err
 	}
+	if newContent == oldContent {
+		return tools.RunResult{}, fmt.Errorf("edit produced no changes (old_text and new_text are identical)")
+	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil && filepath.Dir(path) != "." {
 		return tools.RunResult{}, err
@@ -95,15 +84,7 @@ func (EditFile) RunWithMetadata(ctx context.Context, args map[string]any) (tools
 	}
 	NoteWorkspaceModified(ctx, path)
 
-	text := fmt.Sprintf("edited %s (%d edit(s))", path, len(edits))
-	if len(changedLines) > 0 {
-		text += fmt.Sprintf("; first change near line %d", changedLines[0])
-	}
-	unified := diff.Unified(path, oldContent, newContent, editFileDiffMaxLines)
-	if unified != "" {
-		text += "\n\n" + unified
-	}
-
+	text := fmt.Sprintf("Successfully edited %s (%d edit(s)).", path, len(edits))
 	data := map[string]any{
 		"kind":          "file_edit",
 		"path":          path,
@@ -111,9 +92,9 @@ func (EditFile) RunWithMetadata(ctx context.Context, args map[string]any) (tools
 		"changed_lines": changedLines,
 		"is_new":        false,
 	}
-	if unified != "" {
+	if unified := diff.Unified(path, oldContent, newContent, editFileDiffMaxLines); unified != "" {
 		data["diff"] = unified
 	}
-	text = enrichResultWithGoDiagnostics(path, text)
+	text = enrichResultWithPostEditDiagnostics(path, text)
 	return tools.RunResult{Text: text, Data: data}, nil
 }

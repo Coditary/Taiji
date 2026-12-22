@@ -9,10 +9,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
-const goVetTimeout = 5 * time.Second
+var goDiagnosticsDurationNs atomic.Int64
+
+// ResetGoDiagnosticsDuration clears the cumulative Go diagnostics timer.
+func ResetGoDiagnosticsDuration() {
+	goDiagnosticsDurationNs.Store(0)
+}
+
+// GoDiagnosticsDurationNs returns cumulative nanoseconds spent in runGoDiagnostics.
+func GoDiagnosticsDurationNs() int64 {
+	return goDiagnosticsDurationNs.Load()
+}
+
+const (
+	goVetTimeout   = 5 * time.Second
+	goBuildTimeout = 8 * time.Second
+)
 
 func enrichResultWithGoDiagnostics(path string, text string) string {
 	if !strings.HasSuffix(strings.ToLower(path), ".go") {
@@ -26,6 +42,10 @@ func enrichResultWithGoDiagnostics(path string, text string) string {
 }
 
 func runGoDiagnostics(path string) string {
+	start := time.Now()
+	defer func() {
+		goDiagnosticsDurationNs.Add(time.Since(start).Nanoseconds())
+	}()
 	var parts []string
 	if toolsSettings.AutoFormatOrDefault() {
 		if out := runGofmt(path); out != "" {
@@ -34,9 +54,12 @@ func runGoDiagnostics(path string) string {
 	}
 	if msg := goSyntaxDiagnostics(path); msg != "" {
 		parts = append(parts, msg)
+		return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n")
 	}
 	if toolsSettings.AutoVetOrDefault() {
-		if out := runGoVetPackage(path); out != "" {
+		if out := runGoBuildModule(path); out != "" {
+			parts = append(parts, out)
+		} else if out := runGoVetPackage(path); out != "" {
 			parts = append(parts, out)
 		}
 	}
@@ -44,6 +67,51 @@ func runGoDiagnostics(path string) string {
 		return ""
 	}
 	return "[DIAGNOSTICS WARNING]\n" + strings.Join(parts, "\n")
+}
+
+func findGoModuleRoot(dir string) string {
+	cur := dir
+	for {
+		if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
+}
+
+func runGoBuildModule(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(abs)
+	modRoot := findGoModuleRoot(dir)
+	if modRoot == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), goBuildTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "./...")
+	cmd.Dir = modRoot
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err = cmd.Run()
+	if err == nil {
+		return ""
+	}
+	if ctx.Err() != nil {
+		return "go build: timed out after " + goBuildTimeout.String()
+	}
+	out := capDiagnosticLines(buf.String(), postEditMaxErrorLines)
+	if out == "" {
+		out = err.Error()
+	}
+	return "go build ./...:\n" + out
 }
 
 func runGofmt(path string) string {
@@ -78,7 +146,7 @@ func runGoVetPackage(path string) string {
 		return ""
 	}
 	dir := filepath.Dir(abs)
-	if !hasGoSourceInDir(dir) {
+	if !hasGoSourceInDir(dir) || findGoModuleRoot(dir) == "" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), goVetTimeout)

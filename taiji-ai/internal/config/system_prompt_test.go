@@ -16,8 +16,8 @@ func TestDefaultSystemPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "emit a tool call immediately") {
 		t.Fatal("default prompt should require tool calls for actionable requests")
 	}
-	if !strings.Contains(prompt, "END of your message") {
-		t.Fatal("default prompt should document suffix-only fallback tool lines")
+	if !strings.Contains(prompt, "Continue calling tools as needed") {
+		t.Fatal("default prompt should support multi-step tool loops")
 	}
 	if !strings.Contains(prompt, "memory_recall") {
 		t.Fatal("default prompt should require lookup before claiming ignorance")
@@ -83,14 +83,14 @@ func TestSystemPromptSectionsSwapAndOmit(t *testing.T) {
 	if !strings.Contains(prompt, "Custom tool calling instructions.") {
 		t.Fatalf("swapped ToolCalling missing from built prompt:\n%s", prompt)
 	}
-	if strings.Contains(prompt, "Fallback format:") {
+	if strings.Contains(prompt, "native structured tool_calls API") {
 		t.Fatalf("original ToolCalling leaked into swapped prompt:\n%s", prompt)
 	}
 	if !strings.Contains(prompt, "## Rules\n") || !strings.Contains(prompt, "## Tools\n") {
 		t.Fatalf("other sections should remain intact:\n%s", prompt)
 	}
 	// Original struct must not be mutated.
-	if !strings.Contains(base.ToolCalling, "Fallback format:") {
+	if !strings.Contains(base.ToolCalling, "native structured tool_calls API") {
 		t.Fatal("WithToolCalling must not mutate original sections")
 	}
 

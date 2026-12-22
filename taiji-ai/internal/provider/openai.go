@@ -67,9 +67,16 @@ func (p *openAIProvider) Complete(ctx context.Context, req CompletionRequest) (*
 		"messages": chatformat.MessagesOpenAI(cfMsgs),
 	}
 	if len(cfTools) > 0 {
-		body["tools"] = chatformat.ToolsOpenAI(cfTools)
+		oaiTools := chatformat.ToolsOpenAI(cfTools)
+		if isOpenAICloudEndpoint(p.baseURL) {
+			applyOpenAIStrictToolFlags(oaiTools, req.Tools)
+		}
+		body["tools"] = oaiTools
 		if tc := strings.TrimSpace(req.ToolChoice); tc != "" {
 			body["tool_choice"] = chatformat.OpenAIToolChoice(parseToolChoice(tc), "")
+		}
+		if req.ParallelToolCalls != nil {
+			body["parallel_tool_calls"] = *req.ParallelToolCalls
 		}
 	}
 	if req.MaxTokens > 0 {
@@ -83,6 +90,9 @@ func (p *openAIProvider) Complete(ctx context.Context, req CompletionRequest) (*
 	}
 	if temp > 0 {
 		body["temperature"] = temp
+	}
+	if effort := resolveOpenAIReasoningEffort(model, req.Think); effort != "" {
+		body["reasoning_effort"] = effort
 	}
 
 	raw, err := json.Marshal(body)
@@ -111,12 +121,31 @@ func (p *openAIProvider) Complete(ctx context.Context, req CompletionRequest) (*
 	return parseOpenAIResponse(respBody)
 }
 
+func resolveOpenAIReasoningEffort(model, think string) string {
+	switch strings.ToLower(strings.TrimSpace(think)) {
+	case "off", "none":
+		return "none"
+	case "minimal", "low", "medium", "high":
+		return strings.ToLower(strings.TrimSpace(think))
+	case "":
+		m := strings.ToLower(strings.TrimSpace(model))
+		if strings.Contains(m, "nothink") || strings.Contains(m, "no-think") || strings.Contains(m, "no_think") {
+			return "none"
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
 func parseOpenAIResponse(raw []byte) (*CompletionResponse, error) {
 	var parsed struct {
 		Choices []struct {
 			Message struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content          string `json:"content"`
+				Reasoning        string `json:"reasoning"`
+				ReasoningContent string `json:"reasoning_content"`
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Function struct {
 						Name      string `json:"name"`
@@ -127,8 +156,12 @@ func parseOpenAIResponse(raw []byte) (*CompletionResponse, error) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens        int `json:"prompt_tokens"`
+			CompletionTokens    int `json:"completion_tokens"`
+			PromptCacheHitToken int `json:"prompt_cache_hit_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -138,13 +171,29 @@ func parseOpenAIResponse(raw []byte) (*CompletionResponse, error) {
 		return nil, fmt.Errorf("openai: empty choices")
 	}
 	choice := parsed.Choices[0]
+	cached := parsed.Usage.PromptTokensDetails.CachedTokens
+	if cached == 0 && parsed.Usage.PromptCacheHitToken > 0 {
+		cached = parsed.Usage.PromptCacheHitToken
+	}
 	resp := &CompletionResponse{
 		Content:      choice.Message.Content,
 		FinishReason: choice.FinishReason,
 		Usage: Usage{
-			InputTokens:  parsed.Usage.PromptTokens,
-			OutputTokens: parsed.Usage.CompletionTokens,
+			InputTokens:       parsed.Usage.PromptTokens,
+			CachedInputTokens: cached,
+			OutputTokens:      parsed.Usage.CompletionTokens,
 		},
+	}
+	reasoning := strings.TrimSpace(choice.Message.ReasoningContent)
+	if reasoning == "" {
+		reasoning = strings.TrimSpace(choice.Message.Reasoning)
+	}
+	if reasoning != "" {
+		resp.ThinkingBlocks = []ThinkingBlock{{
+			Index:  0,
+			Text:   reasoning,
+			Source: "reasoning",
+		}}
 	}
 	for _, tc := range choice.Message.ToolCalls {
 		resp.ToolCalls = append(resp.ToolCalls, ToolCall{

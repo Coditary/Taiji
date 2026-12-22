@@ -78,7 +78,7 @@ func (WriteFile) RunWithMetadata(ctx context.Context, args map[string]any) (tool
 	if unified := diff.Unified(path, oldContent, content, writeFileDiffMaxLines); unified != "" {
 		data["diff"] = unified
 	}
-	text = enrichResultWithGoDiagnostics(path, text)
+	text = enrichResultWithPostEditDiagnostics(path, text)
 	return tools.RunResult{Text: text, Data: data}, nil
 }
 

@@ -10,8 +10,12 @@ type ReadFile struct{}
 
 func (ReadFile) Name() string { return "read_file" }
 
+// SkipOutputCap lets read_file manage its own 200-line/windowed pagination
+// and allows the agent to inspect spilled tool-output files without re-capping.
+func (ReadFile) SkipOutputCap() bool { return true }
+
 func (ReadFile) Description() string {
-	return "Read a UTF-8 text file from disk. Lines are numbered (e.g. ' 120 | code'). For large files (>300 lines), only the first 200 lines are returned unless start_line/end_line are set."
+	return "Read a UTF-8 text file from disk. Output is truncated to 2000 lines or 50KB (200 lines on compact local profiles). Use start_line/end_line for large files."
 }
 
 func (ReadFile) Parameters() map[string]any {
@@ -35,7 +39,7 @@ func (ReadFile) Parameters() map[string]any {
 	}
 }
 
-func (ReadFile) Run(_ context.Context, args map[string]any) (string, error) {
+func (ReadFile) Run(ctx context.Context, args map[string]any) (string, error) {
 	path, _ := args["path"].(string)
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -47,6 +51,7 @@ func (ReadFile) Run(_ context.Context, args map[string]any) (string, error) {
 	}
 	start := intArg(args, "start_line")
 	end := intArg(args, "end_line")
-	out, _, _ := formatFileContentWithLineNumbers(string(data), start, end)
+	opts := readWindowOptionsFromContext(ctx)
+	out, _, _ := formatFileContentRaw(string(data), start, end, opts)
 	return out, nil
 }

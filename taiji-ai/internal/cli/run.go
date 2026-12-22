@@ -17,6 +17,7 @@ import (
 
 func newRunCmd(app *App) *cobra.Command {
 	var providerID string
+	var profileTier string
 	var skillNames []string
 	var sessionID string
 
@@ -60,9 +61,10 @@ func newRunCmd(app *App) *cobra.Command {
 
 			workDir, _ := os.Getwd()
 			result, err := agent.Run(ctx, agent.RunRequest{
-				Goal:       goal,
-				ProviderID: providerID,
-				SkillNames: skillNames,
+				Goal:         goal,
+				ProviderID:   providerID,
+				ModelProfile: profileTier,
+				SkillNames:   skillNames,
 				Session:    sess,
 				Providers:  rt.Providers,
 				Tools:      rt.Tools,
@@ -102,6 +104,7 @@ func newRunCmd(app *App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&providerID, "provider", "", "provider id from config (default: default_provider)")
+	cmd.Flags().StringVar(&profileTier, "profile", "", "model profile tier override: auto | local_16gb | frontier_chat | frontier_reasoning")
 	cmd.Flags().StringArrayVar(&skillNames, "skill", nil, "skill name to load (repeatable)")
 	cmd.Flags().StringVar(&sessionID, "session", "", "resume an existing session id")
 	return cmd

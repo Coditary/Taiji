@@ -11,11 +11,12 @@ import (
 )
 
 type goTestEvent struct {
-	Action  string  `json:"Action"`
-	Package string  `json:"Package"`
-	Test    string  `json:"Test"`
-	Output  string  `json:"Output"`
-	Elapsed float64 `json:"Elapsed"`
+	Action     string  `json:"Action"`
+	Package    string  `json:"Package"`
+	ImportPath string  `json:"ImportPath"`
+	Test       string  `json:"Test"`
+	Output     string  `json:"Output"`
+	Elapsed    float64 `json:"Elapsed"`
 }
 
 type goTestParseResult struct {
@@ -36,6 +37,9 @@ func parseGoTestJSON(r io.Reader) (goTestParseResult, error) {
 	packages := map[string]bool{}
 	failLogs := map[string]string{}
 	failed := map[string]bool{}
+	pkgHasTestFail := map[string]bool{}
+	buildLogs := map[string]string{}
+	buildFailed := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -51,6 +55,25 @@ func parseGoTestJSON(r io.Reader) (goTestParseResult, error) {
 			packages[ev.Package] = true
 		}
 		switch ev.Action {
+		case "build-output":
+			key := strings.TrimSpace(ev.ImportPath)
+			if key == "" {
+				key = strings.TrimSpace(ev.Package)
+			}
+			if key == "" {
+				key = "build"
+			}
+			buildLogs[key] += ev.Output
+		case "build-fail":
+			res.Passed = false
+			key := strings.TrimSpace(ev.ImportPath)
+			if key == "" {
+				key = strings.TrimSpace(ev.Package)
+			}
+			if key == "" {
+				key = "build"
+			}
+			buildFailed[key] = true
 		case "pass":
 			if ev.Test != "" {
 				res.TestCount++
@@ -61,6 +84,9 @@ func parseGoTestJSON(r io.Reader) (goTestParseResult, error) {
 			res.Passed = false
 			if ev.Test != "" {
 				res.TestCount++
+				if ev.Package != "" {
+					pkgHasTestFail[ev.Package] = true
+				}
 			}
 			key := failureKey(ev.Package, ev.Test)
 			if key != "" {
@@ -87,8 +113,36 @@ func parseGoTestJSON(r io.Reader) (goTestParseResult, error) {
 	if res.ElapsedSeconds <= 0 {
 		res.ElapsedSeconds = 0
 	}
+	buildKeys := make([]string, 0, len(buildFailed))
+	for key := range buildFailed {
+		buildKeys = append(buildKeys, key)
+	}
+	sort.Strings(buildKeys)
+	for _, key := range buildKeys {
+		log := strings.TrimSpace(buildLogs[key])
+		if log == "" {
+			// Fallback to any accumulated build logs if ImportPath differed between build-output and build-fail.
+			var all []string
+			for _, v := range buildLogs {
+				if s := strings.TrimSpace(v); s != "" {
+					all = append(all, s)
+				}
+			}
+			sort.Strings(all)
+			log = strings.Join(all, "\n")
+		}
+		res.Failures = append(res.Failures, goTestFailure{
+			Label: "FAIL (build): " + key,
+			Log:   log,
+		})
+	}
 	keys := make([]string, 0, len(failed))
 	for key := range failed {
+		pkg, test, _ := strings.Cut(key, "\t")
+		if strings.TrimSpace(test) == "" && pkgHasTestFail[pkg] {
+			// Skip redundant package-level failure summary when individual tests already report failures.
+			continue
+		}
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
@@ -103,6 +157,38 @@ func parseGoTestJSON(r io.Reader) (goTestParseResult, error) {
 		res.Passed = false
 	}
 	return res, nil
+}
+
+// extractGoTestOutputText converts raw go test -json NDJSON into plain human-readable lines.
+func extractGoTestOutputText(raw string) string {
+	var lines []string
+	sc := bufio.NewScanner(strings.NewReader(raw))
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	sawJSON := false
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var ev goTestEvent
+		if err := json.Unmarshal([]byte(line), &ev); err == nil && ev.Action != "" {
+			sawJSON = true
+			if ev.Output != "" {
+				out := strings.TrimRight(ev.Output, "\r\n")
+				if out != "" {
+					lines = append(lines, out)
+				}
+			} else if ev.Action == "run" && ev.Test != "" {
+				lines = append(lines, "running "+ev.Test)
+			}
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 && sawJSON {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 func failureKey(pkg, test string) string {

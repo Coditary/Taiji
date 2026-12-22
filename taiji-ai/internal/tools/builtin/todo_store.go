@@ -25,6 +25,27 @@ type todoItem struct {
 	Status todoStatus `json:"status"`
 }
 
+// TodoItem is a session todo row for APIs and the web UI.
+type TodoItem struct {
+	ID     string `json:"id"`
+	Task   string `json:"task"`
+	Status string `json:"status"`
+}
+
+// ListTodos returns todos for a session (never nil).
+func ListTodos(sessionID string) []TodoItem {
+	items := DefaultTodoManager().items(sessionID)
+	out := make([]TodoItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, TodoItem{
+			ID:     it.ID,
+			Task:   it.Task,
+			Status: string(it.Status),
+		})
+	}
+	return out
+}
+
 // TodoManager stores per-session todo lists.
 type TodoManager struct {
 	mu       sync.Mutex

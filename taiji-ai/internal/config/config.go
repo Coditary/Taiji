@@ -46,6 +46,7 @@ type WujiConfig struct {
 // AgentConfig holds agent loop defaults.
 type AgentConfig struct {
 	MaxSteps               int                `yaml:"max_steps"`
+	ModelProfile           string             `yaml:"model_profile,omitempty"`
 	SystemPrompt           string             `yaml:"system_prompt"`
 	ChainOfThought         ChainOfThoughtMode `yaml:"chain_of_thought"`
 	ThoughtMaxChars        int                `yaml:"thought_max_chars"`
@@ -91,6 +92,7 @@ type ProviderConfig struct {
 	MaxTokens     int     `yaml:"max_tokens"`
 	ContextWindow int     `yaml:"context_window,omitempty"`
 	Temperature   float64 `yaml:"temperature"`
+	ModelProfile  string  `yaml:"model_profile,omitempty"`
 
 	// Synced is set when imported from Wuji (refresh may update model/endpoint).
 	Synced bool `yaml:"synced,omitempty"`

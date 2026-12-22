@@ -3,6 +3,7 @@ package agent
 import (
 	"strings"
 
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/session"
 )
@@ -108,13 +109,17 @@ func respDescribesToolUse(content string) bool {
 }
 
 func resolveToolChoice(goal string, tools []provider.ToolDef, messages []provider.Message, step int, nudged bool) string {
+	return resolveToolChoiceWithProfile(goal, tools, messages, step, nudged, true)
+}
+
+func resolveToolChoiceWithProfile(goal string, tools []provider.ToolDef, messages []provider.Message, step int, nudged bool, forceStep1 bool) string {
 	if len(tools) == 0 {
 		return ""
 	}
 	if nudged {
 		return "required"
 	}
-	if step == 1 && (goalExpectsTools(goal) || goalExpectsDecisions(goal)) {
+	if forceStep1 && step == 1 && (goalExpectsTools(goal) || goalExpectsDecisions(goal)) {
 		return "required"
 	}
 	return "auto"
@@ -166,18 +171,52 @@ func duplicateToolObservation(messages []provider.Message, call provider.ToolCal
 	return "duplicate tool call skipped"
 }
 
+func isCacheableReadOnlyTool(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "list_dir", "glob_search", "read_file", "grep", "file_outline", "git_status", "git_diff":
+		return true
+	default:
+		return false
+	}
+}
+
+func isStateMutatingTool(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "edit_file", "write_file", "batch_edit", "apply_patch", "delete_file", "shell":
+		return true
+	default:
+		return false
+	}
+}
+
 func isDuplicateToolCall(messages []provider.Message, call provider.ToolCall) bool {
+	if !isCacheableReadOnlyTool(call.Name) {
+		return false
+	}
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
 		if m.Role != provider.RoleAssistant || len(m.ToolCalls) == 0 {
 			continue
 		}
 		for _, prev := range m.ToolCalls {
+			if isStateMutatingTool(prev.Name) {
+				// Workspace state may have changed since earlier reads.
+				return false
+			}
 			if prev.Name != call.Name || strings.TrimSpace(prev.Args) != strings.TrimSpace(call.Args) {
 				continue
 			}
 			for j := i + 1; j < len(messages); j++ {
 				if messages[j].Role == provider.RoleTool && messages[j].ToolCallID == prev.ID {
+					raw := strings.TrimSpace(messages[j].Content)
+					lower := strings.ToLower(raw)
+					if strings.HasPrefix(lower, "error:") ||
+						strings.Contains(lower, "(error:") ||
+						strings.Contains(lower, "[timeout:") ||
+						strings.HasPrefix(raw, "[Pruned stale ") ||
+						strings.Contains(raw, pruneSizeMarker) {
+						return false
+					}
 					return true
 				}
 			}
@@ -196,24 +235,51 @@ func buildCompletionRequest(
 	onDelta func(string) error,
 	onThinkDelta func(string) error,
 ) provider.CompletionRequest {
+	return buildCompletionRequestWithProfile(req, p, messages, toolDefs, step, toolNudged, taijicfg.ModelProfile{
+		ParallelToolCalls:    true,
+		ForceToolChoiceStep1: true,
+	}, false, onDelta, onThinkDelta)
+}
+
+func buildCompletionRequestWithProfile(
+	req RunRequest,
+	p provider.Provider,
+	messages []provider.Message,
+	toolDefs []provider.ToolDef,
+	step int,
+	toolNudged bool,
+	profile taijicfg.ModelProfile,
+	profileActive bool,
+	onDelta func(string) error,
+	onThinkDelta func(string) error,
+) provider.CompletionRequest {
 	contextWindow := 0
 	if req.Config != nil {
 		contextWindow = session.ResolveContextWindow(req.Config, p.ID())
 	}
-	toolChoice := resolveToolChoice(req.Goal, toolDefs, messages, step, toolNudged)
+	if profileActive && profile.ContextCeilingTokens > 0 && (contextWindow == 0 || profile.ContextCeilingTokens < contextWindow) {
+		contextWindow = profile.ContextCeilingTokens
+	}
+	toolChoice := resolveToolChoiceWithProfile(req.Goal, toolDefs, messages, step, toolNudged, profile.ForceToolChoiceStep1)
 	tools := toolDefs
 	if toolChoice == "none" {
 		tools = nil
 		toolChoice = ""
 	}
+	var parallelCalls *bool
+	if profileActive && len(tools) > 0 {
+		v := profile.ParallelToolCalls
+		parallelCalls = &v
+	}
 	comp := provider.CompletionRequest{
-		Messages:      messages,
-		Tools:         tools,
-		ContextWindow: contextWindow,
-		ToolChoice:    toolChoice,
-		Think:         strings.TrimSpace(req.Think),
-		OnDelta:       onDelta,
-		OnThinkDelta:  onThinkDelta,
+		Messages:          messages,
+		Tools:             tools,
+		ContextWindow:     contextWindow,
+		ToolChoice:        toolChoice,
+		ParallelToolCalls: parallelCalls,
+		Think:             strings.TrimSpace(req.Think),
+		OnDelta:           onDelta,
+		OnThinkDelta:      onThinkDelta,
 	}
 	if req.Session != nil {
 		rt := req.Session.AgentRuntimeForRun(req.Config)

@@ -44,3 +44,14 @@ func appendHookContext(messages []provider.Message, extra string) []provider.Mes
 	}
 	return append([]provider.Message{{Role: provider.RoleSystem, Content: extra}}, out...)
 }
+
+// appendTrailingContext attaches dynamic per-turn/per-step context at the end of the message
+// slice instead of mutating messages[0], preserving KV-cache and prompt-cache prefix hits.
+func appendTrailingContext(messages []provider.Message, extra string) []provider.Message {
+	extra = strings.TrimSpace(extra)
+	if extra == "" {
+		return messages
+	}
+	out := append([]provider.Message(nil), messages...)
+	return append(out, provider.Message{Role: provider.RoleSystem, Content: extra})
+}

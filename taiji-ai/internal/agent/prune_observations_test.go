@@ -72,3 +72,26 @@ func TestCacheFriendlyPruningSkipsOffInterval(t *testing.T) {
 		t.Fatal("already-pruned content should remain stable across later prune passes")
 	}
 }
+
+func TestPruneStaleReadFilePreservesDisjointRanges(t *testing.T) {
+	messages := []provider.Message{
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "1", Name: "read_file", Args: `{"path":"patch_test.go","start_line":1,"end_line":77}`}}},
+		{Role: provider.RoleTool, ToolCallID: "1", Name: "read_file", Content: "lines 1..77 content"},
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "2", Name: "read_file", Args: `{"path":"patch_test.go","start_line":78,"end_line":86}`}}},
+		{Role: provider.RoleTool, ToolCallID: "2", Name: "read_file", Content: "lines 78..86 content"},
+	}
+	out := pruneStaleToolObservations(messages, 3, pruneOptions{})
+	if strings.Contains(out[1].Content, "Pruned stale") {
+		t.Fatalf("disjoint range read 78..86 must NOT prune earlier 1..77 read, got %q", out[1].Content)
+	}
+
+	// A subsequent full-file read DOES supersede both partial ranges.
+	messages = append(messages,
+		provider.Message{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "3", Name: "read_file", Args: `{"path":"patch_test.go"}`}}},
+		provider.Message{Role: provider.RoleTool, ToolCallID: "3", Name: "read_file", Content: "full file content"},
+	)
+	out = pruneStaleToolObservations(messages, 4, pruneOptions{})
+	if !strings.Contains(out[1].Content, "Pruned stale") || !strings.Contains(out[3].Content, "Pruned stale") {
+		t.Fatalf("full-file read should supersede earlier partial reads; out[1]=%q out[3]=%q", out[1].Content, out[3].Content)
+	}
+}

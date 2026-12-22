@@ -3,7 +3,10 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -63,7 +66,12 @@ func (GlobSearch) Run(ctx context.Context, args map[string]any) (string, error) 
 
 	matches, err := runGlobwalkBinary(ctx, root, pattern, maxResults)
 	if err != nil {
-		return "", err
+		if resolveTaijiToolsBinary() == "" || strings.Contains(err.Error(), "taiji-tools not found") {
+			matches, err = globWalkPureGo(root, pattern, maxResults)
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 	if len(matches) == 0 {
 		return fmt.Sprintf("no files matching %q under %s", pattern, root), nil
@@ -74,4 +82,82 @@ func (GlobSearch) Run(ctx context.Context, args map[string]any) (string, error) 
 		out += fmt.Sprintf("\n\n(truncated at %d results)", maxResults)
 	}
 	return out, nil
+}
+
+var globSkipDirs = map[string]bool{
+	".git":         true,
+	".hg":          true,
+	".svn":         true,
+	"node_modules": true,
+	"vendor":       true,
+	"target":       true,
+	"__pycache__":  true,
+	".venv":        true,
+}
+
+func globWalkPureGo(root, pattern string, maxResults int) ([]string, error) {
+	pat := filepath.ToSlash(strings.TrimSpace(pattern))
+	pat = strings.TrimPrefix(pat, "./")
+	var matches []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && globSkipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if matchGlobPattern(pat, relSlash) {
+			matches = append(matches, relSlash)
+			if maxResults > 0 && len(matches) >= maxResults {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	if err != nil && err != fs.SkipAll {
+		return nil, err
+	}
+	return matches, nil
+}
+
+func matchGlobPattern(pattern, rel string) bool {
+	if !strings.Contains(pattern, "/") {
+		ok, err := path.Match(pattern, path.Base(rel))
+		return err == nil && ok
+	}
+	pSegs := strings.Split(pattern, "/")
+	rSegs := strings.Split(rel, "/")
+	return matchGlobSegments(pSegs, rSegs)
+}
+
+func matchGlobSegments(pSegs, rSegs []string) bool {
+	if len(pSegs) == 0 {
+		return len(rSegs) == 0
+	}
+	if pSegs[0] == "**" {
+		// Match zero or more directory segments.
+		if matchGlobSegments(pSegs[1:], rSegs) {
+			return true
+		}
+		if len(rSegs) > 0 {
+			return matchGlobSegments(pSegs, rSegs[1:])
+		}
+		return false
+	}
+	if len(rSegs) == 0 {
+		return false
+	}
+	ok, err := path.Match(pSegs[0], rSegs[0])
+	if err != nil || !ok {
+		return false
+	}
+	return matchGlobSegments(pSegs[1:], rSegs[1:])
 }

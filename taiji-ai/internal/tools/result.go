@@ -4,8 +4,9 @@ import "context"
 
 // RunResult is the output of a tool execution.
 type RunResult struct {
-	Text string
-	Data map[string]any
+	Text    string
+	Data    map[string]any
+	IsError bool
 }
 
 // MetadataTool optionally returns structured metadata alongside text output.

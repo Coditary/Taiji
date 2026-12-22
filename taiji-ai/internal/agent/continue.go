@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,9 @@ type completeOptions struct {
 	streamContentAsThinking bool
 	allowContinue           bool
 	useTaggedCoT            bool
+	profile                 taijicfg.ModelProfile
+	profileActive           bool
+	reasoningOnly           *bool
 }
 
 func resolveContinueConfig(cfg *taijicfg.Config) continueConfig {
@@ -98,8 +102,102 @@ func stripContinueTrigger(text, trigger string) string {
 	return strings.TrimRight(strings.Join(out, "\n"), "\n")
 }
 
+// retrySleep waits for d or returns early if ctx is cancelled. Overridable in tests.
+var retrySleep = func(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+const maxCompletionRetries = 3
+
 func isEmptyModelResponse(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "empty response from model")
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "empty response from model") ||
+		strings.Contains(msg, "empty choices") ||
+		strings.Contains(msg, "empty response")
+}
+
+func isEmptyCompletionResponse(resp *provider.CompletionResponse) bool {
+	if resp == nil {
+		return true
+	}
+	return strings.TrimSpace(resp.Content) == "" &&
+		len(resp.ToolCalls) == 0 &&
+		len(resp.ThinkingBlocks) == 0
+}
+
+func isRetryableCompletionErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, fatal := range []string{
+		"context canceled",
+		"deadline exceeded",
+		"400 bad request",
+		"401 unauthorized",
+		"403 forbidden",
+		"404 not found",
+		"invalid api key",
+		"permission denied",
+	} {
+		if strings.Contains(msg, fatal) {
+			return false
+		}
+	}
+	if isEmptyModelResponse(err) {
+		return true
+	}
+	retryableNeedles := []string{
+		"unexpected eof",
+		"stream truncated",
+		"truncated stream",
+		"connection reset",
+		"broken pipe",
+		"rst_stream",
+		"goaway",
+		"i/o timeout",
+		"temporarily unavailable",
+		"unavailable",
+		"transport is closing",
+		"500 internal server error",
+		"502 bad gateway",
+		"503 service unavailable",
+		"504 gateway timeout",
+		"status 500",
+		"status 502",
+		"status 503",
+		"status 504",
+		"api 500",
+		"api 502",
+		"api 503",
+		"api 504",
+		"overloaded",
+		"429 too many requests",
+		"rate limit",
+		"eof",
+	}
+	for _, needle := range retryableNeedles {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func completeWithRetry(
@@ -114,31 +212,59 @@ func completeWithRetry(
 	onThink func(string) error,
 	metrics *runMetricsCollector,
 ) (*provider.CompletionResponse, error) {
-	compReq := buildCompletionRequest(req, p, working, toolDefs, step, toolNudged, onDelta, onThink)
+	return completeWithRetryOpts(ctx, p, req, working, toolDefs, step, toolNudged, completeOptions{}, onDelta, onThink, metrics)
+}
+
+func completeWithRetryOpts(
+	ctx context.Context,
+	p provider.Provider,
+	req RunRequest,
+	working []provider.Message,
+	toolDefs []provider.ToolDef,
+	step int,
+	toolNudged bool,
+	opts completeOptions,
+	onDelta func(string) error,
+	onThink func(string) error,
+	metrics *runMetricsCollector,
+) (*provider.CompletionResponse, error) {
+	var compReq provider.CompletionRequest
+	if opts.profileActive {
+		compReq = buildCompletionRequestWithProfile(req, p, working, toolDefs, step, toolNudged, opts.profile, true, onDelta, onThink)
+	} else {
+		compReq = buildCompletionRequest(req, p, working, toolDefs, step, toolNudged, onDelta, onThink)
+	}
 	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
+	lastWasEmpty := false
+	for attempt := 0; attempt <= maxCompletionRetries; attempt++ {
 		reqCopy := compReq
-		switch attempt {
-		case 1:
+		if attempt > 0 {
 			if reqCopy.ToolChoice == "required" {
 				reqCopy.ToolChoice = "auto"
-				reqCopy.Tools = toolDefs
 			}
-		case 2:
-			reqCopy.ToolChoice = "auto"
-			reqCopy.Tools = toolDefs
-		case 3:
-			reqCopy.ToolChoice = "none"
-			reqCopy.Tools = nil
-		}
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
+			// Gently nudge temperature on empty-response retries to break out of
+			// deterministic EOS-only decoding loops without stripping tools.
+			if lastWasEmpty {
+				base := reqCopy.Temperature
+				if base < 0.1 {
+					base = 0.1
+				}
+				bumped := base + float64(attempt)*0.15
+				if bumped > 0.7 {
+					bumped = 0.7
+				}
+				reqCopy.Temperature = bumped
+			}
+			backoff := time.Duration(350<<(attempt-1)) * time.Millisecond
+			if err := retrySleep(ctx, backoff); err != nil {
+				return nil, err
+			}
 		}
 		if metrics != nil {
 			metrics.OnCompletionStart()
 		}
 		resp, err := p.Complete(ctx, reqCopy)
-		if err == nil {
+		if err == nil && !isEmptyCompletionResponse(resp) {
 			if metrics != nil {
 				metrics.OnCompletionFinished()
 			}
@@ -147,8 +273,12 @@ func completeWithRetry(
 		if metrics != nil {
 			metrics.OnCompletionFinished()
 		}
+		if err == nil {
+			err = fmt.Errorf("empty response from model")
+		}
 		lastErr = err
-		if !isEmptyModelResponse(err) {
+		lastWasEmpty = isEmptyModelResponse(err)
+		if !isRetryableCompletionErr(err) {
 			return nil, err
 		}
 	}
@@ -304,7 +434,7 @@ func completeWithContinues(
 		if req.StreamThinkDelta != nil {
 			onThink = onThinkDelta
 		}
-		resp, err := completeWithRetry(ctx, p, req, working, toolDefs, step, toolNudged, onDelta, onThink, metrics)
+		resp, err := completeWithRetryOpts(ctx, p, req, working, toolDefs, step, toolNudged, opts, onDelta, onThink, metrics)
 		if err != nil {
 			return working, nil, err
 		}
@@ -367,7 +497,8 @@ func completeWithContinues(
 			content = strings.TrimSpace(streamed.String())
 		}
 
-		if len(toolDefs) > 0 && !toolNudged &&
+		allowToolNudge := !opts.profileActive || opts.profile.EnableToolProseNudge
+		if allowToolNudge && len(toolDefs) > 0 && !toolNudged &&
 			(goalExpectsTools(req.Goal) || goalExpectsDecisions(req.Goal) || respDescribesToolUse(content) || respDescribesDecideUse(content)) {
 			toolNudged = true
 			working = append(working,
@@ -433,6 +564,10 @@ func completeWithContinues(
 			len(blocks) > 1 ||
 			(len(blocks) >= 1 && tailAnswer != "" && isChainNoise(tailAnswer))
 		if !allowContinue || !needsMore || cont >= cfg.max {
+			if opts.reasoningOnly != nil && len(resp.ToolCalls) == 0 && strings.TrimSpace(content) == "" && len(resp.ThinkingBlocks) > 0 {
+				*opts.reasoningOnly = true
+				return working, resp, nil
+			}
 			if answer == "" || isChainNoise(answer) {
 				answer = extractAnswerFromChained(content)
 			}

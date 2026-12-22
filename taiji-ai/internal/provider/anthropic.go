@@ -74,6 +74,7 @@ func (p *anthropicProvider) Complete(ctx context.Context, req CompletionRequest)
 		anthropicTools, nameMaps = chatformat.ToolsAnthropic(cfTools)
 	}
 	system, messages := chatformat.MessagesAnthropic(cfMsgs, nameMaps)
+	applyAnthropicToolErrorFlags(messages, req.Messages)
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = p.maxTokens
@@ -141,8 +142,9 @@ func parseAnthropicResponse(raw []byte, maps chatformat.NameMaps) (*CompletionRe
 		} `json:"content"`
 		StopReason string `json:"stop_reason"`
 		Usage      struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+			InputTokens          int `json:"input_tokens"`
+			CacheReadInputTokens int `json:"cache_read_input_tokens"`
+			OutputTokens         int `json:"output_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -151,8 +153,9 @@ func parseAnthropicResponse(raw []byte, maps chatformat.NameMaps) (*CompletionRe
 	resp := &CompletionResponse{
 		FinishReason: parsed.StopReason,
 		Usage: Usage{
-			InputTokens:  parsed.Usage.InputTokens,
-			OutputTokens: parsed.Usage.OutputTokens,
+			InputTokens:       parsed.Usage.InputTokens + parsed.Usage.CacheReadInputTokens,
+			CachedInputTokens: parsed.Usage.CacheReadInputTokens,
+			OutputTokens:      parsed.Usage.OutputTokens,
 		},
 	}
 	for _, block := range parsed.Content {

@@ -49,3 +49,43 @@ func TestParseGoTestJSONFailure(t *testing.T) {
 		t.Fatalf("should not mention passing test: %s", summary)
 	}
 }
+
+func TestParseGoTestJSONDeduplicatesPackageFailAndHandlesBuildOutput(t *testing.T) {
+	in := `{"Action":"run","Package":"pkg/a","Test":"TestA"}
+{"Action":"output","Package":"pkg/a","Test":"TestA","Output":"    a_test.go:10: fail A\n"}
+{"Action":"fail","Package":"pkg/a","Test":"TestA","Elapsed":0.01}
+{"Action":"run","Package":"pkg/a","Test":"TestB"}
+{"Action":"output","Package":"pkg/a","Test":"TestB","Output":"    a_test.go:20: fail B\n"}
+{"Action":"fail","Package":"pkg/a","Test":"TestB","Elapsed":0.01}
+{"Action":"output","Package":"pkg/a","Output":"FAIL\tpkg/a\t0.02s\n"}
+{"Action":"fail","Package":"pkg/a","Elapsed":0.02}
+`
+	res, err := parseGoTestJSON(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Failures) != 2 {
+		t.Fatalf("expected 2 deduplicated test failures (not package duplicate), got %d: %#v", len(res.Failures), res.Failures)
+	}
+	summary := formatGoTestSummary(res)
+	if !strings.Contains(summary, "2 failed of 2 tests") {
+		t.Fatalf("expected '2 failed of 2 tests', got:\n%s", summary)
+	}
+
+	buildErrJSON := `{"Action":"start","Package":"pkg/b"}
+{"ImportPath":"pkg/b","Action":"build-output","Output":"# pkg/b\n"}
+{"ImportPath":"pkg/b","Action":"build-output","Output":"./store.go:85:12: undefined: os\n"}
+{"ImportPath":"pkg/b","Action":"build-fail"}
+`
+	res2, err := parseGoTestJSON(strings.NewReader(buildErrJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Passed {
+		t.Fatalf("expected build-fail to set Passed=false")
+	}
+	summary2 := formatGoTestSummary(res2)
+	if !strings.Contains(summary2, "undefined: os") {
+		t.Fatalf("expected compiler error in build-fail summary, got:\n%s", summary2)
+	}
+}

@@ -26,6 +26,16 @@ func runTurnRouter(
 	goal string,
 	emit func(events.Event),
 ) turnRouterResult {
+	return runTurnRouterWithOptions(ctx, req, goal, false, emit)
+}
+
+func runTurnRouterWithOptions(
+	ctx context.Context,
+	req RunRequest,
+	goal string,
+	skipCodePrefetch bool,
+	emit func(events.Event),
+) turnRouterResult {
 	plan := router.RouteTurn(goal)
 
 	out := turnRouterResult{plan: plan, goal: goal}
@@ -50,8 +60,10 @@ func runTurnRouter(
 			plan.SkillName = top.Name
 		}
 	}
-	if preface := runCodePrefetch(ctx, req, goal, emit); preface != "" {
-		out.goal = strings.TrimSpace(preface + "\n\n" + goal)
+	if !skipCodePrefetch {
+		if preface := runCodePrefetch(ctx, req, goal, emit); preface != "" {
+			out.goal = strings.TrimSpace(preface + "\n\n" + goal)
+		}
 	}
 	out.plan = plan
 	emitTurnRoute(plan, emit)
