@@ -54,10 +54,37 @@ type UserRecord struct {
 	ID           string    `json:"id"`
 	Username     string    `json:"username"`
 	Role         string    `json:"role"`
+	GroupIDs     []string  `json:"group_ids,omitempty"`
 	Status       string    `json:"status,omitempty"`
 	PasswordHash string    `json:"password_hash"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (u UserRecord) EffectiveGroupIDs() []string {
+	if u.Role == RoleAdmin {
+		return []string{}
+	}
+	if len(u.GroupIDs) == 0 {
+		return []string{DefaultGroupID}
+	}
+	out := make([]string, 0, len(u.GroupIDs))
+	seen := map[string]struct{}{}
+	for _, raw := range u.GroupIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return []string{DefaultGroupID}
+	}
+	return out
 }
 
 func (u UserRecord) EffectiveStatus() string {
@@ -73,6 +100,8 @@ func (u UserRecord) Summary() UserSummary {
 		ID:        u.ID,
 		Username:  u.Username,
 		Role:      u.Role,
+		IsAdmin:   u.Role == RoleAdmin,
+		GroupIDs:  u.EffectiveGroupIDs(),
 		Status:    u.EffectiveStatus(),
 		CreatedAt: u.CreatedAt,
 		UpdatedAt: u.UpdatedAt,
@@ -190,6 +219,10 @@ func (us *userStore) Get(id string) (UserRecord, bool) {
 }
 
 func (us *userStore) Create(username, password, role string) (UserRecord, error) {
+	return us.CreateWithGroups(username, password, role, nil)
+}
+
+func (us *userStore) CreateWithGroups(username, password, role string, groupIDs []string) (UserRecord, error) {
 	username, err := validateUsername(username)
 	if err != nil {
 		return UserRecord{}, err
@@ -220,11 +253,13 @@ func (us *userStore) Create(username, password, role string) (UserRecord, error)
 		ID:           "usr_" + randomHex(8),
 		Username:     username,
 		Role:         role,
+		GroupIDs:     groupIDs,
 		Status:       StatusApproved,
 		PasswordHash: hash,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
+	rec.GroupIDs = rec.EffectiveGroupIDs()
 	us.users[rec.ID] = rec
 	if err := us.saveLocked(); err != nil {
 		delete(us.users, rec.ID)
@@ -270,6 +305,7 @@ func (us *userStore) Register(username, password string) (UserRecord, error) {
 		ID:           "usr_" + randomHex(8),
 		Username:     username,
 		Role:         RoleUser,
+		GroupIDs:     []string{DefaultGroupID},
 		Status:       StatusPending,
 		PasswordHash: hash,
 		CreatedAt:    now,
@@ -325,6 +361,10 @@ func (us *userStore) Update(id, newPassword, newRole string) (UserRecord, bool, 
 }
 
 func (us *userStore) UpdateProfile(id, newUsername, newPassword, newRole string) (UserRecord, bool, error) {
+	return us.UpdateProfileWithGroups(id, newUsername, newPassword, newRole, nil, false)
+}
+
+func (us *userStore) UpdateProfileWithGroups(id, newUsername, newPassword, newRole string, groupIDs []string, setGroups bool) (UserRecord, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return UserRecord{}, false, errUserNotFound
@@ -383,6 +423,10 @@ func (us *userStore) UpdateProfile(id, newUsername, newPassword, newRole string)
 		rec.Role = role
 		credentialsChanged = true
 	}
+	if setGroups {
+		rec.GroupIDs = groupIDs
+	}
+	rec.GroupIDs = rec.EffectiveGroupIDs()
 	rec.UpdatedAt = time.Now().UTC()
 	us.users[id] = rec
 	if err := us.saveLocked(); err != nil {

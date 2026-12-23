@@ -78,5 +78,6 @@ export function webSettingsToDraft(
     vim_escape_sequence: s.vim_escape_sequence,
     leader_key: s.leader_key,
     key_open_theme_picker: s.key_open_theme_picker,
+    allow_project_theme_override: s.allow_project_theme_override,
   };
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
-	"github.com/coditary/taiji/internal/tools"
 )
 
 // Runner starts agent runs bound to the hub.
@@ -29,6 +28,11 @@ func (r *Runner) StartChat(ctx context.Context, projectRoot, sessionID, goal, pr
 // StartChatForOwner begins an asynchronous agent run scoped to ownerKey.
 // When chatOnly is true, all filesystem/shell/MCP/RAG/memory/hooks/skills tools are stripped.
 func (r *Runner) StartChatForOwner(ctx context.Context, ownerKey, projectRoot, sessionID, goal, providerID, think string, chatOnly bool) (string, error) {
+	return r.StartChatForOwnerWithPolicy(ctx, ownerKey, projectRoot, sessionID, goal, providerID, think, chatOnly, ResolveEffectivePolicy(!chatOnly, nil))
+}
+
+// StartChatForOwnerWithPolicy begins an asynchronous agent run and enforces policy limits before execution.
+func (r *Runner) StartChatForOwnerWithPolicy(ctx context.Context, ownerKey, projectRoot, sessionID, goal, providerID, think string, chatOnly bool, policy EffectivePolicy) (string, error) {
 	if r == nil || r.hub == nil || r.rt == nil {
 		return "", fmt.Errorf("runner not configured")
 	}
@@ -103,14 +107,15 @@ func (r *Runner) StartChatForOwner(ctx context.Context, ownerKey, projectRoot, s
 		}
 
 		if chatOnly {
-			// Isolated chat-only run: empty tool registry, no MCP/RAG/Memory/Hooks/Skills/Questions.
-			req.Tools = tools.NewRegistry()
-			req.Config = chatOnlyConfigClone(r.rt.Config, projectRoot)
+			// Policy-filtered run: naturally empty tool registry for default chat-only groups,
+			// or ONLY allowed/ask non-shell tools with canonical folder guards when granted by group policy.
+			req.Tools = buildPolicyFilteredRegistry(r.rt.Tools, sess, policy, projectRoot)
+			req.Config = clampSessionForExecution(chatOnlyConfigClone(r.rt.Config, projectRoot), sess, policy)
 		} else {
 			req.Tools = r.rt.Tools
 			req.Skills = r.rt.Skills
 			req.SkillsCatalog = r.rt.SkillsCatalog
-			req.Config = r.rt.Config
+			req.Config = clampSessionForExecution(r.rt.Config, sess, policy)
 			req.RAG = r.rt.RAG
 			req.Memory = r.rt.Memory
 			req.MCP = r.rt.MCP

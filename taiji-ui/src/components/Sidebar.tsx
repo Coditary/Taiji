@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import type { AuthMeResponse, ProjectSessions, ProjectsSidebar } from '../types/protocol';
+import type { AuthMeResponse, ProjectSessions, ProjectsSidebar, WorkspaceProject } from '../types/protocol';
 import type { ConnectionState } from '../lib/ws';
-import { canSignOut, isChatOnlyAuth, USER_WORKSPACE_ALIAS } from '../lib/auth';
+import { canCreateProjects, canSignOut, isChatOnlyAuth, USER_WORKSPACE_ALIAS } from '../lib/auth';
 
 interface SidebarProps {
   sidebar: ProjectsSidebar | null;
+  workspaceProjects?: WorkspaceProject[];
   auth?: AuthMeResponse | null;
   activeProject: string;
   activeSession: string;
@@ -17,6 +18,12 @@ interface SidebarProps {
   onDeleteSession: (projectRoot: string, sessionId: string) => void;
   onOpenWorkspace: (path: string) => Promise<void>;
   onOpenSettings: () => void;
+  onOpenProjectSettings?: (projectRoot: string) => void;
+  onCreateProject?: (name: string) => Promise<void>;
+  onDeleteProject?: (projectId: string) => Promise<void>;
+  onAddProjectFolder?: (projectId: string, folderPath: string) => Promise<void>;
+  onRemoveProjectFolder?: (projectId: string, folderPath: string) => Promise<void>;
+  onOpenAdminConsole?: () => void;
   onOpenAccount?: () => void;
   onLogout?: () => void;
   onSessionMenu?: (event: React.MouseEvent, projectRoot: string, sessionId: string) => void;
@@ -40,6 +47,7 @@ function formatRelativeTime(iso: string): string {
 
 export function Sidebar({
   sidebar,
+  workspaceProjects = [],
   auth,
   activeProject,
   activeSession,
@@ -50,6 +58,12 @@ export function Sidebar({
   onDeleteSession,
   onOpenWorkspace,
   onOpenSettings,
+  onOpenProjectSettings,
+  onCreateProject,
+  onDeleteProject,
+  onAddProjectFolder,
+  onRemoveProjectFolder,
+  onOpenAdminConsole,
   onOpenAccount,
   onLogout,
   onSessionMenu,
@@ -59,8 +73,13 @@ export function Sidebar({
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const [workspacePath, setWorkspacePath] = useState('');
   const [workspaceErr, setWorkspaceErr] = useState<string | null>(null);
+  const [addingProject, setAddingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [folderTargetProjectId, setFolderTargetProjectId] = useState<string | null>(null);
+  const [newFolderPath, setNewFolderPath] = useState('');
 
   const chatOnly = isChatOnlyAuth(auth);
+  const allowCreateProject = canCreateProjects(auth) && !!onCreateProject;
   const showSignOut = canSignOut(auth) && !!onLogout;
 
   const toggleProject = (root: string) => {
@@ -163,6 +182,21 @@ export function Sidebar({
                   <span className="sb-chevron">{isCollapsed ? '▸' : '▾'}</span>
                   <span className="sb-project-name">{proj.name || proj.root}</span>
                 </button>
+                {onOpenProjectSettings && (
+                  <button
+                    type="button"
+                    className="sb-icon-btn"
+                    data-testid={`session.sidebar.project.${selectorToken(proj.root)}.settings`}
+                    title={`Project settings for ${proj.name}`}
+                    aria-label={`Project settings for ${proj.name}`}
+                    onClick={() => {
+                      onOpenProjectSettings(proj.root);
+                      onClose();
+                    }}
+                  >
+                    ⚙
+                  </button>
+                )}
                 <button
                   type="button"
                   className="sb-icon-btn"
@@ -279,36 +313,181 @@ export function Sidebar({
                 (sidebar?.projects ?? []).filter(
                   (proj) => !(sidebar?.folders ?? []).some((folder) => folder.root === proj.root),
                 ),
+                allowCreateProject
+                  ? {
+                      testId: 'session.sidebar.projects.add',
+                      label: 'New project',
+                      onClick: () => setAddingProject((v) => !v),
+                    }
+                  : undefined,
               )}
               {sidebar &&
                 (sidebar.folders ?? []).length === 0 &&
-                (sidebar.projects ?? []).length === 0 && (
+                (sidebar.projects ?? []).length === 0 &&
+                workspaceProjects.length === 0 && (
                   <div className="sb-empty">No projects registered yet.</div>
                 )}
             </>
+          )}
+
+          {(allowCreateProject || workspaceProjects.length > 0) && (
+            <div className="sb-section" data-testid="session.sidebar.standalone-projects">
+              <div className="sb-section-title">
+                <span>MY PROJECTS</span>
+                {allowCreateProject && (
+                  <button
+                    type="button"
+                    className="sb-icon-btn"
+                    data-testid="session.sidebar.projects.create"
+                    title="New standalone project"
+                    aria-label="New standalone project"
+                    onClick={() => setAddingProject((v) => !v)}
+                  >
+                    +
+                  </button>
+                )}
+              </div>
+              {addingProject && onCreateProject && (
+                <form
+                  className="sb-workspace-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = newProjectName.trim();
+                    if (!trimmed) return;
+                    void onCreateProject(trimmed).then(() => {
+                      setNewProjectName('');
+                      setAddingProject(false);
+                    });
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="sb-workspace-input"
+                    placeholder="Project name"
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                  />
+                  <button type="submit" className="sb-workspace-submit">
+                    Create
+                  </button>
+                </form>
+              )}
+              {workspaceProjects.map((proj) => (
+                <div key={proj.id} className="sb-project" data-testid={`session.sidebar.workspace-project.${proj.id}`}>
+                  <div className="sb-project-row">
+                    <span className="sb-project-name" title={proj.description || proj.name}>
+                      {proj.name}
+                    </span>
+                    {onAddProjectFolder && (
+                      <button
+                        type="button"
+                        className="sb-icon-btn"
+                        title="Add folder"
+                        aria-label="Add folder"
+                        onClick={() =>
+                          setFolderTargetProjectId((cur) => (cur === proj.id ? null : proj.id))
+                        }
+                      >
+                        +
+                      </button>
+                    )}
+                    {onDeleteProject && (
+                      <button
+                        type="button"
+                        className="sb-icon-btn"
+                        title="Delete project"
+                        aria-label="Delete project"
+                        onClick={() => {
+                          if (window.confirm(`Delete project "${proj.name}"?`)) {
+                            void onDeleteProject(proj.id);
+                          }
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {folderTargetProjectId === proj.id && onAddProjectFolder && (
+                    <form
+                      className="sb-workspace-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = newFolderPath.trim();
+                        if (!trimmed) return;
+                        void onAddProjectFolder(proj.id, trimmed).then(() => {
+                          setNewFolderPath('');
+                          setFolderTargetProjectId(null);
+                        });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="sb-workspace-input"
+                        placeholder="/abs/path/to/folder"
+                        value={newFolderPath}
+                        onChange={(e) => setNewFolderPath(e.target.value)}
+                      />
+                      <button type="submit" className="sb-workspace-submit">
+                        Add
+                      </button>
+                    </form>
+                  )}
+                  {(proj.folders ?? []).length > 0 && (
+                    <div className="sb-sessions">
+                      {proj.folders.map((folder) => (
+                        <div key={folder} className="sb-session-row">
+                          <span className="sb-session-name" title={folder}>
+                            📁 {folder.split('/').filter(Boolean).pop() || folder}
+                          </span>
+                          {onRemoveProjectFolder && (
+                            <button
+                              type="button"
+                              className="sb-del-btn"
+                              title="Remove folder from project"
+                              aria-label="Remove folder from project"
+                              onClick={() => void onRemoveProjectFolder(proj.id, folder)}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
         <div className="sb-footer">
           {!chatOnly && (
-            <>
-              <button
-                type="button"
-                className="sb-icon-btn sb-footer-home"
-                title="Open workspace folder"
-                onClick={() => setAddingWorkspace((v) => !v)}
-              >
-                ⌂
-              </button>
-              <button
-                type="button"
-                className="sb-settings-btn"
-                data-testid="session.sidebar.settings"
-                onClick={onOpenSettings}
-              >
-                ⚙ Settings
-              </button>
-            </>
+            <button
+              type="button"
+              className="sb-icon-btn sb-footer-home"
+              title="Open workspace folder"
+              onClick={() => setAddingWorkspace((v) => !v)}
+            >
+              ⌂
+            </button>
+          )}
+          <button
+            type="button"
+            className="sb-settings-btn"
+            data-testid="session.sidebar.settings"
+            onClick={onOpenSettings}
+          >
+            ⚙ Preferences
+          </button>
+          {!chatOnly && onOpenAdminConsole && (
+            <button
+              type="button"
+              className="sb-settings-btn sb-admin-btn"
+              data-testid="session.sidebar.admin"
+              onClick={onOpenAdminConsole}
+            >
+              🛡 Admin Console
+            </button>
           )}
           {showSignOut && (
             <div className="sb-account-bar">

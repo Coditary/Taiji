@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 491,
+  "key_count": 492,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -171,6 +171,7 @@
       "options.tool_expand_sections.none",
       "options.tool_expand_sections.parameters_only",
       "options.tool_expand_sections.response_only",
+      "options.turn_metrics_preset.agent_model_time",
       "options.turn_metrics_preset.compact",
       "options.turn_metrics_preset.dev",
       "options.turn_metrics_preset.off",
@@ -1236,6 +1237,11 @@
       "module": "settings",
       "key": "options.tool_expand_sections.response_only",
       "en": "Response only"
+    },
+    {
+      "module": "settings",
+      "key": "options.turn_metrics_preset.agent_model_time",
+      "en": "Agent - model - time"
     },
     {
       "module": "settings",

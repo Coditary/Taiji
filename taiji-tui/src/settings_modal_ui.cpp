@@ -363,7 +363,7 @@ std::string normalize_metrics(const std::string& preset) {
     if (preset == "verbose") {
         return "dev";
     }
-    if (preset == "compact" || preset == "dev" || preset == "off") {
+    if (preset == "compact" || preset == "agent_model_time" || preset == "dev" || preset == "off") {
         return preset;
     }
     return "dev";
@@ -427,6 +427,10 @@ void SettingsModal::persist_chat_ui_theme(const std::string& theme_id) {
 }
 
 void SettingsModal::open() {
+    open_surface(Surface::Personal);
+}
+
+void SettingsModal::open_surface(Surface surface) {
     open_ = true;
     chat_only_ = false;
     focus_nav_ = true;
@@ -441,8 +445,41 @@ void SettingsModal::open() {
     recording_keybind_ = false;
     recording_keybind_target_.clear();
     inline_error_.clear();
-    category_ = Category::General;
+    surface_ = surface;
+    switch (surface_) {
+        case Surface::Personal:
+            draft_.scope = "user";
+            category_ = Category::Appearance;
+            break;
+        case Surface::Project:
+            draft_.scope = "project";
+            category_ = Category::Model;
+            break;
+        case Surface::Chat:
+            draft_.scope = "chat";
+            category_ = Category::General;
+            break;
+        case Surface::Admin:
+            draft_.scope = "system";
+            category_ = Category::WebUsers;
+            break;
+    }
     reload_from_backend();
+    // Preserve surface-specific scope after reload_from_backend() parses JSON.
+    switch (surface_) {
+        case Surface::Personal:
+            draft_.scope = "user";
+            break;
+        case Surface::Project:
+            draft_.scope = "project";
+            break;
+        case Surface::Chat:
+            draft_.scope = "chat";
+            break;
+        case Surface::Admin:
+            draft_.scope = "system";
+            break;
+    }
     rebuild_rows();
     selected_row_ = first_interactive_row();
     sync_content_scroll();
@@ -451,6 +488,75 @@ void SettingsModal::open() {
     if (on_preview_baseline_) {
         on_preview_baseline_(draft_);
     }
+}
+
+void SettingsModal::set_surface(Surface surface) {
+    if (chat_only_ && (surface == Surface::Project || surface == Surface::Admin)) {
+        return;
+    }
+    surface_ = surface;
+    nav_selected_section_row_ = -1;
+    nav_expanded_category_ = -1;
+    content_scroll_ = 0;
+    switch (surface_) {
+        case Surface::Personal:
+            draft_.scope = "user";
+            if (!category_visible_on_surface(category_)) {
+                category_ = Category::Appearance;
+            }
+            break;
+        case Surface::Project:
+            draft_.scope = "project";
+            if (!category_visible_on_surface(category_)) {
+                category_ = Category::Model;
+            }
+            break;
+        case Surface::Chat:
+            draft_.scope = "chat";
+            if (!category_visible_on_surface(category_)) {
+                category_ = Category::General;
+            }
+            break;
+        case Surface::Admin:
+            draft_.scope = "system";
+            if (!category_visible_on_surface(category_)) {
+                category_ = Category::WebUsers;
+            }
+            break;
+    }
+    rebuild_rows();
+    selected_row_ = first_interactive_row();
+    sync_content_scroll();
+    mark_dirty();
+}
+
+bool SettingsModal::category_visible_on_surface(Category cat) const {
+    switch (surface_) {
+        case Surface::Personal:
+            return cat == Category::Appearance || cat == Category::Audio || cat == Category::Shortcuts;
+        case Surface::Project:
+            return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills;
+        case Surface::Chat:
+            return cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
+                   cat == Category::ToolsSkills;
+        case Surface::Admin:
+            return cat == Category::WebUsers || cat == Category::Audio;
+    }
+    return true;
+}
+
+std::string SettingsModal::surface_title() const {
+    switch (surface_) {
+        case Surface::Personal:
+            return "Personal Preferences";
+        case Surface::Project:
+            return "Project Settings";
+        case Surface::Chat:
+            return "Chat Settings";
+        case Surface::Admin:
+            return "Admin Console";
+    }
+    return "Settings";
 }
 
 void SettingsModal::close(bool applied) {
@@ -1189,7 +1295,7 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             metrics.label = "Turn metrics";
             metrics.kind = Row::Kind::EnumCycle;
             metrics.enum_key = "turn_metrics_preset";
-            metrics.enum_values = {"off", "compact", "dev"};
+            metrics.enum_values = {"off", "compact", "agent_model_time", "dev"};
             rows.push_back(metrics);
             Row turn_actions;
             turn_actions.label = "Turn actions";
@@ -3541,6 +3647,9 @@ std::vector<SettingsModal::NavItem> SettingsModal::build_nav_items() const {
 
     for (int i = 0; i < category_count(); ++i) {
         const Category cat = static_cast<Category>(i);
+        if (!category_visible_on_surface(cat)) {
+            continue;
+        }
         NavItem cat_item;
         cat_item.is_category = true;
         cat_item.category = cat;
@@ -3620,14 +3729,12 @@ bool SettingsModal::hit_nav_item(tuinator::Point local, NavItem& out) const {
 }
 
 bool SettingsModal::hit_scope_toggle(tuinator::Point local) const {
-    if (chat_only_) {
-        return false;
-    }
-    const PanelRect panel = panel_rect();
-    if (local.y != panel.y) {
-        return false;
-    }
-    return local.x >= panel.x + panel.w - 22 && local.x < panel.x + panel.w - 1;
+    Surface target = Surface::Personal;
+    return hit_surface_tab(local, target);
+}
+
+bool SettingsModal::hit_surface_tab(tuinator::Point /*local*/, Surface& /*out*/) const {
+    return false;
 }
 
 void SettingsModal::paint(tuinator::PaintContext& ctx) const {
@@ -3651,30 +3758,8 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
         title_style.foreground_rgb = pal.text_primary;
         title_style.background_rgb = pal.bg_panel;
         title_style.bold = !any_child_overlay_open();
-        const std::string settings_title = ui_tr("common", "app.settings_title");
-        clipped.draw_text({2, 0}, " " + (settings_title.empty() ? "Settings" : settings_title) + " ", title_style);
-        if (!chat_only_) {
-            const std::string scope_word = draft_.scope == "project" ? ui_tr("settings", "scope.project")
-                                                                     : ui_tr("settings", "scope.chat");
-            const std::string scope_fallback = draft_.scope == "project" ? "Project" : "Chat";
-            const std::string word = scope_word.empty() ? scope_fallback : scope_word;
-            const std::string scope_text = " Scope: ‹ " + word + " › ";
-            const int scope_w = tuinator::text_display_width(scope_text);
-            const int sx = std::max(2, panel.w - scope_w - 2);
-            tuinator::Style scope_lbl;
-            scope_lbl.foreground_rgb = pal.text_muted;
-            scope_lbl.background_rgb = pal.bg_panel;
-            tuinator::Style scope_val;
-            scope_val.foreground_rgb = pal.text_primary;
-            scope_val.background_rgb = pal.bg_panel;
-            tuinator::Style scope_chev;
-            scope_chev.foreground_rgb = pal.accent_primary;
-            scope_chev.background_rgb = pal.bg_panel;
-            clipped.draw_text({sx, 0}, " Scope: ", scope_lbl);
-            clipped.draw_text({sx + 8, 0}, "‹ ", scope_chev);
-            clipped.draw_text({sx + 10, 0}, word, scope_val);
-            clipped.draw_text({sx + 10 + tuinator::text_display_width(word), 0}, " › ", scope_chev);
-        }
+        const std::string title_label = surface_title();
+        clipped.draw_text({2, 0}, " " + title_label + " ", title_style);
 
         const int nav_w = nav_width();
         const int content_x = nav_w + 2;
@@ -4437,9 +4522,10 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 close(true);
                 return true;
             }
-            if (hit_scope_toggle(local) && mouse->action == tuinator::MouseAction::Release &&
+            Surface clicked_surface = surface_;
+            if (hit_surface_tab(local, clicked_surface) && mouse->action == tuinator::MouseAction::Release &&
                 mouse->button == tuinator::MouseButton::Left) {
-                toggle_scope();
+                set_surface(clicked_surface);
                 return true;
             }
             if (hit_look_preview_toggle(local) && mouse->action == tuinator::MouseAction::Release &&

@@ -1,13 +1,22 @@
-import type { AuthMeResponse } from '../types/protocol';
+import type { AuthMeResponse, EffectivePolicy } from '../types/protocol';
 
 export const USER_WORKSPACE_ALIAS = 'user:chats';
 
 export function isAdminAuth(auth: AuthMeResponse | null | undefined): boolean {
-  return !!auth?.authenticated && auth.role === 'admin';
+  return !!auth?.authenticated && (auth.is_admin === true || auth.role === 'admin');
 }
 
 export function isChatOnlyAuth(auth: AuthMeResponse | null | undefined): boolean {
-  return !!auth?.authenticated && auth.role === 'user';
+  return !!auth?.authenticated && !isAdminAuth(auth);
+}
+
+export function getEffectivePolicy(auth: AuthMeResponse | null | undefined): EffectivePolicy | undefined {
+  return auth?.effective_policy;
+}
+
+export function canCreateProjects(auth: AuthMeResponse | null | undefined): boolean {
+  if (isAdminAuth(auth)) return true;
+  return !!auth?.effective_policy?.capabilities?.projects?.create;
 }
 
 export function canSignOut(auth: AuthMeResponse | null | undefined): boolean {

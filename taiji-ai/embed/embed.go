@@ -1351,6 +1351,87 @@ func openedFolderConfig(abs string) (*taijicfg.Config, error) {
 	return taijicfg.LoadAt(abs, taijicfg.LoadOptions{Local: true})
 }
 
+//export taiji_project_create
+func taiji_project_create(handle C.uint64_t, projectName *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	name := strings.TrimSpace(C.GoString(projectName))
+	if name == "" {
+		if errorOut != nil {
+			*errorOut = C.CString("project name is required")
+		}
+		return 0
+	}
+	slug := strings.ToLower(name)
+	var b strings.Builder
+	for _, r := range slug {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	safe := strings.Trim(b.String(), "-_")
+	if safe == "" {
+		safe = "project"
+	}
+	baseDir := taijicfg.GlobalConfigDir()
+	if baseDir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			baseDir = filepath.Join(home, ".config", "taiji")
+		} else {
+			if errorOut != nil {
+				*errorOut = C.CString("cannot determine config directory")
+			}
+			return 0
+		}
+	}
+	projDir := filepath.Join(baseDir, "notebooks", safe)
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	store := taijicfg.NewWorkspaceProjectStore(taijicfg.DefaultWorkspaceProjectsPath(baseDir))
+	_, _ = store.Create(taijicfg.WorkspaceProject{
+		Name:    name,
+		OwnerID: "local",
+	})
+	_ = taijicfg.RegisterProjectNamed(projDir, name, false)
+	if err := h.reloadRuntime(context.Background(), projDir); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	sess, _, err := resolveEmbedSession(projDir, h.workDir)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	h.setSession(sess)
+	if sess == nil {
+		if _, err := h.ensureSession(); err != nil {
+			if errorOut != nil {
+				*errorOut = C.CString(err.Error())
+			}
+			return 0
+		}
+	}
+	return 1
+}
+
 //export taiji_workspace_open
 func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.char) C.int {
 	handlesMu.Lock()

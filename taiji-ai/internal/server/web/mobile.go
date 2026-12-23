@@ -141,7 +141,9 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleDownloadAPK(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	p := principalFromContext(r.Context())
+	if !p.Authenticated {
+		writeJSON(w, http.StatusUnauthorized, APIError{Error: "authentication required", Code: "unauthorized"})
 		return
 	}
 	apkPath := s.ResolveAPKPath()
@@ -167,9 +169,16 @@ func (s *Server) handleDownloadAPK(w http.ResponseWriter, r *http.Request) {
 		host = s.opts.Addr
 	}
 
+	var token string
+	if p.IsAdmin() {
+		token = s.devices.IssueToken()
+	} else {
+		token = s.devices.IssueTokenForUser(p.UserID, p.Username, p.Role)
+	}
+
 	boot := APKBootstrap{
 		ServerURL:  fmt.Sprintf("%s://%s", scheme, host),
-		Token:      s.devices.IssueToken(),
+		Token:      token,
 		ServerID:   s.devices.ServerID(),
 		ServerName: s.serverName(),
 	}

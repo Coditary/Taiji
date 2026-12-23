@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Taiji</string>
+    <string name="offline_title">Nicht verbunden</string>
+    <string name="offline_subtitle">Scanne den QR-Code aus `taiji web --lan`, um dich direkt zu verbinden.</string>
+    <string name="btn_scan_qr">QR-Code scannen</string>
+    <string name="btn_retry">Erneut verbinden</string>
+    <string name="scanner_title">Taiji QR-Code scannen</string>
+    <string name="scanner_hint">Halte die Kamera auf den QR-Code im Terminal (`taiji web --lan`).</string>
+    <string name="scanner_torch">Licht</string>
+    <string name="scanner_close">Schließen</string>
+</resources>

@@ -19,6 +19,7 @@ import (
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/question"
+	"github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
 )
@@ -52,6 +53,9 @@ type Server struct {
 	runner     *Runner
 	devices    *deviceStore
 	users      *userStore
+	groups     *groupStore
+	userPrefs  *userPrefsStore
+	projects   *config.WorkspaceProjectStore
 	sessMu     sync.Mutex
 	pairFails  map[string]int
 	loginFails map[string]int
@@ -74,6 +78,9 @@ func NewServer(rt *runtime.Runtime, opts Options) *Server {
 		runner:     &Runner{hub: hub, rt: rt},
 		devices:    newDeviceStore(opts.StatePath),
 		users:      newUserStore(opts.UsersPath),
+		groups:     newGroupStore(defaultGroupsPath(opts.UsersPath)),
+		userPrefs:  newUserPrefsStore(defaultUserPrefsPath(opts.UsersPath)),
+		projects:   config.NewWorkspaceProjectStore(defaultWorkspaceProjectsPath(opts.UsersPath)),
 		pairFails:  map[string]int{},
 		loginFails: map[string]int{},
 	}
@@ -112,6 +119,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/admin/users/{userId}/approve", s.handleAdminUsersApprove)
 	s.mux.HandleFunc("PATCH /api/v1/admin/users/{userId}", s.handleAdminUsersUpdate)
 	s.mux.HandleFunc("DELETE /api/v1/admin/users/{userId}", s.handleAdminUsersDelete)
+	s.mux.HandleFunc("GET /api/v1/admin/groups", s.handleAdminGroupsList)
+	s.mux.HandleFunc("POST /api/v1/admin/groups", s.handleAdminGroupsCreate)
+	s.mux.HandleFunc("PATCH /api/v1/admin/groups/{groupId}", s.handleAdminGroupsUpdate)
+	s.mux.HandleFunc("DELETE /api/v1/admin/groups/{groupId}", s.handleAdminGroupsDelete)
 	s.mux.HandleFunc("PATCH /api/v1/admin/settings", s.handleAdminSettingsUpdate)
 	s.mux.HandleFunc("POST /api/v1/admin/paired-devices/revoke", s.handleAdminRevokePaired)
 	s.mux.HandleFunc("POST /api/v1/pair", s.handlePair)
@@ -121,6 +132,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sidebar", s.handleSidebar)
 	s.mux.HandleFunc("POST /api/v1/workspaces/open", s.handleWorkspaceOpen)
 	s.mux.HandleFunc("POST /api/v1/workspaces/remove", s.handleWorkspaceRemove)
+	s.mux.HandleFunc("GET /api/v1/projects", s.handleWorkspaceProjectsList)
+	s.mux.HandleFunc("POST /api/v1/projects", s.handleWorkspaceProjectsCreate)
+	s.mux.HandleFunc("GET /api/v1/projects/{projectId}", s.handleWorkspaceProjectsGet)
+	s.mux.HandleFunc("PATCH /api/v1/projects/{projectId}", s.handleWorkspaceProjectsUpdate)
+	s.mux.HandleFunc("DELETE /api/v1/projects/{projectId}", s.handleWorkspaceProjectsDelete)
+	s.mux.HandleFunc("POST /api/v1/projects/{projectId}/folders", s.handleWorkspaceProjectsAddFolder)
+	s.mux.HandleFunc("DELETE /api/v1/projects/{projectId}/folders", s.handleWorkspaceProjectsRemoveFolder)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
 	s.mux.HandleFunc("GET /api/v1/sessions/{sessionId}", s.handleGetSession)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{sessionId}", s.handleDeleteSession)
@@ -133,6 +151,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sessions/{sessionId}/agents/{agentId}/transcript", s.handleAgentTranscript)
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleSettingsGet)
 	s.mux.HandleFunc("POST /api/v1/settings", s.handleSettingsPost)
+	s.mux.HandleFunc("GET /api/v1/settings/personal", s.handlePersonalSettingsGet)
+	s.mux.HandleFunc("PATCH /api/v1/settings/personal", s.handlePersonalSettingsPatch)
 	s.mux.HandleFunc("GET /api/v1/providers/{providerId}/models", s.handleProviderModels)
 	s.mux.HandleFunc("GET /api/v1/ws", s.handleWS)
 	s.mux.HandleFunc("GET /pair", s.handlePairLanding)
@@ -332,7 +352,9 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	p := principalFromContext(r.Context())
+	if !p.IsAdmin() && !p.Policy.Capabilities.Projects.Create {
+		writeJSON(w, http.StatusForbidden, APIError{Error: "project creation not allowed by your group policy", Code: "forbidden"})
 		return
 	}
 	var body OpenWorkspaceRequest
@@ -352,6 +374,10 @@ func (s *Server) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.isInsideUsersWorkspace(abs) {
 		writeJSON(w, http.StatusForbidden, APIError{Error: "cannot open user chat storage as workspace", Code: "forbidden"})
+		return
+	}
+	if !p.IsAdmin() && !IsFolderAllowed(abs, p.Policy.Resources.Folders) {
+		writeJSON(w, http.StatusForbidden, APIError{Error: "folder not allowed by your group policy", Code: "forbidden"})
 		return
 	}
 	if err := taijicfg.RegisterProject(abs, body.Local); err != nil {
@@ -458,7 +484,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
 		return
 	}
-	runID, err := s.runner.StartChatForOwner(r.Context(), p.OwnerKey(), diskRoot, sessionID, body.Goal, body.Provider, body.Think, p.IsChatOnlyUser())
+	runID, err := s.runner.StartChatForOwnerWithPolicy(r.Context(), p.OwnerKey(), diskRoot, sessionID, body.Goal, body.Provider, body.Think, p.IsChatOnlyUser(), p.Policy)
 	if errors.Is(err, ErrRunAlreadyActive) {
 		writeJSON(w, http.StatusConflict, APIError{Error: err.Error(), Code: "conflict"})
 		return
@@ -641,7 +667,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				Think    string `json:"think"`
 			}
 			if json.Unmarshal(msg.Payload, &chat) == nil && client.sessionID != "" {
-				_, _ = s.runner.StartChatForOwner(ctx, p.OwnerKey(), client.projectRoot, client.sessionID, chat.Goal, chat.Provider, chat.Think, p.IsChatOnlyUser())
+				_, _ = s.runner.StartChatForOwnerWithPolicy(ctx, p.OwnerKey(), client.projectRoot, client.sessionID, chat.Goal, chat.Provider, chat.Think, p.IsChatOnlyUser(), p.Policy)
 			}
 		case "cancel":
 			if client.sessionID != "" {

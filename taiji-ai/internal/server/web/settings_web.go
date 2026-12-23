@@ -2,6 +2,9 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -21,7 +24,8 @@ type PermissionRule = settings.PermissionRule
 
 // WebSettings is the settings modal payload for the web UI.
 type WebSettings struct {
-	Scope string `json:"scope"`
+	Scope           string           `json:"scope"`
+	EffectivePolicy *EffectivePolicy `json:"effective_policy,omitempty"`
 
 	SessionName string                    `json:"session_name"`
 	TemplateID  string                    `json:"template_id"`
@@ -75,10 +79,11 @@ type WebSettings struct {
 	STTCaptureDevice string   `json:"stt_capture_device"`
 	STTSampleRate    int      `json:"stt_sample_rate"`
 
-	KeybindingStyle    string `json:"keybinding_style"`
-	VimEscapeSequence  string `json:"vim_escape_sequence"`
-	LeaderKey          string `json:"leader_key"`
-	KeyOpenThemePicker string `json:"key_open_theme_picker"`
+	KeybindingStyle           string `json:"keybinding_style"`
+	VimEscapeSequence         string `json:"vim_escape_sequence"`
+	LeaderKey                 string `json:"leader_key"`
+	KeyOpenThemePicker        string `json:"key_open_theme_picker"`
+	AllowProjectThemeOverride bool   `json:"allow_project_theme_override"`
 
 	settings.Appearance
 }
@@ -126,10 +131,11 @@ type ApplyWebSettingsRequest struct {
 	STTCaptureDevice string  `json:"stt_capture_device"`
 	STTSampleRate    int     `json:"stt_sample_rate"`
 
-	KeybindingStyle    string `json:"keybinding_style"`
-	VimEscapeSequence  string `json:"vim_escape_sequence"`
-	LeaderKey          string `json:"leader_key"`
-	KeyOpenThemePicker string `json:"key_open_theme_picker"`
+	KeybindingStyle           string `json:"keybinding_style"`
+	VimEscapeSequence         string `json:"vim_escape_sequence"`
+	LeaderKey                 string `json:"leader_key"`
+	KeyOpenThemePicker        string `json:"key_open_theme_picker"`
+	AllowProjectThemeOverride *bool  `json:"allow_project_theme_override"`
 
 	settings.Appearance
 }
@@ -614,7 +620,11 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if p.IsChatOnlyUser() {
-		out, err := buildChatOnlyWebSettings(s.rt, diskRoot, sessionID)
+		var prefs UserPreferences
+		if s.userPrefs != nil {
+			prefs, _ = s.userPrefs.Get(p.UserID)
+		}
+		out, err := buildChatOnlyWebSettings(s.rt, diskRoot, sessionID, scope, p.Policy, prefs)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
 			return
@@ -628,24 +638,134 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
 		return
 	}
+	pol := p.Policy
+	out.EffectivePolicy = &pol
+	if p.UserID != "" && s.userPrefs != nil && scope == "user" {
+		if prefs, ok := s.userPrefs.Get(p.UserID); ok {
+			mergePersonalPrefsIntoWebSettings(&out, prefs)
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handlePersonalSettingsGet(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	out := emptyWebSettings("user")
+	if s.rt != nil && s.rt.Config != nil {
+		out.Appearance = settings.FillAppearance(s.rt.Config.UI)
+		out.Appearance.AutoCompactContextPct = 0
+		out.KeybindingStyle = s.rt.Config.UI.KeybindingStyleOrDefault()
+		out.VimEscapeSequence = s.rt.Config.UI.VimEscapeSequenceOrDefault()
+		out.LeaderKey = s.rt.Config.UI.LeaderKeyOrDefault()
+		out.KeyOpenThemePicker = s.rt.Config.UI.KeybindingsOrDefault().OpenThemePicker
+		stt := s.rt.Config.ResolvedSTT()
+		out.STTEnabled = stt.EnabledOrDefault()
+		out.STTLanguage = stt.Language
+		out.STTTrimSilence = stt.TrimSilenceOrDefault()
+		out.STTSilenceLevel = stt.SilenceLevel
+	}
+	if p.UserID != "" && s.userPrefs != nil {
+		if prefs, ok := s.userPrefs.Get(p.UserID); ok {
+			mergePersonalPrefsIntoWebSettings(&out, prefs)
+		}
+	}
+	pol := p.Policy
+	out.EffectivePolicy = &pol
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handlePersonalSettingsPatch(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid body", Code: "bad_request"})
+		return
+	}
+	_ = r.Body.Close()
+
+	var rawKeys map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &rawKeys); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid json", Code: "bad_request"})
+		return
+	}
+	var body ApplyWebSettingsRequest
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid json", Code: "bad_request"})
+		return
+	}
+	body.Scope = "user"
+	if !p.IsAdmin() {
+		if err := validateNonAdminSettingsUpdate(body, rawKeys, p.Policy); err != nil {
+			var forbidden policyForbiddenError
+			if errors.As(err, &forbidden) {
+				writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+			return
+		}
+	}
+	userKey := strings.TrimSpace(p.UserID)
+	if userKey == "" {
+		userKey = "admin"
+	}
+	existing, _ := s.userPrefs.Get(userKey)
+	next := buildUserPrefsFromRawJSON(existing, rawBody)
+	if err := s.userPrefs.Set(userKey, next); err != nil {
+		writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
+		return
+	}
+	writeJSON(w, http.StatusOK, OKResponse{OK: true})
 }
 
 func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	var body ApplyWebSettingsRequest
-	if !decodeJSON(w, r, &body) {
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid body", Code: "bad_request"})
 		return
 	}
+	_ = r.Body.Close()
+
+	var rawKeys map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &rawKeys); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid json", Code: "bad_request"})
+		return
+	}
+	var body ApplyWebSettingsRequest
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid json", Code: "bad_request"})
+		return
+	}
+
 	diskRoot, _, err := s.resolveWorkspaceRoot(p, body.ProjectRoot, false)
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
 		return
 	}
 	body.ProjectRoot = diskRoot
+
 	if p.IsChatOnlyUser() {
-		if err := applyChatOnlyWebSettings(s.rt, s.hub, p.OwnerKey(), body); err != nil {
+		if err := validateNonAdminSettingsUpdate(body, rawKeys, p.Policy); err != nil {
+			var forbidden policyForbiddenError
+			if errors.As(err, &forbidden) {
+				writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
+				return
+			}
 			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+			return
+		}
+		if err := applyNonAdminWebSettings(s.rt, s.hub, s.userPrefs, p, body, rawKeys, rawBody); err != nil {
+			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, OKResponse{OK: true})
+		return
+	}
+	if strings.TrimSpace(body.Scope) == "user" && p.UserID != "" && s.userPrefs != nil {
+		existing, _ := s.userPrefs.Get(p.UserID)
+		if err := s.userPrefs.Set(p.UserID, buildUserPrefsFromRawJSON(existing, rawBody)); err != nil {
+			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
 			return
 		}
 		writeJSON(w, http.StatusOK, OKResponse{OK: true})
@@ -658,16 +778,49 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, OKResponse{OK: true})
 }
 
-func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID string) (WebSettings, error) {
-	out := emptyWebSettings("chat")
+func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID, scope string, policy EffectivePolicy, prefs UserPreferences) (WebSettings, error) {
+	if strings.TrimSpace(scope) != "user" {
+		scope = "chat"
+	}
+	out := emptyWebSettings(scope)
+	pol := policy
+	out.EffectivePolicy = &pol
 	if rt == nil || rt.Config == nil {
+		mergePersonalPrefsIntoWebSettings(&out, prefs)
 		return out, nil
 	}
 	cfg := rt.Config
+
+	// Filter providers according to group allowlist (empty = read-only current provider).
+	allProviders := make([]string, 0, len(cfg.Providers))
 	for id := range cfg.Providers {
-		out.ProviderOptions = append(out.ProviderOptions, id)
+		if len(policy.SettingsPolicy.ProviderAllow) == 0 || matchesAllowlist(policy.SettingsPolicy.ProviderAllow, id) {
+			allProviders = append(allProviders, id)
+		}
 	}
-	sort.Strings(out.ProviderOptions)
+	sort.Strings(allProviders)
+	out.ProviderOptions = allProviders
+
+	// Filter templates according to group allowlist.
+	if len(policy.SettingsPolicy.TemplateAllow) > 0 {
+		for _, t := range session.ListChatTemplates(diskRoot) {
+			if containsFold(policy.SettingsPolicy.TemplateAllow, t.ID) {
+				out.Templates = append(out.Templates, t)
+			}
+		}
+	}
+
+	// Host audio hardware & raw permissions are NEVER exposed to non-admins.
+	out.STTDriver = ""
+	out.STTModel = ""
+	out.STTCaptureDevice = ""
+	out.STTDriverOptions = []string{}
+	out.Permissions = []PermissionRule{}
+
+	// Narrow-only resource lists filtered to group allowed resources.
+	out.MCPAvailable = subtractStrings(policy.Resources.MCPServers.Allow, policy.Resources.MCPServers.Deny)
+	out.SkillsAvailable = append([]string{}, policy.Resources.SkillsAllow...)
+	out.BuiltinToolsAvailable = unionStrings(policy.Resources.BuiltinTools.Allow, policy.Resources.BuiltinTools.Ask)
 
 	sess, err := session.Load(diskRoot, sessionID)
 	if err != nil {
@@ -675,6 +828,7 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID string) (
 	}
 	st := sess.State.Settings
 	out.SessionName = strings.TrimSpace(sess.State.Name)
+	out.TemplateID = strings.TrimSpace(st.TemplateID)
 	out.Provider = sess.ResolveProviderID(cfg)
 	if out.Provider == "" {
 		out.Provider = strings.TrimSpace(cfg.DefaultProvider)
@@ -692,51 +846,182 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID string) (
 		out.ThinkingLevels = []string{}
 	}
 	if models, err := listProviderModelOptions(context.Background(), cfg, out.Provider); err == nil && len(models) > 0 {
-		out.ModelOptions = models
 		for _, m := range models {
+			if len(policy.SettingsPolicy.ModelAllow) > 0 && !matchesAllowlist(policy.SettingsPolicy.ModelAllow, m.ID) && !matchesAllowlist(policy.SettingsPolicy.ModelAllow, m.Name) {
+				continue
+			}
+			out.ModelOptions = append(out.ModelOptions, m)
 			out.ProviderModels = append(out.ProviderModels, m.ID)
 		}
 	}
 	ui := sess.UISettingsForDisplay(cfg)
 	out.Appearance = settings.FillAppearance(ui)
+	if st.AutoCompactContextPct != nil {
+		out.Appearance.AutoCompactContextPct = *st.AutoCompactContextPct
+	} else {
+		out.Appearance.AutoCompactContextPct = 0
+	}
+	if st.MaxSteps != nil {
+		out.MaxSteps = *st.MaxSteps
+	}
+	if st.Temperature != nil {
+		out.Temperature = *st.Temperature
+		out.TemperatureSet = true
+	}
+	if st.MaxTokens != nil {
+		out.MaxTokens = *st.MaxTokens
+		out.MaxTokensSet = true
+	}
+	if st.ContextWindow != nil {
+		out.ContextWindow = *st.ContextWindow
+		out.ContextWindowSet = true
+	}
+	if st.DecisionsEnabled != nil {
+		out.DecisionsEnabled = *st.DecisionsEnabled
+	}
+	if st.MemoryEnabled != nil {
+		out.MemoryEnabled = *st.MemoryEnabled
+	}
+	out.CouncilEnabled = st.CouncilEnabled
+	out.CouncilActors = append([]string{}, st.CouncilActors...)
+	out.SystemPromptExtra = st.SystemPromptExtra
+	out.MCPEnabled = append([]string{}, st.MCPServers...)
+	out.SkillsAllow = append([]string{}, st.SkillsAllow...)
+	out.SkillsDeny = append([]string{}, st.SkillsDeny...)
+	out.BuiltinToolsAllow = append([]string{}, st.BuiltinToolsAllow...)
+	out.BuiltinToolsDeny = append([]string{}, st.BuiltinToolsDeny...)
+
+	out.KeybindingStyle = cfg.UI.KeybindingStyleOrDefault()
+	out.VimEscapeSequence = cfg.UI.VimEscapeSequenceOrDefault()
+	out.LeaderKey = cfg.UI.LeaderKeyOrDefault()
+	out.KeyOpenThemePicker = cfg.UI.KeybindingsOrDefault().OpenThemePicker
+
+	stt := cfg.ResolvedSTT()
+	out.STTEnabled = stt.EnabledOrDefault()
+	out.STTLanguage = stt.Language
+	out.STTQuality = stt.Quality
+	out.STTTrimSilence = stt.TrimSilenceOrDefault()
+	out.STTSilenceLevel = stt.SilenceLevel
+	out.STTSampleRate = stt.SampleRate
+
+	// Overlay this user's personal Tier 1 preferences on top.
+	mergePersonalPrefsIntoWebSettings(&out, prefs)
 	return out, nil
 }
 
-func applyChatOnlyWebSettings(rt *runtime.Runtime, hub *Hub, ownerKey string, req ApplyWebSettingsRequest) error {
-	if strings.TrimSpace(req.Scope) == "project" {
-		return errInvalidRole
+func applyNonAdminWebSettings(rt *runtime.Runtime, hub *Hub, prefsStore *userPrefsStore, p Principal, req ApplyWebSettingsRequest, rawKeys map[string]json.RawMessage, rawBody []byte) error {
+	// Always store Tier 1 personal UX settings via pointer patch (never zeroes untouched fields
+	// and never mutates global host config).
+	if prefsStore != nil && strings.TrimSpace(p.UserID) != "" {
+		existing, _ := prefsStore.Get(p.UserID)
+		next := buildUserPrefsFromRawJSON(existing, rawBody)
+		if err := prefsStore.Set(p.UserID, next); err != nil {
+			return err
+		}
 	}
+
+	if strings.TrimSpace(req.Scope) == "user" || strings.TrimSpace(req.SessionID) == "" {
+		return nil
+	}
+
 	sess, err := session.Load(req.ProjectRoot, req.SessionID)
 	if err != nil {
 		return err
 	}
+	st := &sess.State.Settings
+	hasKey := func(k string) bool {
+		_, ok := rawKeys[k]
+		return ok
+	}
+
 	if name := strings.TrimSpace(req.SessionName); name != "" && name != strings.TrimSpace(sess.State.Name) {
 		_ = sess.SetName(name, true)
 	}
-	if prov := strings.TrimSpace(req.Provider); prov != "" {
-		if rt == nil || rt.Config == nil {
-			return nil
-		}
-		if _, ok := rt.Config.Providers[prov]; ok {
-			sess.State.Provider = prov
+	if hasKey("template_id") {
+		st.TemplateID = strings.TrimSpace(req.TemplateID)
+	}
+	if hasKey("provider") && strings.TrimSpace(req.Provider) != "" && rt != nil && rt.Config != nil {
+		if _, ok := rt.Config.Providers[strings.TrimSpace(req.Provider)]; ok {
+			sess.State.Provider = strings.TrimSpace(req.Provider)
+			st.Provider = strings.TrimSpace(req.Provider)
 		}
 	}
-	if model := strings.TrimSpace(req.Model); model != "" {
-		sess.State.Settings.Model = model
+	if hasKey("model") && strings.TrimSpace(req.Model) != "" {
+		st.Model = strings.TrimSpace(req.Model)
+	}
+	if hasKey("temperature") && req.TemperatureSet {
+		v := req.Temperature
+		st.Temperature = &v
+	}
+	if hasKey("max_tokens") && req.MaxTokensSet {
+		v := req.MaxTokens
+		st.MaxTokens = &v
+	}
+	if hasKey("context_window") && req.ContextWindowSet && req.ContextWindow > 0 {
+		v := req.ContextWindow
+		st.ContextWindow = &v
+	}
+	if hasKey("auto_compact_context_pct") {
+		v := req.AutoCompactContextPct
+		st.AutoCompactContextPct = &v
+	}
+	if hasKey("max_steps") && req.MaxSteps > 0 {
+		v := req.MaxSteps
+		st.MaxSteps = &v
+	}
+	if hasKey("memory_enabled") && req.MemoryEnabled != nil {
+		v := *req.MemoryEnabled
+		st.MemoryEnabled = &v
+	}
+	if hasKey("decisions_enabled") && req.DecisionsEnabled != nil {
+		v := *req.DecisionsEnabled
+		st.DecisionsEnabled = &v
+	}
+	if hasKey("council_enabled") && req.CouncilEnabled != nil {
+		st.CouncilEnabled = *req.CouncilEnabled
+	}
+	if hasKey("council_actors") && req.CouncilActors != nil {
+		st.CouncilActors = append([]string{}, req.CouncilActors...)
+	}
+	if hasKey("system_prompt_extra") {
+		st.SystemPromptExtra = req.SystemPromptExtra
+	}
+	if hasKey("mcp_enabled") && req.MCPEnabled != nil {
+		st.MCPServers = settings.NormalizeStringList(req.MCPEnabled)
+	}
+	if hasKey("builtin_tools_allow") && req.BuiltinToolsAllow != nil {
+		st.BuiltinToolsAllow = settings.NormalizeStringList(req.BuiltinToolsAllow)
+	}
+	if hasKey("builtin_tools_deny") && req.BuiltinToolsDeny != nil {
+		st.BuiltinToolsDeny = settings.NormalizeStringList(req.BuiltinToolsDeny)
+	}
+	if hasKey("skills_allow") && req.SkillsAllow != nil {
+		st.SkillsAllow = settings.NormalizeStringList(req.SkillsAllow)
+	}
+	if hasKey("skills_deny") && req.SkillsDeny != nil {
+		st.SkillsDeny = settings.NormalizeStringList(req.SkillsDeny)
+	}
+	if sp := strings.TrimSpace(req.StreamPacing); sp != "" {
+		st.StreamPacing = sp
+	}
+	if req.ThoughtMaxChars > 0 {
+		v := req.ThoughtMaxChars
+		st.ThoughtMaxChars = &v
 	}
 	cot := strings.TrimSpace(req.ChainOfThought)
-	if cot == "" {
+	if cot == "" && hasKey("thinking_level") {
 		cot = strings.TrimSpace(req.ThinkingLevel)
 	}
 	if cot != "" {
-		sess.State.Settings.ChainOfThought = cot
+		st.ChainOfThought = cot
 	}
+
 	if err := sess.Save(); err != nil {
 		return err
 	}
 	if hub != nil {
-		hub.BroadcastForOwner(ownerKey, req.SessionID, "sidebar_updated", map[string]any{})
-		hub.BroadcastContextUpdatedForOwner(ownerKey, req.SessionID)
+		hub.BroadcastForOwner(p.OwnerKey(), req.SessionID, "sidebar_updated", map[string]any{})
+		hub.BroadcastContextUpdatedForOwner(p.OwnerKey(), req.SessionID)
 	}
 	return nil
 }

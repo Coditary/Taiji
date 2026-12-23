@@ -8,6 +8,7 @@ import type {
   ProviderModelOption,
   QuestionRequest,
   ServerWsMessage,
+  WorkspaceProject,
 } from './types/protocol';
 import { api, consumePairingCode } from './lib/api';
 import { isAdminAuth, isChatOnlyAuth } from './lib/auth';
@@ -15,11 +16,14 @@ import { TaijiWsClient, type ConnectionState } from './lib/ws';
 import { LoginScreen } from './components/LoginScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatFeed } from './components/ChatFeed';
+import { ChatHeader } from './components/ChatHeader';
 import { ApprovalCard } from './components/ApprovalCard';
 import { ContextPanel } from './components/ContextPanel';
 import { StatusFooter } from './components/StatusFooter';
 import { AccountModal } from './components/AccountModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ChatInspectorDrawer } from './components/ChatInspectorDrawer';
+import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { AgentTranscriptModal } from './components/AgentTranscriptModal';
 import { buildModelPickerItems, findCurrentModelIndex } from './lib/modelPicker';
 import type { ContextPanelSnapshot } from './types/protocol';
@@ -69,6 +73,7 @@ export function App() {
   const [authEpoch, setAuthEpoch] = useState(0);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sidebar, setSidebar] = useState<ProjectsSidebar | null>(null);
+  const [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>([]);
   const [activeProject, setActiveProject] = useState('');
   const [activeSession, setActiveSession] = useState('');
   const [sessionName, setSessionName] = useState('');
@@ -81,6 +86,9 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [projectSettingsRoot, setProjectSettingsRoot] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [modelPickerProvider, setModelPickerProvider] = useState('');
   const [modelPickerModels, setModelPickerModels] = useState<ProviderModelOption[]>([]);
@@ -122,6 +130,10 @@ export function App() {
     try {
       const sb = await api.sidebar(proj, sess);
       setSidebar(sb);
+      api
+        .listProjects()
+        .then((res) => setWorkspaceProjects(res.projects ?? []))
+        .catch(() => {});
       return sb;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -715,6 +727,9 @@ export function App() {
 
   const handleDeleteSession = useCallback(
     async (projectRoot: string, sessionId: string) => {
+      if (!window.confirm('Delete this chat?')) {
+        return;
+      }
       try {
         await api.deleteSession(projectRoot, sessionId);
         const sb = await refreshSidebar();
@@ -947,6 +962,7 @@ export function App() {
     <div className="app-shell" data-testid="app.shell">
       <Sidebar
         sidebar={sidebar}
+        workspaceProjects={workspaceProjects}
         auth={auth}
         activeProject={activeProject}
         activeSession={activeSession}
@@ -959,6 +975,30 @@ export function App() {
         onDeleteSession={handleDeleteSession}
         onOpenWorkspace={handleOpenWorkspace}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenProjectSettings={
+          isAdmin ? (root) => setProjectSettingsRoot(root) : undefined
+        }
+        onCreateProject={async (name) => {
+          await api.createProject({ name });
+          const res = await api.listProjects();
+          setWorkspaceProjects(res.projects ?? []);
+        }}
+        onDeleteProject={async (projectId) => {
+          await api.deleteProject(projectId);
+          const res = await api.listProjects();
+          setWorkspaceProjects(res.projects ?? []);
+        }}
+        onAddProjectFolder={async (projectId, folderPath) => {
+          await api.addProjectFolder(projectId, folderPath);
+          const res = await api.listProjects();
+          setWorkspaceProjects(res.projects ?? []);
+        }}
+        onRemoveProjectFolder={async (projectId, folderPath) => {
+          await api.removeProjectFolder(projectId, folderPath);
+          const res = await api.listProjects();
+          setWorkspaceProjects(res.projects ?? []);
+        }}
+        onOpenAdminConsole={isAdmin ? () => setAdminOpen(true) : undefined}
         onOpenAccount={() => setAccountOpen(true)}
         onLogout={() => void handleLogout()}
         onSessionMenu={(event, projectRoot, sessionId) => {
@@ -972,78 +1012,31 @@ export function App() {
       />
 
       <main className="main-pane">
-        <header className="chat-header" data-testid="chat.session-header">
-          <div className="chat-header-left">
-            <button
-              type="button"
-              className="menu-btn"
-              aria-label="Open sessions"
-              onClick={() => setDrawerOpen(true)}
-            >
-              ☰
-            </button>
-            <div className="header-crumb">
-              <span className="header-folder-icon" aria-hidden>
-                {chatOnly ? '💬' : '📁'}
-              </span>
-              <span className="header-project">{chatOnly ? 'Chats' : crumb.project}</span>
-              {activeSession && crumb.session ? (
-                <>
-                  <span className="header-sep">/</span>
-                  <span className="header-session">{crumb.session}</span>
-                </>
-              ) : null}
-            </div>
-          </div>
-          <div className="chat-header-right">
-            {isTaijiNativeApp() && (
-              <button
-                type="button"
-                className="mobile-scan-btn"
-                data-testid="mobile.scan-qr-btn"
-                onClick={() => openNativeQrScanner()}
-                title="QR-Code scannen / Server wechseln"
-              >
-                QR
-              </button>
-            )}
-            <button
-              type="button"
-              className="ctx-toggle-btn"
-              onClick={() => setContextDrawerOpen(true)}
-              aria-label="Open context panel"
-            >
-              ⓘ Context
-            </button>
-            {providerLabel && (
-              <button
-                type="button"
-                className="provider-pill provider-pill-btn header-model-pill"
-                onClick={toggleModelPicker}
-                title="Switch model (Ctrl+M)"
-              >
-                {providerLabel} ▾
-              </button>
-            )}
-            {activeProject && (
-              <button
-                type="button"
-                className="new-chat-btn header-new-chat"
-                onClick={() => void handleNewSession(activeProject)}
-              >
-                + New
-              </button>
-            )}
-          </div>
-        </header>
+        <ChatHeader
+          chatOnly={chatOnly}
+          projectLabel={crumb.project}
+          sessionLabel={crumb.session}
+          hasActiveSession={Boolean(activeSession)}
+          drawerOpen={drawerOpen}
+          contextDrawerOpen={contextDrawerOpen}
+          inspectorOpen={inspectorOpen}
+          contextUsedPct={contextPanel?.context_used_pct}
+          providerLabel={providerLabel}
+          showQrButton={isTaijiNativeApp()}
+          canCreateSession={Boolean(activeProject)}
+          onOpenDrawer={() => setDrawerOpen(true)}
+          onToggleContextDrawer={() => setContextDrawerOpen((open) => !open)}
+          onToggleInspector={() => setInspectorOpen((open) => !open)}
+          onToggleModelPicker={toggleModelPicker}
+          onNewSession={() => void handleNewSession(activeProject)}
+          onScanQr={() => openNativeQrScanner()}
+        />
 
-        {isAdmin && (
-          <MobileAppBanner
-            status={mobileStatus}
-            dismissed={installBannerDismissed}
-            onDismiss={() => setInstallBannerDismissed(true)}
-          />
-        )}
+        <MobileAppBanner
+          status={mobileStatus}
+          dismissed={installBannerDismissed}
+          onDismiss={() => setInstallBannerDismissed(true)}
+        />
 
         {error && (
           <div className="error-banner" data-testid="chat.error-banner" role="alert">
@@ -1257,11 +1250,13 @@ export function App() {
         />
       )}
 
-      {settingsOpen && isAdmin && (
+      {settingsOpen && (
         <SettingsModal
+          surface="personal"
           projectRoot={activeProject}
           sessionId={activeSession}
           isAdmin={isAdmin}
+          effectivePolicy={auth?.effective_policy}
           onClose={() => setSettingsOpen(false)}
           onApplied={() => {
             void refreshContext();
@@ -1271,17 +1266,64 @@ export function App() {
         />
       )}
 
+      {projectSettingsRoot && (
+        <SettingsModal
+          surface="project"
+          projectRoot={projectSettingsRoot}
+          sessionId={projectSettingsRoot === activeProject ? activeSession : ''}
+          isAdmin={isAdmin}
+          effectivePolicy={auth?.effective_policy}
+          onClose={() => setProjectSettingsRoot(null)}
+          onApplied={() => {
+            void refreshContext();
+            void refreshSidebar();
+            void refreshAppearance();
+          }}
+        />
+      )}
+
+      <ChatInspectorDrawer
+        open={inspectorOpen}
+        projectRoot={activeProject}
+        sessionId={activeSession}
+        isAdmin={isAdmin}
+        effectivePolicy={auth?.effective_policy}
+        onClose={() => setInspectorOpen(false)}
+        onApplied={() => {
+          void refreshContext();
+          void refreshSidebar();
+          void refreshAppearance();
+        }}
+      />
+
+      {adminOpen && isAdmin && (
+        <AdminConsoleModal
+          projectRoot={activeProject}
+          sessionId={activeSession}
+          onClose={() => setAdminOpen(false)}
+          onApplied={() => {
+            void refreshContext();
+            void refreshSidebar();
+          }}
+        />
+      )}
+
       {menu ? (
         <SessionContextMenu
           menu={menu}
           onClose={() => setMenu(null)}
           onOpenSession={(projectRoot, sessionId) => handleSelectSession(projectRoot, sessionId)}
+          onSessionSettings={(projectRoot, sessionId) => {
+            handleSelectSession(projectRoot, sessionId);
+            setInspectorOpen(true);
+          }}
           onDeleteSession={(projectRoot, sessionId) => void handleDeleteSession(projectRoot, sessionId)}
           onNewSession={(projectRoot) => void handleNewSession(projectRoot)}
           onOpenFolder={(projectRoot) => {
             setActiveProject(projectRoot);
             void refreshSidebar(projectRoot);
           }}
+          onProjectSettings={isAdmin ? (projectRoot) => setProjectSettingsRoot(projectRoot) : undefined}
           onRemoveProject={(projectRoot) => {
             void api.removeWorkspace(projectRoot).then((sb) => {
               setSidebar(sb);

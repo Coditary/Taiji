@@ -39,6 +39,11 @@ main_pane:
       content:
         left: [folder_icon, project_name, separator("/"), session_name, optional_persona_chip]
         right_web_only: [mobile_scan_button, mobile_context_toggle, provider_model_pill, new_session_button]
+      mobile_web:
+        height_px: 48
+        left: [menu_button, stacked_title(session_name, project_name)]
+        right: [mobile_scan_button, mobile_context_toggle_with_pct, new_session_icon_pill]
+        hide_on_mobile: [provider_model_pill, status_footer]
 
     - id: mobile_install_banner
       test_id: mobile.install-banner

@@ -120,6 +120,11 @@ func isTransientWujiErr(err error) bool {
 		"loading model",
 		"driver is not running",
 		"driver not running",
+		"502 bad gateway",
+		"503 service unavailable",
+		"504 gateway timeout",
+		"overloaded",
+		"stream truncated",
 	}
 	for _, n := range needles {
 		if strings.Contains(msg, n) {
@@ -254,16 +259,20 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 		return nil, err
 	}
 	var wujiResp struct {
-		Text             string          `json:"text"`
-		ThinkingBlocks   []ThinkingBlock `json:"thinking_blocks"`
-		Thinking         string          `json:"thinking"`
-		TokensUsed       int             `json:"tokens_used"`
-		InputTokens      int             `json:"input_tokens"`
-		LatencyMs        int64           `json:"latency_ms"`
-		TokensPerSec     float64         `json:"tokens_per_sec"`
-		EstimatedCostUSD float64         `json:"estimated_cost_usd"`
-		FinishReason     string          `json:"finish_reason"`
-		ToolCalls        []ToolCall      `json:"tool_calls"`
+		Text                 string          `json:"text"`
+		ThinkingBlocks       []ThinkingBlock `json:"thinking_blocks"`
+		Thinking             string          `json:"thinking"`
+		TokensUsed           int             `json:"tokens_used"`
+		InputTokens          int             `json:"input_tokens"`
+		CachedInputTokens    int             `json:"cached_input_tokens"`
+		CachedTokens         int             `json:"cached_tokens"`
+		PromptCacheHitTokens int             `json:"prompt_cache_hit_tokens"`
+		LatencyMs            int64           `json:"latency_ms"`
+		TTFTMs               int64           `json:"ttft_ms"`
+		TokensPerSec         float64         `json:"tokens_per_sec"`
+		EstimatedCostUSD     float64         `json:"estimated_cost_usd"`
+		FinishReason         string          `json:"finish_reason"`
+		ToolCalls            []ToolCall      `json:"tool_calls"`
 	}
 	if err := json.Unmarshal(out, &wujiResp); err != nil {
 		return nil, fmt.Errorf("decode wuji GenerateText response: %w", err)
@@ -272,17 +281,20 @@ func (p *wujiProvider) Complete(ctx context.Context, req CompletionRequest) (*Co
 	if len(blocks) == 0 && strings.TrimSpace(wujiResp.Thinking) != "" {
 		blocks = []ThinkingBlock{{Index: 0, Text: wujiResp.Thinking}}
 	}
+	cached := firstPositive(wujiResp.CachedInputTokens, firstPositive(wujiResp.CachedTokens, wujiResp.PromptCacheHitTokens))
 	return &CompletionResponse{
 		Content:        wujiResp.Text,
 		ThinkingBlocks: blocks,
 		ToolCalls:      wujiResp.ToolCalls,
 		FinishReason:   wujiResp.FinishReason,
 		Usage: Usage{
-			InputTokens:      wujiResp.InputTokens,
-			OutputTokens:     wujiResp.TokensUsed,
-			LatencyMs:        wujiResp.LatencyMs,
-			TokensPerSec:     wujiResp.TokensPerSec,
-			EstimatedCostUSD: wujiResp.EstimatedCostUSD,
+			InputTokens:       wujiResp.InputTokens,
+			CachedInputTokens: cached,
+			OutputTokens:      wujiResp.TokensUsed,
+			LatencyMs:         wujiResp.LatencyMs,
+			TTFTMs:            wujiResp.TTFTMs,
+			TokensPerSec:      wujiResp.TokensPerSec,
+			EstimatedCostUSD:  wujiResp.EstimatedCostUSD,
 		},
 	}, nil
 }

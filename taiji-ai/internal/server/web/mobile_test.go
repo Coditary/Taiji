@@ -448,3 +448,57 @@ func TestMobileStatusIncludesAPKMetadata(t *testing.T) {
 		t.Fatalf("unexpected APK metadata: %+v", got)
 	}
 }
+
+func TestDownloadPersonalizedAPKForRegularUserIssuesUserScopedToken(t *testing.T) {
+	dir := t.TempDir()
+	apkPath := filepath.Join(dir, "taiji.apk")
+	if err := os.WriteFile(apkPath, buildSyntheticSignedAPK(t, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(nil, Options{
+		LAN:         true,
+		PairingCode: "PAIR9999",
+		StatePath:   filepath.Join(dir, "lan_state.json"),
+		UsersPath:   filepath.Join(dir, "users.json"),
+		APKPath:     apkPath,
+		ServerName:  "workstation",
+	})
+	defer srv.Shutdown()
+
+	user, err := srv.users.Create("alice", "secret123", RoleUser)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	userTok := srv.devices.IssueTokenForUser(user.ID, user.Username, user.Role)
+
+	dlReq := httptest.NewRequest(http.MethodGet, "http://192.168.1.10:7331/api/v1/mobile/taiji.apk", nil)
+	dlReq.RemoteAddr = "192.168.1.25:5555"
+	dlReq.Header.Set("Authorization", "Bearer "+userTok)
+	dlRR := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dlRR, dlReq)
+	if dlRR.Code != http.StatusOK {
+		t.Fatalf("regular user download apk status=%d body=%s, want 200", dlRR.Code, dlRR.Body.String())
+	}
+
+	rawPayload, err := ReadAPKBootstrap(dlRR.Body.Bytes())
+	if err != nil {
+		t.Fatalf("ReadAPKBootstrap: %v", err)
+	}
+	var boot APKBootstrap
+	if err := json.Unmarshal(rawPayload, &boot); err != nil {
+		t.Fatalf("unmarshal bootstrap: %v", err)
+	}
+	if boot.Token == "" {
+		t.Fatal("expected non-empty user-scoped token in bootstrap")
+	}
+
+	// Verify the embedded token resolves to alice (RoleUser), NEVER RoleAdmin.
+	checkReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+	checkReq.RemoteAddr = "192.168.1.25:5555"
+	checkReq.Header.Set("Authorization", "Bearer "+boot.Token)
+	p := srv.resolvePrincipal(checkReq)
+	if !p.Authenticated || p.UserID != user.ID || p.Role != RoleUser || p.IsAdmin() {
+		t.Fatalf("embedded token principal mismatch: got %+v, want user=%s role=%s (non-admin)", p, user.ID, RoleUser)
+	}
+}

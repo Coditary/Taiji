@@ -27,8 +27,20 @@ type Principal struct {
 	UserID        string
 	Username      string
 	Role          string
+	GroupIDs      []string
+	Policy        EffectivePolicy
 	Local         bool
 	AuthMethod    string
+}
+
+func (s *Server) resolveUserPolicy(u UserRecord) EffectivePolicy {
+	if u.Role == RoleAdmin {
+		return ResolveEffectivePolicy(true, nil)
+	}
+	if s.groups == nil {
+		return ResolveEffectivePolicy(false, []GroupRecord{defaultUsersGroup()})
+	}
+	return ResolveEffectivePolicy(false, s.groups.ResolveByIDs(u.EffectiveGroupIDs()))
 }
 
 func (p Principal) IsAdmin() bool {
@@ -80,11 +92,14 @@ func (s *Server) resolvePrincipal(r *http.Request) Principal {
 		}
 		if entry.UserID != "" {
 			if u, exists := s.users.Get(entry.UserID); exists && u.EffectiveStatus() == StatusApproved {
+				pol := s.resolveUserPolicy(u)
 				return Principal{
 					Authenticated: true,
 					UserID:        u.ID,
 					Username:      u.Username,
 					Role:          u.Role,
+					GroupIDs:      u.EffectiveGroupIDs(),
+					Policy:        pol,
 					Local:         isLocal,
 					AuthMethod:    "user",
 				}
@@ -96,6 +111,7 @@ func (s *Server) resolvePrincipal(r *http.Request) Principal {
 			Authenticated: true,
 			Username:      "paired-device",
 			Role:          RoleAdmin,
+			Policy:        ResolveEffectivePolicy(true, nil),
 			Local:         isLocal,
 			AuthMethod:    "pair",
 		}
@@ -110,6 +126,7 @@ func (s *Server) resolvePrincipal(r *http.Request) Principal {
 				Authenticated: true,
 				Username:      "token-admin",
 				Role:          RoleAdmin,
+				Policy:        ResolveEffectivePolicy(true, nil),
 				Local:         isLocal,
 				AuthMethod:    "token",
 			}
@@ -123,6 +140,7 @@ func (s *Server) resolvePrincipal(r *http.Request) Principal {
 			Authenticated: true,
 			Username:      "local-admin",
 			Role:          RoleAdmin,
+			Policy:        ResolveEffectivePolicy(true, nil),
 			Local:         true,
 			AuthMethod:    "local",
 		}
@@ -237,16 +255,24 @@ func (s *Server) resolveWorkspaceRoot(p Principal, rawRoot string, allowEmptyAdm
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	p := s.resolvePrincipal(r)
+	var pol *EffectivePolicy
+	if p.Authenticated {
+		copyPol := p.Policy
+		pol = &copyPol
+	}
 	writeJSON(w, http.StatusOK, AuthMeResponse{
-		Authenticated: p.Authenticated,
-		UserID:        p.UserID,
-		Username:      p.Username,
-		Role:          p.Role,
-		Local:         p.Local,
-		AuthMethod:    p.AuthMethod,
-		LAN:           s.opts.LAN,
-		HasUsers:      s.users.HasUsers(),
-		SignupEnabled: s.users.AllowSignup(),
+		Authenticated:   p.Authenticated,
+		UserID:          p.UserID,
+		Username:        p.Username,
+		Role:            p.Role,
+		IsAdmin:         p.IsAdmin(),
+		GroupIDs:        p.GroupIDs,
+		EffectivePolicy: pol,
+		Local:           p.Local,
+		AuthMethod:      p.AuthMethod,
+		LAN:             s.opts.LAN,
+		HasUsers:        s.users.HasUsers(),
+		SignupEnabled:   s.users.AllowSignup(),
 	})
 }
 
@@ -329,12 +355,16 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionCookieTTL / time.Second),
 		Expires:  time.Now().Add(sessionCookieTTL),
 	})
+	pol := s.resolveUserPolicy(user)
 	writeJSON(w, http.StatusOK, LoginResponse{
-		OK:       true,
-		Token:    token,
-		UserID:   user.ID,
-		Username: user.Username,
-		Role:     user.Role,
+		OK:              true,
+		Token:           token,
+		UserID:          user.ID,
+		Username:        user.Username,
+		Role:            user.Role,
+		IsAdmin:         user.Role == RoleAdmin,
+		GroupIDs:        user.EffectiveGroupIDs(),
+		EffectivePolicy: &pol,
 	})
 }
 
@@ -362,8 +392,13 @@ func (s *Server) handleAdminUsersList(w http.ResponseWriter, r *http.Request) {
 	if s.opts.LAN {
 		loginURL, adminPairURL = BuildLANURLs(s.opts.Addr, s.opts.PairingCode)
 	}
+	var groups []GroupRecord
+	if s.groups != nil {
+		groups = s.groups.List()
+	}
 	writeJSON(w, http.StatusOK, UsersListResponse{
 		Users:              s.users.List(),
+		Groups:             groups,
 		AllowSignup:        s.users.AllowSignup(),
 		LANRunning:         s.opts.LAN,
 		LoginURL:           loginURL,
@@ -438,7 +473,7 @@ func (s *Server) handleAdminUsersCreate(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	rec, err := s.users.Create(body.Username, body.Password, body.Role)
+	rec, err := s.users.CreateWithGroups(body.Username, body.Password, body.Role, body.GroupIDs)
 	if err != nil {
 		switch {
 		case errors.Is(err, errUserExists):
@@ -511,7 +546,7 @@ func (s *Server) handleAdminUsersUpdate(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	rec, credChanged, err := s.users.UpdateProfile(userID, body.Username, body.Password, body.Role)
+	rec, credChanged, err := s.users.UpdateProfileWithGroups(userID, body.Username, body.Password, body.Role, body.GroupIDs, body.GroupIDs != nil)
 	if err != nil {
 		switch {
 		case errors.Is(err, errUserNotFound):
@@ -571,6 +606,99 @@ func (s *Server) handleAdminUsersDelete(w http.ResponseWriter, r *http.Request) 
 	s.devices.RevokeUserTokens(userID)
 	s.hub.CancelOwnerRuns("user:" + userID)
 	s.hub.DisconnectOwner("user:" + userID)
+	if s.userPrefs != nil {
+		s.userPrefs.Delete(userID)
+	}
 	purgeUserWorkspace(s.opts.UsersPath, userID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminGroupsList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	groups := []GroupRecord{}
+	if s.groups != nil {
+		groups = s.groups.List()
+	}
+	writeJSON(w, http.StatusOK, GroupsListResponse{Groups: groups})
+}
+
+func (s *Server) handleAdminGroupsCreate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var body UpsertGroupRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	rec, err := s.groups.Create(GroupRecord{
+		ID:             body.ID,
+		Name:           body.Name,
+		Description:    body.Description,
+		Capabilities:   body.Capabilities,
+		Resources:      body.Resources,
+		SettingsPolicy: body.SettingsPolicy,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, errGroupExists):
+			writeJSON(w, http.StatusConflict, APIError{Error: err.Error(), Code: "conflict"})
+		case errors.Is(err, errInvalidGroupName):
+			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+		default:
+			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleAdminGroupsUpdate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	groupID := strings.TrimSpace(r.PathValue("groupId"))
+	var body UpsertGroupRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	rec, err := s.groups.Update(groupID, GroupRecord{
+		Name:           body.Name,
+		Description:    body.Description,
+		Capabilities:   body.Capabilities,
+		Resources:      body.Resources,
+		SettingsPolicy: body.SettingsPolicy,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, errGroupNotFound):
+			writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
+		case errors.Is(err, errInvalidGroupName):
+			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+		default:
+			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleAdminGroupsDelete(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	groupID := strings.TrimSpace(r.PathValue("groupId"))
+	if err := s.groups.Delete(groupID); err != nil {
+		switch {
+		case errors.Is(err, errGroupNotFound):
+			writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
+		case errors.Is(err, errGroupBuiltin):
+			writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
+		default:
+			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
+		}
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

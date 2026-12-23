@@ -28,6 +28,8 @@ class QuestionComposer : public tuinator::Widget {
     void begin(std::string request_id, std::vector<QuestionInfo> questions);
     void clear();
     bool is_active() const { return active_; }
+    /// Local row of the custom-answer field, or -1 while the choices are showing.
+    int custom_field_local_y() const;
 
     void set_wrap_width(int width);
     void set_on_submit(std::function<void(std::string request_id, std::vector<std::vector<std::string>> answers)> callback);
@@ -62,6 +64,10 @@ class QuestionComposer : public tuinator::Widget {
     VisibleRow row_at(int display_row) const;
     int display_row_count() const;
     int text_width() const;
+    int inner_width() const;
+    int card_height() const;
+    int content_origin() const;
+    int painted_rows() const;
     int body_viewport() const;
     std::vector<BodyLine> body_lines() const;
     int row_at_local_y(int local_y) const;
@@ -97,6 +103,7 @@ class QuestionComposer : public tuinator::Widget {
     int scroll_ = 0;
     bool active_ = false;
     bool editing_custom_ = false;
+    bool finish_custom_after_event_ = false;
 };
 
 class ComposerSwitch : public tuinator::Widget {

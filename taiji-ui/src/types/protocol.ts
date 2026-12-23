@@ -330,6 +330,7 @@ export interface SettingsAppearance {
 
 export interface WebSettings extends SettingsAppearance {
   scope: string;
+  effective_policy?: EffectivePolicy;
   session_name: string;
   template_id: string;
   templates: TemplateSummary[];
@@ -380,6 +381,7 @@ export interface WebSettings extends SettingsAppearance {
   vim_escape_sequence: string;
   leader_key: string;
   key_open_theme_picker: string;
+  allow_project_theme_override?: boolean;
 }
 
 export interface ApplyWebSettingsRequest extends Partial<SettingsAppearance> {
@@ -425,16 +427,108 @@ export interface ApplyWebSettingsRequest extends Partial<SettingsAppearance> {
   vim_escape_sequence?: string;
   leader_key?: string;
   key_open_theme_picker?: string;
+  allow_project_theme_override?: boolean;
 }
 
 export type UserRole = 'admin' | 'user';
 export type UserStatus = 'approved' | 'pending';
+
+export interface ProjectCapabilities {
+  create: boolean;
+  delete_own: boolean;
+  manage_shared: boolean;
+}
+
+export interface ChatCapabilities {
+  use_council: boolean;
+  max_council_actors: number;
+}
+
+export interface GroupCapabilities {
+  projects: ProjectCapabilities;
+  chats: ChatCapabilities;
+}
+
+export interface ResourceRule {
+  allow: string[];
+  deny: string[];
+}
+
+export interface ToolResourceRule {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+}
+
+export interface GroupResources {
+  folders: ResourceRule;
+  builtin_tools: ToolResourceRule;
+  mcp_servers: ResourceRule;
+  skills_allow: string[];
+  packs_allow: string[];
+}
+
+export interface GroupSettingsPolicy {
+  provider_allow: string[];
+  model_allow: string[];
+  template_allow: string[];
+  temperature_min?: number;
+  temperature_max?: number;
+  max_steps: number;
+  max_tokens: number;
+  max_context_window: number;
+  max_auto_compact_pct: number;
+  allow_disable_auto_compact: boolean;
+  max_stt_sample_rate: number;
+  allow_thinking_level: boolean;
+  allow_system_prompt_extra: boolean;
+  allow_memory_toggle: boolean;
+  allow_decisions_toggle: boolean;
+  allow_council_toggle: boolean;
+  allow_stt_quality: boolean;
+}
+
+export interface GroupRecord {
+  id: string;
+  name: string;
+  description?: string;
+  builtin?: boolean;
+  capabilities: GroupCapabilities;
+  resources: GroupResources;
+  settings_policy: GroupSettingsPolicy;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface EffectivePolicy {
+  is_admin: boolean;
+  group_ids: string[];
+  capabilities: GroupCapabilities;
+  resources: GroupResources;
+  settings_policy: GroupSettingsPolicy;
+}
+
+export interface GroupsListResponse {
+  groups: GroupRecord[];
+}
+
+export interface UpsertGroupRequest {
+  id?: string;
+  name: string;
+  description?: string;
+  capabilities: GroupCapabilities;
+  resources: GroupResources;
+  settings_policy: GroupSettingsPolicy;
+}
 
 export interface AuthMeResponse {
   authenticated: boolean;
   user_id?: string;
   username?: string;
   role?: UserRole;
+  is_admin?: boolean;
+  group_ids?: string[];
+  effective_policy?: EffectivePolicy;
   local: boolean;
   auth_method?: 'local' | 'user' | 'pair' | 'token' | '';
   lan: boolean;
@@ -454,12 +548,17 @@ export interface LoginResponse {
   user_id: string;
   username: string;
   role: UserRole;
+  is_admin?: boolean;
+  group_ids?: string[];
+  effective_policy?: EffectivePolicy;
 }
 
 export interface UserSummary {
   id: string;
   username: string;
   role: UserRole;
+  is_admin?: boolean;
+  group_ids?: string[];
   status?: UserStatus;
   created_at: string;
   updated_at: string;
@@ -467,12 +566,49 @@ export interface UserSummary {
 
 export interface UsersListResponse {
   users: UserSummary[];
+  groups?: GroupRecord[];
   allow_signup?: boolean;
   lan_running?: boolean;
   login_url?: string;
   admin_pair_url?: string;
   pairing_code?: string;
   paired_devices_count?: number;
+}
+
+export interface WorkspaceProjectSettings {
+  provider?: string;
+  model?: string;
+  temperature?: number;
+  max_tokens?: number;
+  context_window?: number;
+  max_steps?: number;
+  chain_of_thought?: string;
+  decisions_enabled?: boolean;
+  memory_enabled?: boolean;
+  system_prompt_extra?: string;
+  ui_theme?: string;
+  look_preset?: string;
+  mcp_enabled?: string[];
+  skills_allow?: string[];
+  packs_allow?: string[];
+}
+
+export interface WorkspaceProject {
+  id: string;
+  name: string;
+  description?: string;
+  owner_id: string;
+  folders: string[];
+  settings: WorkspaceProjectSettings;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreateWorkspaceProjectRequest {
+  name: string;
+  description?: string;
+  folders?: string[];
+  settings?: WorkspaceProjectSettings;
 }
 
 export type ClientWsMessage =

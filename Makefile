@@ -1,15 +1,18 @@
 # Taiji monorepo — build orchestration
 #
-#   taiji-ai/   backend (Go)
+#   taiji-ai/   backend (Go, includes `taiji web`)
 #   taiji-tui/  frontend (C++)
+#   taiji-ui/   web PWA (Vite → embed in taiji-ai/internal/server/web/dist)
 #
 # Usage:
 #   make run      Build and start taiji-tui
-#   make build    Build Taiji CLI + TUI
+#   make build    Build web UI (when present), Taiji CLI + TUI
 #   make clean    Remove build artifacts
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 TAIJI_DIR := $(ROOT)/taiji-ai
+UI_DIR := $(ROOT)/taiji-ui
+WEB_DIST_DIR := $(TAIJI_DIR)/internal/server/web/dist
 TUI_DIR := $(ROOT)/taiji-tui
 TUI_BIN := $(TUI_DIR)/build/taiji-tui
 TAIJI_CLI_BIN := $(TAIJI_DIR)/bin/taiji
@@ -38,7 +41,7 @@ INSTALL_TUI_BIN := $(INSTALL_BIN_DIR)/taiji-tui
 INSTALL_CLI_BETA := $(INSTALL_BETA_DIR)/taiji
 INSTALL_TUI_BETA := $(INSTALL_BETA_DIR)/taiji-tui
 
-.PHONY: all build rebuild build-taiji build-tui build-tui-tests ensure-wuji-driver clean run tui
+.PHONY: all build rebuild build-ui build-taiji build-tui build-tui-tests build-android ensure-wuji-driver clean run tui web
 .PHONY: test-tui test-tui-system test-mutate-go test-cover-go test-docker-build-no-wuji ci install uninstall help
 .PHONY: install-wuji uninstall-wuji
 
@@ -52,7 +55,10 @@ help:
 	@echo "  make uninstall  Remove install from ~/.local/opt/taiji"
 	@echo "  make install-wuji    Install wuji-core and its drivers to ~/.local/opt/wuji, ~/.local/opt/beta-bin, ~/.local/bin"
 	@echo "  make uninstall-wuji  Remove that wuji install"
-	@echo "  make build            Build Taiji CLI + TUI"
+	@echo "  make build            Build web UI (if taiji-ui/), Taiji CLI + TUI"
+	@echo "  make build-ui         Build taiji-ui → $(WEB_DIST_DIR) (placeholder if no package.json)"
+	@echo "  make build-android    Build signed Taiji Android APK (via Docker SDK container) → taiji-android/dist/taiji.apk"
+	@echo "  make web              Build and run `taiji web` (127.0.0.1:7331)"
 	@echo "  make rebuild          clean + build"
 	@echo "  make clean            Remove build artifacts"
 	@echo ""
@@ -76,7 +82,25 @@ build: build-taiji ensure-wuji-driver build-tui
 
 rebuild: clean build
 
-build-taiji:
+# Embeds into Go via taiji-ai/internal/server/web/assets.go (//go:embed dist).
+# When taiji-ui/package.json is missing (early phases), the committed placeholder index.html is used.
+build-ui:
+	@if [ -f "$(UI_DIR)/package.json" ]; then \
+		echo "==> taiji-ui: building PWA into $(WEB_DIST_DIR)"; \
+		if [ -f "$(UI_DIR)/wasm/Cargo.toml" ]; then \
+			echo "==> taiji-ui/wasm: wasm-pack build"; \
+			cd "$(UI_DIR)/wasm" && wasm-pack build --target web --out-dir ../src/wasm-pkg --release; \
+		fi; \
+		cd "$(UI_DIR)" && \
+		if command -v pnpm >/dev/null 2>&1; then pnpm install && pnpm build; \
+		elif command -v npm >/dev/null 2>&1; then npm install && npm run build; \
+		else echo "taiji-ui: need pnpm or npm on PATH" && exit 1; fi; \
+	else \
+		echo "==> taiji-ui: skipped (no package.json); using embedded placeholder in $(WEB_DIST_DIR)"; \
+		test -f "$(WEB_DIST_DIR)/index.html" || (echo "missing $(WEB_DIST_DIR)/index.html — run Phase 1 web setup" && exit 1); \
+	fi
+
+build-taiji: build-ui
 	cd $(TAIJI_DIR) && GOTOOLCHAIN=$${GOTOOLCHAIN:-auto} $(MAKE) build
 
 build-tui: build-taiji
@@ -85,6 +109,9 @@ build-tui: build-taiji
 
 build-tui-tests:
 	$(MAKE) -C $(TUI_DIR) build-ui-tests
+
+build-android:
+	./scripts/build-android-apk.sh
 
 test-tui:
 	$(MAKE) -C $(TUI_DIR) test-ui
@@ -115,6 +142,9 @@ clean:
 run tui: build-tui ensure-wuji-driver
 	cd $(TAIJI_DIR) && PATH="$(HOME)/.local/bin:$(HOME)/go/bin:$(PATH)" exec $(TUI_BIN)
 
+web: build-taiji
+	cd $(TAIJI_DIR) && PATH="$(HOME)/.local/bin:$(HOME)/go/bin:$(PATH)" exec $(TAIJI_CLI_BIN) web
+
 install: build-tui
 	mkdir -p "$(INSTALL_DIR)" "$(INSTALL_BIN_DIR)" "$(INSTALL_BETA_DIR)"
 	mkdir -p "$(INSTALL_TEMPLATES_DIR)" "$(INSTALL_BETA_TEMPLATES_DIR)" "$(INSTALL_GRAPHS_DIR)" "$(INSTALL_BETA_GRAPHS_DIR)"
@@ -128,6 +158,12 @@ install: build-tui
 	cp -a "$(TAIJI_GLOBAL_TEMPLATES)/." "$(INSTALL_BETA_TEMPLATES_DIR)/"
 	cp -a "$(TAIJI_GLOBAL_GRAPHS)/." "$(INSTALL_GRAPHS_DIR)/"
 	cp -a "$(TAIJI_GLOBAL_GRAPHS)/." "$(INSTALL_BETA_GRAPHS_DIR)/"
+	@if [ -f "$(ROOT)/taiji-android/dist/taiji.apk" ]; then \
+		mkdir -p "$(INSTALL_DIR)/share/taiji" "$(INSTALL_BETA_DIR)/share/taiji"; \
+		install -m 644 "$(ROOT)/taiji-android/dist/taiji.apk" "$(INSTALL_DIR)/share/taiji/taiji.apk"; \
+		install -m 644 "$(ROOT)/taiji-android/dist/taiji.apk" "$(INSTALL_BETA_DIR)/share/taiji/taiji.apk"; \
+		echo "Installed Taiji Android APK to $(INSTALL_DIR)/share/taiji/taiji.apk"; \
+	fi
 	@echo "Installed $(INSTALL_CLI) and $(INSTALL_TUI)"
 	@echo "Installed $(INSTALL_CLI_BIN) and $(INSTALL_TUI_BIN)"
 	@echo "Installed $(INSTALL_CLI_BETA) and $(INSTALL_TUI_BETA)"

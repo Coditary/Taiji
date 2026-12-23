@@ -1,4 +1,4 @@
-# Settings Modal full field specification (all 7 categories + project scope)
+# Settings 4-surface specification (Personal Preferences, Project Settings, Chat Inspector, Admin Console)
 # Derived from: taiji-tui/src/settings_modal_ui.cpp, settings_modal_extras.cpp, taiji-tui/locales/en/settings.json
 version: 1
 id: settings_modal
@@ -11,15 +11,48 @@ targets:
     - taiji-tui/src/settings_modal_extras.cpp
   web:
     - taiji-ui/src/components/SettingsModal.tsx
+    - taiji-ui/src/components/ChatInspectorDrawer.tsx
+    - taiji-ui/src/components/AdminConsoleModal.tsx
     - taiji-ui/src/lib/settingsDraft.ts
+    - taiji-ui/src/lib/settingsSurfaces.ts
+
+# 4 contextual surfaces replace the monolithic "Save to: Personal|Chat|Project" dropdown.
+# Precedence: Chat Override ?? Project Override ?? User Personal Default ?? System Default
+# (always clamped by the user's Group Policy Envelope).
+surfaces:
+  personal:
+    label: "Personal Preferences"
+    entry: "sidebar.account_menu"
+    presentation: modal
+    test_id: settings.surface.personal
+    visibility: "all_authenticated_users"
+    description: "Global personal ergonomics, accessibility, client STT, theme, and personal defaults."
+  project:
+    label: "Project Settings"
+    entry: "sidebar.project.gear"
+    presentation: modal
+    test_id: settings.surface.project
+    visibility: "admin_or_project_owner"
+    description: "Project-level defaults, MCP/skills enablement, system prompt extra, and optional look override."
+  chat:
+    label: "Chat Inspector"
+    entry: "chat.header.inspector"
+    presentation: drawer
+    test_id: settings.surface.chat
+    visibility: "active_chat_user_filtered_by_policy"
+    description: "Fast per-chat overrides with Inherited indicator and Reset (↺) to null."
+  admin:
+    label: "Admin Console"
+    entry: "sidebar.admin"
+    presentation: modal
+    test_id: settings.surface.admin
+    visibility: "admin_only"
+    description: "Host infrastructure: LAN server, QR pairing, accounts, groups & policies, global permissions, host STT."
 
 chrome:
   scrim: true
   header:
     title: "Settings"
-    scope_toggle:
-      options: ["chat", "project"]
-      label_format: "Save to: ◂ Chat|Project ▸"
     close_button: true
   footer:
     hints: "Esc: close · Tab: pane · Space/Enter: change · ←/→: cycle"
@@ -31,8 +64,25 @@ project_scope_rows:
     label: "Default provider"
     control: fuzzy_picker_or_select
     options_source: "provider_options"
-    scope: project_only
-    web_status: planned
+    owner_surface: project
+    override_surfaces: []
+    web_status: implemented
+
+# Access tier classification (single source of truth for backend enforcement and UI filtering):
+# - personal (scope: user): safe UX prefs stored per-user, always editable by every logged-in user
+# - group_delegatable: editable by admins; groups only if granted with bounds/allowlists
+# - narrow_only: users can disable for a chat, only admin/group policy can enable
+# - admin_only (scope: system): strictly admin-only (host hardware, raw permissions, web/users/groups)
+access_tiers:
+  personal:
+    description: "Per-user UX preferences stored outside project/global config."
+    always_editable: true
+  group_delegatable:
+    description: "Behavior/cost settings delegatable to groups with allowlists or numeric caps."
+  narrow_only:
+    description: "Users may turn off allowed tools/MCP/skills for a chat, never enable denied ones."
+  admin_only:
+    description: "Host audio hardware, raw permission rules, web server, accounts, and groups."
 
 # Categories rendered in left navigation when scope == "chat" (order is binding).
 categories:
@@ -44,10 +94,16 @@ categories:
           - id: session_name
             label: "Chat name"
             control: text
-            scope: chat_only
+            owner_surface: chat
+            override_surfaces: []
+            tier: personal
           - id: preset_combo
             label: "Preset & template"
             control: select
+            owner_surface: personal
+            override_surfaces: [project, chat]
+            tier: group_delegatable
+            constraint: allowlist
             values_note: "template:<id> (from templates), preset:(''|markdown|whatsapp|story|minimal), presentation:(markdown|whatsapp|bubbles|story|narrative|minimal)"
             web_note: "Web currently exposes template_id select only; preset/presentation combo is planned."
 
@@ -64,28 +120,48 @@ categories:
             label: "Provider"
             control: fuzzy_picker_or_select
             options_source: "provider_options"
+            owner_surface: project
+            override_surfaces: [personal, chat]
+            tier: group_delegatable
+            constraint: allowlist
           - id: model
             label: "Model"
             control: fuzzy_picker_or_select
             options_source: "provider_models"
             allow_manual_fallback: true
             detail_overlay_shortcut: ["?", "i"]
+            owner_surface: project
+            override_surfaces: [personal, chat]
+            tier: group_delegatable
+            constraint: allowlist
           - id: temperature
             label: "Temperature"
             control: number
             range: { min: 0.0, max: 2.0, step: 0.1 }
             visible_when: "!model_catalog_known || model_catalog_temperature"
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
+            constraint: range
           - id: max_tokens
             label: "Max tokens"
             control: number
             range: { min: 0, max: 200000, step: 256 }
             visible_when: "!model_catalog_known || model_catalog_temperature"
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
+            constraint: max_number
           - id: context_window
             label: "Context window"
             control: number_or_fixed
             range: { min: 1024, max: 2000000 }
             visible_when: "!model_catalog_known || model_catalog_context > 0"
             readonly_when: "model_catalog_known && model_catalog_context > 0"
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
+            constraint: max_number
 
   - id: agent
     label: "Agent & Behaviour"
@@ -97,12 +173,31 @@ categories:
             label: "Max steps"
             control: number
             range: { min: 1, max: 200, step: 1 }
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
+            constraint: max_number
+          - id: auto_compact_context_pct
+            label: "Auto-compact"
+            control: select
+            values: [0, 75, 80, 85, 90]
+            zero_label: "off"
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
+            constraint: max_number
           - id: decisions_enabled
             label: "Decisions"
             control: toggle
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
           - id: memory_enabled
             label: "Memory"
             control: toggle
+            owner_surface: chat
+            override_surfaces: [project]
+            tier: group_delegatable
 
       - id: council
         title: "Council"
@@ -110,15 +205,25 @@ categories:
           - id: council_enabled
             label: "Council enabled"
             control: toggle
+            owner_surface: chat
+            override_surfaces: []
+            tier: group_delegatable
           - id: council_actors
             label: "Council actors"
             control: readonly_summary_or_list
             empty_hint: "(use /council add <id>)"
+            owner_surface: chat
+            override_surfaces: []
+            tier: group_delegatable
+            constraint: max_number
           - id: stream_pacing
             label: "Stream pacing"
             control: select
             values: ["", "natural_typing"]
             labels: { "": "off", "natural_typing": "natural_typing" }
+            owner_surface: personal
+            override_surfaces: []
+            tier: personal
 
       - id: thinking
         title: "Thinking"
@@ -128,12 +233,18 @@ categories:
             control: select
             values: ["off", "prompt", "full"]
             labels: { "off": "Off", "prompt": "Prompt", "full": "Native" }
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
           - id: thought_max_chars
             label: "Thought max chars"
             control: number
             range: { min: 0, max: 50000, step: 500 }
             zero_meaning: "unlimited"
             visible_when: "chain_of_thought != 'off'"
+            owner_surface: personal
+            override_surfaces: []
+            tier: personal
 
       - id: prompt
         title: "Prompt"
@@ -141,6 +252,9 @@ categories:
           - id: system_prompt_extra
             label: "System prompt extra"
             control: multiline_text
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: group_delegatable
 
   - id: tools
     label: "Tools & Skills"
@@ -153,12 +267,18 @@ categories:
             control: dynamic_toggle_list
             options_source: "mcp_available"
             empty_hint: "(none connected)"
+            owner_surface: project
+            override_surfaces: [chat]
+            tier: narrow_only
             expandable_child:
               id: mcp_tools_deny
               label: "<tool.name>"
               control: toggle
               values: ["allowed", "blocked"]
               storage: "<server>:<tool>"
+              owner_surface: chat
+              override_surfaces: []
+              tier: narrow_only
               web_status: planned
 
       - id: builtin_tools
@@ -171,6 +291,7 @@ categories:
             values: ["allow", "ask", "deny"]
             exceptions_format: "<resource>=<effect>"
             empty_hint: "(none)"
+            tier: narrow_only
 
       - id: permissions
         title: "Permissions"
@@ -178,6 +299,10 @@ categories:
           - id: permissions
             label: "Permission rules"
             control: permissions_table
+            owner_surface: admin
+            override_surfaces: []
+            scope: system
+            tier: admin_only
             columns:
               - { id: action, control: text, default: "shell" }
               - { id: resource, control: text, default: "*" }
@@ -195,6 +320,7 @@ categories:
             values: ["auto", "pinned", "off"]
             storage: { pinned: "skills_allow", off: "skills_deny" }
             empty_hint: "(none loaded)"
+            tier: narrow_only
 
       - id: context_packs
         title: "Context packs"
@@ -205,6 +331,7 @@ categories:
             options_source: "packs_available"
             empty_list_meaning: "all enabled"
             empty_hint: "(none — add .taiji/packs/<name>/)"
+            tier: narrow_only
             web_status: planned
 
   - id: audio
@@ -213,25 +340,30 @@ categories:
       - id: stt
         title: "Speech-to-text (Wuji)"
         fields:
-          - { id: stt_enabled, label: "Voice input enabled", control: toggle }
-          - { id: stt_driver, label: "STT driver", control: select, options_source: "stt_driver_options" }
-          - { id: stt_model, label: "STT model", control: text, empty_meaning: "driver default" }
+          - { id: stt_enabled, label: "Voice input enabled", control: toggle, scope: user, tier: personal }
+          - { id: stt_driver, label: "STT driver", control: select, options_source: "stt_driver_options", scope: system, tier: admin_only }
+          - { id: stt_model, label: "STT model", control: text, empty_meaning: "driver default", scope: system, tier: admin_only }
           - id: stt_language
             label: "Transcription language"
             control: select
             values: ["auto", "de", "en", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh"]
+            scope: user
+            tier: personal
           - id: stt_quality
             label: "Transcription quality"
             control: select
             values: ["", "fast", "balanced", "careful"]
-          - { id: stt_trim_silence, label: "Trim silence", control: toggle }
-          - { id: stt_silence_level, label: "Silence level", control: number, range: { min: 0.0, max: 1.0, step: 0.05 }, zero_meaning: "off" }
-          - { id: stt_capture_device, label: "Capture device", control: text, default: "default" }
-          - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 } }
-          - { id: stt_drivers_error, label: "Driver status", control: info, visible_when: "stt_drivers_error != ''" }
+            tier: group_delegatable
+          - { id: stt_trim_silence, label: "Trim silence", control: toggle, scope: user, tier: personal }
+          - { id: stt_silence_level, label: "Silence level", control: number, range: { min: 0.0, max: 1.0, step: 0.05 }, zero_meaning: "off", scope: user, tier: personal }
+          - { id: stt_capture_device, label: "Capture device", control: text, default: "default", scope: system, tier: admin_only }
+          - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 }, tier: group_delegatable, constraint: max_number }
+          - { id: stt_drivers_error, label: "Driver status", control: info, visible_when: "stt_drivers_error != ''", scope: system, tier: admin_only }
 
   - id: appearance
     label: "Appearance"
+    default_scope: user
+    default_tier: personal
     look_studio:
       layout: "three_column_when_wide"
       wide_breakpoint_tui_cols: 124
@@ -258,8 +390,9 @@ categories:
       - id: theme
         title: "Theme"
         fields:
-          - { id: ui_theme, label: "Color theme", control: fuzzy_picker_or_select, options_source: "ui_list_theme_ids" }
-          - { id: ui_corners, label: "Corner style", control: select, values: ["square", "rounded", "flat"] }
+          - { id: ui_theme, label: "Color theme", control: fuzzy_picker_or_select, options_source: "ui_list_theme_ids", owner_surface: personal, override_surfaces: [project, chat] }
+          - { id: allow_project_theme_override, label: "Allow projects to override my theme", control: toggle, owner_surface: personal, override_surfaces: [], tier: personal }
+          - { id: ui_corners, label: "Corner style", control: select, values: ["square", "rounded", "flat"], owner_surface: personal, override_surfaces: [] }
 
       - id: agent_and_chat
         title: "Agent & Chat"
@@ -276,7 +409,7 @@ categories:
             maps_to: ["tool_expand_show_parameters", "tool_expand_show_result"]
           - { id: tool_expand_args_format, label: "Tool parameter format", control: select, values: ["pretty", "json"], web_status: planned }
           - { id: tool_expand_result_format, label: "Tool result format", control: select, values: ["text", "json"], web_status: planned }
-          - { id: turn_metrics_preset, label: "Turn metrics", control: select, values: ["off", "compact", "dev"], web_status: planned }
+          - { id: turn_metrics_preset, label: "Turn metrics", control: select, values: ["off", "compact", "agent_model_time", "dev"], web_status: planned }
           - { id: turn_metrics_show_actions, label: "Turn actions", control: toggle }
           - { id: presentation, label: "Presentation", control: select, values: ["markdown", "whatsapp", "story", "minimal", "bubbles"], web_status: planned }
 
@@ -307,10 +440,23 @@ categories:
             values: ["auto", "left", "right", "center"]
           - { id: assistant_message_max_width_pct, label: "Max width", control: number, range: { min: 40, max: 100, step: 5 } }
           - { id: assistant_message_fill_background, label: "Fill background", control: toggle }
-          - { id: message_timestamps, label: "Timestamps", control: toggle }
-          - { id: sticky_user_message, label: "Sticky prompt", control: toggle }
-          - { id: auto_compact_context_pct, label: "Auto-compact", control: select, values: [0, 75, 80, 85, 90], zero_label: "off" }
-          - { id: message_time_clock, label: "Clock format", control: select, values: ["24h", "12h"], visible_when: "message_timestamps == true" }
+          - id: message_timestamps
+            label: "Timestamps"
+            control: toggle
+            scope: user
+            tier: personal
+          - id: sticky_user_message
+            label: "Sticky prompt"
+            control: toggle
+            scope: user
+            tier: personal
+          - id: message_time_clock
+            label: "Clock format"
+            control: select
+            values: ["24h", "12h"]
+            visible_when: "message_timestamps == true"
+            scope: user
+            tier: personal
           - { id: chat_width, label: "Chat width", control: select, values: ["auto", "narrow", "medium", "wide"] }
           - { id: code_block_wrap, label: "Code wrap", control: toggle }
 
@@ -321,22 +467,30 @@ categories:
 
   - id: shortcuts
     label: "Keyboard Shortcuts"
+    default_scope: user
+    default_tier: personal
+    owner_surface: personal
+    override_surfaces: []
     sections:
       - id: navigation
         title: "Navigation"
         fields:
-          - { id: keybinding_style, label: "Keybinding style", control: select, values: ["standard", "vim"] }
-          - { id: vim_escape_sequence, label: "Vim escape sequence", control: text, default: "jk" }
-          - { id: leader_key, label: "Leader key", control: text, default: "Space" }
+          - { id: keybinding_style, label: "Keybinding style", control: select, values: ["standard", "vim"], scope: user, tier: personal }
+          - { id: vim_escape_sequence, label: "Vim escape sequence", control: text, default: "jk", scope: user, tier: personal }
+          - { id: leader_key, label: "Leader key", control: text, default: "Space", scope: user, tier: personal }
       - id: global
         title: "Global"
         fields:
-          - { id: key_open_theme_picker, label: "Theme picker shortcut", control: keybind, default: "Ctrl+T" }
+          - { id: key_open_theme_picker, label: "Theme picker shortcut", control: keybind, default: "Ctrl+T", scope: user, tier: personal }
 
   - id: users
     label: "Web & Users"
     test_id: settings.users.panel
     visible_when: "role == 'admin'"
+    default_scope: system
+    default_tier: admin_only
+    owner_surface: admin
+    override_surfaces: []
     button_style: "filled_pill"
     sections:
       - id: web_lan

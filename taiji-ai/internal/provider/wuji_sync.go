@@ -28,7 +28,7 @@ func SyncProvidersFromWuji(ctx context.Context, cfg *taijicfg.Config) (SyncResul
 	if err != nil {
 		return res, err
 	}
-	if res.Connected && (res.Added > 0 || res.Updated > 0) {
+	if res.Added > 0 || res.Updated > 0 {
 		if err := cfg.Save(); err != nil {
 			return res, err
 		}
@@ -46,11 +46,16 @@ func RefreshProvidersFromWuji(ctx context.Context, cfg *taijicfg.Config) (SyncRe
 
 	endpoint := ResolveTaijiWujiEndpoint(cfg.Root, cfg.Wuji.Endpoint, cfg.Wuji.WujiRoot)
 	result.Endpoint = endpoint
+	result.Added += ImportConfiguredWujiDrivers(cfg)
 
 	root := resolveWujiRoot(cfg.Wuji.WujiRoot, cfg.Root)
 	client, err := DialWujiCore(ctx, endpoint, root)
 	if err != nil {
-		result.Message = fmt.Sprintf("wuji unavailable at %s: %v", endpoint, err)
+		if result.Added > 0 {
+			result.Message = fmt.Sprintf("added %d provider(s) from wuji config; wuji unavailable at %s: %v", result.Added, endpoint, err)
+		} else {
+			result.Message = fmt.Sprintf("wuji unavailable at %s: %v", endpoint, err)
+		}
 		return result, nil
 	}
 	defer client.Close()
@@ -104,7 +109,7 @@ func RefreshProvidersFromWuji(ctx context.Context, cfg *taijicfg.Config) (SyncRe
 	}
 
 	switch {
-	case len(catalog.Providers) == 0:
+	case result.Added == 0 && result.Updated == 0 && len(catalog.Providers) == 0:
 		result.Message = "connected to wuji (no text providers available)"
 	case result.Added == 0 && result.Updated == 0:
 		result.Message = fmt.Sprintf("catalog up to date (%d provider(s))", len(catalog.Providers))

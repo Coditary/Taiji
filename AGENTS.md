@@ -1,6 +1,15 @@
 # AGENTS.md — Taiji monorepo
 
-Guidance for humans and coding agents working in this repository (`taiji-ai/`, `taiji-tui/`).
+Guidance for humans and coding agents working in this repository (`taiji-ai/`, `taiji-tui/`, `taiji-ui/`).
+
+## Declarative UI Specification (`ui-spec/`)
+
+`ui-spec/` is the **single source of truth** for shell layout, vertical slot order, component anatomy, interaction states, shortcuts, `Escape` priority, and canonical `test_id`s across **both** `taiji-tui/` and `taiji-ui/`.
+
+- **Before changing UI layout, controls, or shortcuts** in either `taiji-tui/` or `taiji-ui/`, read the relevant file in `ui-spec/` (`shell.yaml`, `shortcuts.yaml`, `components/*.yaml`).
+- **Binding invariants:** Respect `vertical_slots` order (e.g., `status.footer` MUST stay below `chat.input-bar`), `row.order`, `escape_priority`, and canonical `test_id`s (`data-testid` in Web, `set_test_id` in TUI).
+- **No dead controls:** Every rendered button must have a wired action; unimplemented target features stay marked `web_status: planned` in `ui-spec/` rather than shipping inert buttons.
+- **When intentionally changing UI structure:** Update `ui-spec/` first, then validate with `python3 scripts/check_ui_spec.py`.
 
 ## TUI testing (Tuinator)
 

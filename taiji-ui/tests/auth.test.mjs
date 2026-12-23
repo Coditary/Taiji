@@ -64,7 +64,7 @@ test('auth capability helpers distinguish local admin, remote admin, and chat-on
   assert.equal(validateNewUserInput('alice', 'secret'), null);
 });
 
-test('Sidebar hides folders, projects, and settings for chat-only users', async () => {
+test('Sidebar hides folders and projects for chat-only users while exposing personal Settings', async () => {
   const { Sidebar } = await loadTsModule('src/components/Sidebar.tsx');
   const html = renderToStaticMarkup(
     React.createElement(Sidebar, {
@@ -100,10 +100,10 @@ test('Sidebar hides folders, projects, and settings for chat-only users', async 
   assert.match(html, /Private Chat/);
   assert.match(html, /session\.sidebar\.new-chat/);
   assert.match(html, /session\.sidebar\.logout/);
+  assert.match(html, /session\.sidebar\.settings/);
   assert.doesNotMatch(html, /FOLDERS/);
   assert.doesNotMatch(html, /PROJECTS/);
   assert.doesNotMatch(html, /session\.sidebar\.add-folder/);
-  assert.doesNotMatch(html, /session\.sidebar\.settings/);
 });
 
 test('LoginScreen renders username/password form by default even before users exist', async () => {

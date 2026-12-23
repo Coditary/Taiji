@@ -10,6 +10,13 @@
 
 class SettingsModal : public tuinator::Widget {
   public:
+    enum class Surface {
+        Personal = 0,
+        Project,
+        Chat,
+        Admin,
+    };
+
     enum class Category {
         General = 0,
         Model,
@@ -172,6 +179,9 @@ class SettingsModal : public tuinator::Widget {
     /// Theme swaps do not change row sizes. Width, locale, and message chrome do.
     static bool preview_needs_chat_layout(const Draft& applied, const Draft& next);
     void open();
+    void open_surface(Surface surface);
+    void set_surface(Surface surface);
+    Surface surface() const { return surface_; }
     void open_theme_fuzzy();
     void close(bool applied);
     bool is_open() const { return open_; }
@@ -323,6 +333,9 @@ class SettingsModal : public tuinator::Widget {
     void move_nav_selection(int delta);
     bool hit_nav_item(tuinator::Point local, NavItem& out) const;
     bool hit_scope_toggle(tuinator::Point local) const;
+    bool hit_surface_tab(tuinator::Point local, Surface& out) const;
+    bool category_visible_on_surface(Category cat) const;
+    std::string surface_title() const;
     void set_category(Category cat);
     void activate_row(int row, int direction = 1);
     void cycle_row_value(int row, int direction);
@@ -402,6 +415,7 @@ class SettingsModal : public tuinator::Widget {
     std::function<void(const Draft&)> on_preview_;
     std::function<void(const Draft&)> on_preview_baseline_;
     bool open_ = false;
+    Surface surface_ = Surface::Personal;
     Category category_ = Category::General;
     bool focus_nav_ = true;
     bool focus_preview_ = false;

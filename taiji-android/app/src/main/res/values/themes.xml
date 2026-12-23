@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Taiji" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/taiji_bg</item>
+        <item name="android:statusBarColor">@color/taiji_surface</item>
+        <item name="android:navigationBarColor">@color/taiji_surface</item>
+        <item name="colorPrimary">@color/taiji_accent</item>
+        <item name="colorAccent">@color/taiji_accent</item>
+    </style>
+</resources>

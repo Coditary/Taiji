@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ApplyWebSettingsRequest, PermissionRule, ProviderModelOption, WebSettings } from '../types/protocol';
+import type {
+  ApplyWebSettingsRequest,
+  EffectivePolicy,
+  PermissionRule,
+  ProviderModelOption,
+  WebSettings,
+} from '../types/protocol';
 import { api } from '../lib/api';
 import { webSettingsToDraft } from '../lib/settingsDraft';
 import { SettingsStringList } from './SettingsStringList';
@@ -10,9 +16,11 @@ import { PREVIEW_ZONE_META, type PreviewZone } from '../lib/lookPreviewZones';
 type Tab = 'general' | 'model' | 'agent' | 'tools' | 'appearance' | 'audio' | 'shortcuts' | 'users';
 
 interface SettingsModalProps {
+  surface?: 'personal' | 'project';
   projectRoot: string;
   sessionId: string;
   isAdmin?: boolean;
+  effectivePolicy?: EffectivePolicy;
   onClose: () => void;
   onApplied: () => void;
 }
@@ -27,18 +35,79 @@ const BASE_TABS: { id: Tab; label: string }[] = [
   { id: 'shortcuts', label: 'Keyboard Shortcuts' },
 ];
 
-export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose, onApplied }: SettingsModalProps) {
+export function SettingsModal({
+  surface = 'personal',
+  projectRoot,
+  sessionId,
+  isAdmin = true,
+  effectivePolicy,
+  onClose,
+  onApplied,
+}: SettingsModalProps) {
   const hasSession = Boolean(projectRoot && sessionId);
-  const tabs = useMemo(() => {
-    const base = hasSession ? BASE_TABS : [];
-    return isAdmin ? [...base, { id: 'users' as Tab, label: 'Users' }] : base;
-  }, [hasSession, isAdmin]);
-
-  const [tab, setTab] = useState<Tab>(hasSession ? 'general' : 'users');
-  const [scope, setScope] = useState<'chat' | 'project'>('chat');
   const [settings, setSettings] = useState<WebSettings | null>(null);
+  const activePolicy = effectivePolicy ?? settings?.effective_policy;
+  const sp = activePolicy?.settings_policy;
+  const res = activePolicy?.resources;
+
+  const canEditModel =
+    isAdmin ||
+    Boolean(
+      (sp?.provider_allow?.length ?? 0) > 0 ||
+        (sp?.model_allow?.length ?? 0) > 0 ||
+        (sp?.max_tokens ?? 0) > 0 ||
+        (sp?.max_context_window ?? 0) > 0 ||
+        sp?.temperature_min != null ||
+        sp?.temperature_max != null ||
+        sp?.allow_thinking_level,
+    );
+  const canEditAgent =
+    isAdmin ||
+    Boolean(
+      (sp?.max_steps ?? 0) > 0 ||
+        (sp?.max_auto_compact_pct ?? 0) > 0 ||
+        sp?.allow_memory_toggle ||
+        sp?.allow_decisions_toggle ||
+        sp?.allow_council_toggle ||
+        activePolicy?.capabilities?.chats?.use_council ||
+        sp?.allow_system_prompt_extra,
+    );
+  const canEditTools =
+    isAdmin ||
+    Boolean(
+      (res?.mcp_servers?.allow?.length ?? 0) > 0 ||
+        (res?.builtin_tools?.allow?.length ?? 0) > 0 ||
+        (res?.builtin_tools?.ask?.length ?? 0) > 0 ||
+        (res?.skills_allow?.length ?? 0) > 0,
+    );
+
+  const tabs = useMemo(() => {
+    if (surface === 'personal') {
+      const list: { id: Tab; label: string }[] = [
+        { id: 'appearance', label: 'Appearance' },
+        { id: 'audio', label: 'Audio & Speech' },
+        { id: 'shortcuts', label: 'Keyboard Shortcuts' },
+      ];
+      if (hasSession && canEditModel) {
+        list.push({ id: 'model', label: 'Default Model' });
+      }
+      return list;
+    }
+    return BASE_TABS.filter((t) => {
+      if (t.id === 'shortcuts' || t.id === 'audio') return false;
+      if (t.id === 'model') return canEditModel;
+      if (t.id === 'agent') return canEditAgent;
+      if (t.id === 'tools') return canEditTools;
+      return true;
+    });
+  }, [surface, hasSession, canEditModel, canEditAgent, canEditTools]);
+
+  const [tab, setTab] = useState<Tab>(
+    surface === 'personal' ? 'appearance' : 'model',
+  );
+  const scope: 'user' | 'project' = surface === 'project' ? 'project' : 'user';
   const [draft, setDraft] = useState<ApplyWebSettingsRequest | null>(null);
-  const [loading, setLoading] = useState(hasSession);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelOptions, setModelOptions] = useState<ProviderModelOption[]>([]);
@@ -50,15 +119,14 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
   const [previewEnabled, setPreviewEnabled] = useState(false);
 
   useEffect(() => {
-    if (!hasSession) {
-      setLoading(false);
-      return;
-    }
     let cancelled = false;
     (async () => {
       try {
         setLoading(true);
-        const s = await api.getSettings(projectRoot, sessionId, scope);
+        const s =
+          scope === 'user' || !hasSession
+            ? await api.getPersonalSettings()
+            : await api.getSettings(projectRoot, sessionId, scope);
         if (cancelled) return;
         setSettings(s);
         const initialModels: ProviderModelOption[] =
@@ -66,7 +134,7 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
             ? s.model_options
             : (s.provider_models ?? []).map((id) => ({ id, name: id }));
         setModelOptions(initialModels);
-        setDraft(webSettingsToDraft(s, projectRoot, sessionId, scope));
+        setDraft(webSettingsToDraft(s, projectRoot, sessionId, scope === 'project' ? 'project' : 'chat'));
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -159,12 +227,111 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
     return match ? match.id : cur;
   }, [draft?.model, modelOptions]);
 
+  const buildPersonalPayload = (d: ApplyWebSettingsRequest): Partial<ApplyWebSettingsRequest> => ({
+    ui_locale: d.ui_locale,
+    ui_theme: d.ui_theme,
+    ui_corners: d.ui_corners,
+    tool_call_density: d.tool_call_density,
+    file_diff_layout: d.file_diff_layout,
+    activity_spacing_lines: d.activity_spacing_lines,
+    message_spacing_lines: d.message_spacing_lines,
+    activity_show_pipeline_title: d.activity_show_pipeline_title,
+    tool_expand_show_parameters: d.tool_expand_show_parameters,
+    tool_expand_show_result: d.tool_expand_show_result,
+    tool_expand_args_format: d.tool_expand_args_format,
+    tool_expand_result_format: d.tool_expand_result_format,
+    turn_metrics_show_actions: d.turn_metrics_show_actions,
+    code_block_wrap: d.code_block_wrap,
+    chat_width: d.chat_width,
+    reduce_motion: d.reduce_motion,
+    message_timestamps: d.message_timestamps,
+    message_time_clock: d.message_time_clock,
+    sticky_user_message: d.sticky_user_message,
+    message_fill_background: d.message_fill_background,
+    user_message_fill_background: d.user_message_fill_background,
+    assistant_message_fill_background: d.assistant_message_fill_background,
+    user_message_style: d.user_message_style,
+    user_message_align: d.user_message_align,
+    user_message_max_width_pct: d.user_message_max_width_pct,
+    assistant_message_style: d.assistant_message_style,
+    assistant_message_align: d.assistant_message_align,
+    assistant_message_max_width_pct: d.assistant_message_max_width_pct,
+    keybinding_style: d.keybinding_style,
+    vim_escape_sequence: d.vim_escape_sequence,
+    leader_key: d.leader_key,
+    key_open_theme_picker: d.key_open_theme_picker,
+    stt_enabled: d.stt_enabled,
+    stt_language: d.stt_language,
+    stt_trim_silence: d.stt_trim_silence,
+    stt_silence_level: d.stt_silence_level,
+    stream_pacing: d.stream_pacing,
+    thought_max_chars: d.thought_max_chars,
+    chain_of_thought: d.chain_of_thought,
+    allow_project_theme_override: d.allow_project_theme_override,
+  });
+
   const apply = async () => {
     if (!draft) return;
     setSaving(true);
     setError(null);
     try {
-      await api.applySettings({ ...draft, scope });
+      if (scope === 'user' || !hasSession) {
+        await api.patchPersonalSettings(buildPersonalPayload(draft));
+      } else if (!isAdmin) {
+        // Only send Tier 1 personal keys + explicitly group-delegated keys
+        const payload: ApplyWebSettingsRequest = {
+          ...buildPersonalPayload(draft),
+          scope: 'chat',
+          project_root: projectRoot,
+          session_id: sessionId,
+          session_name: draft.session_name,
+        };
+        if (sp?.provider_allow?.length) payload.provider = draft.provider;
+        if (sp?.model_allow?.length) payload.model = draft.model;
+        if (sp?.template_allow?.length) payload.template_id = draft.template_id;
+        if (sp?.max_steps && sp.max_steps > 0) payload.max_steps = draft.max_steps;
+        if (sp?.max_tokens && sp.max_tokens > 0 && draft.max_tokens_set) {
+          payload.max_tokens = draft.max_tokens;
+          payload.max_tokens_set = true;
+        }
+        if (sp?.max_context_window && sp.max_context_window > 0 && draft.context_window_set) {
+          payload.context_window = draft.context_window;
+          payload.context_window_set = true;
+        }
+        if (sp?.max_auto_compact_pct && sp.max_auto_compact_pct > 0) {
+          payload.auto_compact_context_pct = draft.auto_compact_context_pct;
+        }
+        if ((sp?.temperature_min != null || sp?.temperature_max != null) && draft.temperature_set) {
+          payload.temperature = draft.temperature;
+          payload.temperature_set = true;
+        }
+        if (sp?.allow_thinking_level) payload.thinking_level = draft.thinking_level;
+        if (sp?.allow_memory_toggle) payload.memory_enabled = draft.memory_enabled;
+        if (sp?.allow_decisions_toggle) payload.decisions_enabled = draft.decisions_enabled;
+        if (sp?.allow_council_toggle || activePolicy?.capabilities?.chats?.use_council) {
+          payload.council_enabled = draft.council_enabled;
+          payload.council_actors = draft.council_actors;
+        }
+        if (sp?.allow_system_prompt_extra) payload.system_prompt_extra = draft.system_prompt_extra;
+        if (sp?.allow_stt_quality) payload.stt_quality = draft.stt_quality;
+        if (sp?.max_stt_sample_rate && sp.max_stt_sample_rate > 0) {
+          payload.stt_sample_rate = draft.stt_sample_rate;
+        }
+        if (canEditTools) {
+          if (res?.mcp_servers?.allow?.length) payload.mcp_enabled = draft.mcp_enabled;
+          if (res?.builtin_tools?.allow?.length || res?.builtin_tools?.ask?.length) {
+            payload.builtin_tools_allow = draft.builtin_tools_allow;
+            payload.builtin_tools_deny = draft.builtin_tools_deny;
+          }
+          if (res?.skills_allow?.length) {
+            payload.skills_allow = draft.skills_allow;
+            payload.skills_deny = draft.skills_deny;
+          }
+        }
+        await api.applySettings(payload);
+      } else {
+        await api.applySettings({ ...draft, scope });
+      }
       onApplied();
       onClose();
     } catch (e) {
@@ -191,29 +358,13 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
         className={`settings-modal ${isLookThreeCol ? 'is-look-studio' : ''}`}
         role="dialog"
         aria-labelledby="settings-title"
-        data-testid="settings.modal"
+        data-testid={`settings.surface.${surface}`}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="settings-modal-header">
-          <h2 id="settings-title">Settings</h2>
-          {tab !== 'users' && hasSession && (
-            <div className="settings-scope-toggle">
-              <button
-                type="button"
-                className={scope === 'chat' ? 'is-active' : ''}
-                onClick={() => setScope('chat')}
-              >
-                Chat
-              </button>
-              <button
-                type="button"
-                className={scope === 'project' ? 'is-active' : ''}
-                onClick={() => setScope('project')}
-              >
-                Project
-              </button>
-            </div>
-          )}
+          <h2 id="settings-title">
+            {surface === 'project' ? 'Project Settings' : 'Personal Preferences'}
+          </h2>
           {isLookStudio && (
             <button
               type="button"
@@ -427,10 +578,25 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                   Max steps
                   <input
                     type="number"
+                    min={1}
+                    max={!isAdmin && sp?.max_steps ? sp.max_steps : 200}
                     value={draft.max_steps ?? 0}
                     onChange={(e) => patch({ max_steps: Number(e.target.value) })}
                   />
                 </label>
+                {(isAdmin || (sp?.max_auto_compact_pct ?? 0) > 0) && (
+                  <label className="settings-field">
+                    Auto-compact context (%)
+                    <input
+                      data-setting-key="auto_compact_context_pct"
+                      type="number"
+                      min={0}
+                      max={!isAdmin && sp?.max_auto_compact_pct ? sp.max_auto_compact_pct : 100}
+                      value={draft.auto_compact_context_pct ?? 0}
+                      onChange={(e) => patch({ auto_compact_context_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                )}
                 <label className="settings-field">
                   Chain of thought
                   <input
@@ -540,7 +706,7 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                 />
               </>
             )}
-            {!loading && draft && tab === 'tools' && (
+            {!loading && draft && tab === 'tools' && isAdmin && (
               <PermissionsEditor
                 rules={draft.permissions ?? []}
                 onChange={(permissions) => patch({ permissions })}
@@ -552,19 +718,23 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                   <input type="checkbox" checked={!!draft.stt_enabled} onChange={(e) => patch({ stt_enabled: e.target.checked })} />
                   Voice input enabled
                 </label>
-                <label className="settings-field">
-                  STT driver
-                  <select value={draft.stt_driver ?? ''} onChange={(e) => patch({ stt_driver: e.target.value })}>
-                    <option value="">driver default</option>
-                    {(settings?.stt_driver_options ?? ['llama']).filter(Boolean).map((id) => (
-                      <option key={id} value={id}>{id}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="settings-field">
-                  STT model
-                  <input value={draft.stt_model ?? ''} onChange={(e) => patch({ stt_model: e.target.value })} />
-                </label>
+                {isAdmin && (
+                  <>
+                    <label className="settings-field">
+                      STT driver
+                      <select value={draft.stt_driver ?? ''} onChange={(e) => patch({ stt_driver: e.target.value })}>
+                        <option value="">driver default</option>
+                        {(settings?.stt_driver_options ?? ['llama']).filter(Boolean).map((id) => (
+                          <option key={id} value={id}>{id}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="settings-field">
+                      STT model
+                      <input value={draft.stt_model ?? ''} onChange={(e) => patch({ stt_model: e.target.value })} />
+                    </label>
+                  </>
+                )}
                 <label className="settings-field">
                   Transcription language
                   <select value={draft.stt_language ?? 'auto'} onChange={(e) => patch({ stt_language: e.target.value })}>
@@ -573,14 +743,16 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                     ))}
                   </select>
                 </label>
-                <label className="settings-field">
-                  Transcription quality
-                  <select value={draft.stt_quality ?? ''} onChange={(e) => patch({ stt_quality: e.target.value })}>
-                    {['', 'fast', 'balanced', 'careful'].map((id) => (
-                      <option key={id || 'off'} value={id}>{id || 'driver default'}</option>
-                    ))}
-                  </select>
-                </label>
+                {(isAdmin || sp?.allow_stt_quality) && (
+                  <label className="settings-field">
+                    Transcription quality
+                    <select value={draft.stt_quality ?? ''} onChange={(e) => patch({ stt_quality: e.target.value })}>
+                      {['', 'fast', 'balanced', 'careful'].map((id) => (
+                        <option key={id || 'off'} value={id}>{id || 'driver default'}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="settings-toggle">
                   <input type="checkbox" checked={!!draft.stt_trim_silence} onChange={(e) => patch({ stt_trim_silence: e.target.checked })} />
                   Trim silence
@@ -589,14 +761,25 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                   Silence level
                   <input type="number" min={0} max={1} step={0.05} value={draft.stt_silence_level ?? 0} onChange={(e) => patch({ stt_silence_level: Number(e.target.value) })} />
                 </label>
-                <label className="settings-field">
-                  Capture device
-                  <input value={draft.stt_capture_device ?? 'default'} onChange={(e) => patch({ stt_capture_device: e.target.value })} />
-                </label>
-                <label className="settings-field">
-                  Sample rate
-                  <input type="number" min={8000} max={48000} step={1000} value={draft.stt_sample_rate ?? 16000} onChange={(e) => patch({ stt_sample_rate: Number(e.target.value) })} />
-                </label>
+                {isAdmin && (
+                  <label className="settings-field">
+                    Capture device
+                    <input value={draft.stt_capture_device ?? 'default'} onChange={(e) => patch({ stt_capture_device: e.target.value })} />
+                  </label>
+                )}
+                {(isAdmin || (sp?.max_stt_sample_rate ?? 0) > 0) && (
+                  <label className="settings-field">
+                    Sample rate
+                    <input
+                      type="number"
+                      min={8000}
+                      max={!isAdmin && sp?.max_stt_sample_rate ? sp.max_stt_sample_rate : 48000}
+                      step={1000}
+                      value={draft.stt_sample_rate ?? 16000}
+                      onChange={(e) => patch({ stt_sample_rate: Number(e.target.value) })}
+                    />
+                  </label>
+                )}
               </>
             )}
             {!loading && draft && tab === 'shortcuts' && (
@@ -654,6 +837,17 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                         </option>
                       ))}
                     </select>
+                  </label>
+                )}
+                {surface === 'personal' && (
+                  <label className="settings-toggle">
+                    <input
+                      data-setting-key="allow_project_theme_override"
+                      type="checkbox"
+                      checked={!!draft.allow_project_theme_override}
+                      onChange={(e) => patch({ allow_project_theme_override: e.target.checked })}
+                    />
+                    Allow projects to override my theme
                   </label>
                 )}
                 {isSettingVisible('ui_corners') && (
@@ -838,19 +1032,6 @@ export function SettingsModal({ projectRoot, sessionId, isAdmin = true, onClose,
                       onChange={(e) => patch({ tool_expand_show_result: e.target.checked })}
                     />
                     Tool expand: result
-                  </label>
-                )}
-                {isSettingVisible('auto_compact_context_pct') && (
-                  <label className="settings-field">
-                    Auto-compact context (%)
-                    <input
-                      data-setting-key="auto_compact_context_pct"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={draft.auto_compact_context_pct ?? 0}
-                      onChange={(e) => patch({ auto_compact_context_pct: Number(e.target.value) })}
-                    />
                   </label>
                 )}
                 {(!lookZoneFilter ||

@@ -50,7 +50,7 @@ With wuji.auto_sync: true, refresh runs automatically on each command.`,
 				if err != nil {
 					return err
 				}
-				if res.Connected {
+				if res.Added > 0 || res.Updated > 0 || res.Connected {
 					if err := app.Config.Save(); err != nil {
 						return err
 					}
@@ -62,7 +62,7 @@ With wuji.auto_sync: true, refresh runs automatically on each command.`,
 				fmt.Fprintf(os.Stdout, "updated: %d\n", res.Updated)
 				fmt.Fprintf(os.Stdout, "saved: %v\n", res.Saved)
 				fmt.Fprintf(os.Stdout, "message: %s\n", res.Message)
-				if res.Connected {
+				if res.Connected || res.Added > 0 || res.Updated > 0 {
 					return printProviderTable(app.Config)
 				}
 				return nil

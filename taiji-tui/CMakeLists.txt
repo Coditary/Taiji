@@ -206,6 +206,7 @@ set(TAIJI_TUI_SOURCES
     src/chat_message.cpp
     src/chat_message_chrome.cpp
     src/assistant_markdown.cpp
+    src/persona_segments.cpp
     src/queue_status_bar.cpp
     src/left_label.cpp
     src/session_sidebar.cpp
@@ -223,6 +224,7 @@ set(TAIJI_TUI_SOURCES
     src/composer_attachments.cpp
     src/composer_image_clipboard.cpp
     src/composer_image_modal.cpp
+    src/new_project_modal.cpp
     src/agent_transcript_view.cpp
     src/composer_palette.cpp
     src/composer_workspace.cpp
@@ -328,6 +330,11 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_thinking_picker.cpp
         tests/components/test_settings_cycle_arrows.cpp
         tests/components/test_settings_redesign.cpp
+        tests/components/test_settings_surfaces.cpp
+        tests/components/test_chat_empty_state.cpp
+        tests/components/test_session_sidebar_draft_row.cpp
+        tests/components/test_persona_segments.cpp
+        tests/components/test_chat_scroll_wheel.cpp
         tests/components/test_settings_look_studio.cpp
         tests/components/test_settings_web_users.cpp
         tests/components/test_chat_input_theme_chrome.cpp

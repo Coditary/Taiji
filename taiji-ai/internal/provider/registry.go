@@ -85,6 +85,27 @@ func (r *Registry) Get(id string) (Provider, error) {
 	return p, nil
 }
 
+// EnsureFromConfig registers providers that were added to cfg after the registry was built.
+func (r *Registry) EnsureFromConfig(cfg *taijicfg.Config) error {
+	if r == nil || cfg == nil {
+		return nil
+	}
+	if r.providers == nil {
+		r.providers = map[string]Provider{}
+	}
+	for id, pc := range cfg.Providers {
+		if _, ok := r.providers[id]; ok {
+			continue
+		}
+		p, err := buildProvider(id, pc, cfg)
+		if err != nil {
+			return fmt.Errorf("provider %q: %w", id, err)
+		}
+		r.providers[id] = p
+	}
+	return nil
+}
+
 // List returns all provider ids and types.
 func (r *Registry) List() []Info {
 	out := make([]Info, 0, len(r.providers))

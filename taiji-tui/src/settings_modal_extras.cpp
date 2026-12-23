@@ -270,11 +270,12 @@ std::string SettingsModal::format_context_window(int tokens) const {
 
 void SettingsModal::toggle_scope() {
     if (chat_only_) {
+        set_surface(surface_ == Surface::Personal ? Surface::Chat : Surface::Personal);
+        note_dirty();
         return;
     }
-    draft_.scope = draft_.scope == "chat" ? "project" : "chat";
-    rebuild_rows();
-    selected_row_ = first_interactive_row();
+    const Surface next = static_cast<Surface>((static_cast<int>(surface_) + 1) % 4);
+    set_surface(next);
     note_dirty();
 }
 
@@ -1713,6 +1714,16 @@ void SettingsModal::set_web_admin_state_for_test(const WebAdminState& state) {
 }
 
 void SettingsModal::select_category_for_test(Category cat) {
+    if (!category_visible_on_surface(cat)) {
+        if (cat == Category::WebUsers) {
+            surface_ = Surface::Admin;
+        } else if (cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
+                   cat == Category::ToolsSkills) {
+            surface_ = Surface::Chat;
+        } else {
+            surface_ = Surface::Personal;
+        }
+    }
     set_category(cat);
     focus_nav_ = false;
     focus_preview_ = false;

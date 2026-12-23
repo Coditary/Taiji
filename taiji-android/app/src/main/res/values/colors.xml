@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="taiji_bg">#222222</color>
+    <color name="taiji_surface">#1A1A1A</color>
+    <color name="taiji_elevated">#2A2A2A</color>
+    <color name="taiji_border">#585550</color>
+    <color name="taiji_text">#E0DCD5</color>
+    <color name="taiji_muted">#9A958E</color>
+    <color name="taiji_accent">#D68CA5</color>
+    <color name="taiji_ok">#73DACA</color>
+</resources>

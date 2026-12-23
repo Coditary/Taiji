@@ -8,6 +8,7 @@
 #include "model_display.hpp"
 #include "settings_modal.hpp"
 #include "composer_image_modal.hpp"
+#include "new_project_modal.hpp"
 #include "agent_transcript_view.hpp"
 #include "chat_input_bar.hpp"
 #include "speech_mic_button.hpp"
@@ -60,6 +61,7 @@ class AppShell : public tuinator::Widget {
         context_menu_ = std::make_unique<SessionContextMenu>(theme);
         settings_modal_ = std::make_unique<SettingsModal>(theme);
         image_modal_ = std::make_unique<ComposerImageModal>(theme);
+        new_project_modal_ = std::make_unique<NewProjectModal>(theme);
         agent_transcript_owned_ = std::make_unique<AgentTranscriptView>(theme);
         agent_transcript_ = agent_transcript_owned_.get();
     }
@@ -67,6 +69,7 @@ class AppShell : public tuinator::Widget {
     SessionContextMenu* context_menu() { return context_menu_.get(); }
     SettingsModal* settings_modal() { return settings_modal_.get(); }
     ComposerImageModal* image_modal() { return image_modal_.get(); }
+    NewProjectModal* new_project_modal() { return new_project_modal_.get(); }
     AgentTranscriptView* agent_transcript() { return agent_transcript_; }
 
     void install_transcript_overlay() {
@@ -105,6 +108,9 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr) {
             image_modal_->layout(bounds_);
         }
+        if (new_project_modal_ != nullptr) {
+            new_project_modal_->layout(bounds_);
+        }
         if (agent_transcript_ != nullptr) {
             agent_transcript_->layout(bounds_);
         }
@@ -121,6 +127,9 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr) {
             image_modal_->set_on_dirty(on_dirty_);
         }
+        if (new_project_modal_ != nullptr) {
+            new_project_modal_->set_on_dirty(on_dirty_);
+        }
         if (agent_transcript_ != nullptr) {
             agent_transcript_->set_on_dirty(on_dirty_);
         }
@@ -132,6 +141,11 @@ class AppShell : public tuinator::Widget {
         }
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             if (tuinator::Widget* hit = agent_transcript_->hit_test(point)) {
+                return hit;
+            }
+        }
+        if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
+            if (tuinator::Widget* hit = new_project_modal_->hit_test(point)) {
                 return hit;
             }
         }
@@ -160,6 +174,9 @@ class AppShell : public tuinator::Widget {
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             return true;
         }
+        if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
+            return true;
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return true;
         }
@@ -183,6 +200,9 @@ class AppShell : public tuinator::Widget {
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             agent_transcript_->paint(ctx);
         }
+        if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
+            new_project_modal_->paint(ctx);
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             image_modal_->paint(ctx);
         }
@@ -199,6 +219,11 @@ class AppShell : public tuinator::Widget {
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             if (agent_transcript_->handle_event(event)) {
                 mark_dirty();
+                return true;
+            }
+        }
+        if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
+            if (new_project_modal_->handle_event(event)) {
                 return true;
             }
         }
@@ -240,6 +265,9 @@ class AppShell : public tuinator::Widget {
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             return agent_transcript_->hit_test_focusable(point);
         }
+        if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
+            return new_project_modal_->hit_test_focusable(point);
+        }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return image_modal_->hit_test_focusable(point);
         }
@@ -261,6 +289,7 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<SessionContextMenu> context_menu_;
     std::unique_ptr<SettingsModal> settings_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
+    std::unique_ptr<NewProjectModal> new_project_modal_;
     AgentTranscriptView* agent_transcript_ = nullptr;
     std::unique_ptr<AgentTranscriptView> agent_transcript_owned_;
     std::function<bool(const tuinator::Event&)> preprocess_event_;
@@ -942,6 +971,7 @@ void ChatApp::set_root() {
     session_context_menu_ = shell->context_menu();
     settings_modal_ = shell->settings_modal();
     image_preview_modal_ = shell->image_modal();
+    new_project_modal_ = shell->new_project_modal();
     agent_transcript_ = shell->agent_transcript();
     settings_modal_->set_handle(taiji_handle_);
     settings_modal_->set_on_preview_baseline([this](const SettingsModal::Draft& draft) {
@@ -1082,6 +1112,9 @@ void ChatApp::set_root() {
     input_->set_on_change([this](const std::string& value) {
         if (message_composer_ != nullptr) {
             message_composer_->notify_input_changed(value);
+        }
+        if (session_nav_ != nullptr && taiji_handle_ != 0 && taiji_session_is_draft(taiji_handle_) != 0) {
+            session_nav_->set_draft_title(value);
         }
         if (input_ != nullptr) {
             input_->mark_dirty();
@@ -1238,7 +1271,8 @@ void ChatApp::set_root() {
         }
         const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
         const bool transcript_open = agent_transcript_ != nullptr && agent_transcript_->is_open();
-        if (settings_open || transcript_open) {
+        const bool new_project_open = new_project_modal_ != nullptr && new_project_modal_->is_open();
+        if (settings_open || transcript_open || new_project_open) {
             return false;
         }
         if (ui_key_ctrl_char(*key, 's')) {
@@ -1438,7 +1472,8 @@ void ChatApp::set_root() {
         [this](const std::string& project_root, const std::string& session_id, tuinator::Point position) {
             show_session_context_menu(position, project_root, session_id);
         },
-        [this]() { open_settings_modal(); }, [this]() { prompt_add_workspace_folder(); });
+        [this]() { open_settings_modal(); }, [this]() { prompt_add_workspace_folder(); },
+        [this]() { prompt_create_project(); });
     session_nav_ = session_nav.get();
     session_nav->refresh(taiji_handle_);
 
@@ -1997,13 +2032,14 @@ void ChatApp::note_chat_model_label(const std::string& next) {
     chat_model_label_ = next;
 }
 
-void ChatApp::apply_assistant_author_labels(TurnView& view, const ChatTurn& turn) const {
-    const std::string label = assistant_author_label_for_turn(turn);
+void ChatApp::apply_assistant_author_labels(TurnView& view, const ChatTurn& /*turn*/) const {
+    // Agent & model now live in the colored TurnMetricsNote prefix below the reply.
+    // Only [[[PERSONA]]] headers render above assistant segments.
     if (view.assistant != nullptr) {
-        view.assistant->set_author_label(label);
+        view.assistant->set_author_label("");
     }
     if (view.assistant_lead != nullptr) {
-        view.assistant_lead->set_author_label(label);
+        view.assistant_lead->set_author_label("");
     }
 }
 
@@ -2417,8 +2453,26 @@ void ChatApp::submit_message(const std::string& text) {
         handle_decisions_command();
         return;
     }
-    if (trimmed == "/settings") {
-        open_settings_modal();
+    if (trimmed == "/settings" || trimmed == "/prefs") {
+        open_settings_surface(SettingsModal::Surface::Personal);
+        return;
+    }
+    if (trimmed == "/project settings") {
+        open_settings_surface(SettingsModal::Surface::Project);
+        return;
+    }
+    if (trimmed == "/chat settings") {
+        open_settings_surface(SettingsModal::Surface::Chat);
+        return;
+    }
+    if (trimmed == "/admin") {
+        open_settings_surface(SettingsModal::Surface::Admin);
+        return;
+    }
+
+    if (pending_new_project_name_) {
+        pending_new_project_name_ = false;
+        create_standalone_project(trimmed);
         return;
     }
 
@@ -2439,6 +2493,9 @@ void ChatApp::submit_message(const std::string& text) {
         return;
     }
 
+    if (session_nav_ != nullptr) {
+        session_nav_->set_draft_title(trimmed);
+    }
     if (input_ != nullptr) {
         input_->set_value("");
     }
@@ -2959,12 +3016,16 @@ void ChatApp::refresh_mcp_sidebar() {
 }
 
 void ChatApp::open_settings_modal() {
+    open_settings_surface(SettingsModal::Surface::Personal);
+}
+
+void ChatApp::open_settings_surface(SettingsModal::Surface surface) {
     if (settings_modal_ == nullptr || taiji_handle_ == 0) {
         return;
     }
     settings_modal_->set_handle(taiji_handle_);
     app_.set_pointer_hover_tracking(true);
-    settings_modal_->open();
+    settings_modal_->open_surface(surface);
     app_.repaint_all();
 }
 
@@ -3078,11 +3139,10 @@ bool ChatApp::prompt_allows_quick_actions() const {
     if (empty_state_ == nullptr || !empty_state_->is_visible()) {
         return false;
     }
-    const bool prompt_empty = input_ == nullptr || input_->value().empty();
-    if (prompt_empty) {
-        return true;
+    if (input_ != nullptr && input_->is_focused()) {
+        return vim_modal_enabled_ && input_mode_ == UiInputMode::Normal;
     }
-    return vim_modal_enabled_ && input_mode_ == UiInputMode::Normal;
+    return true;
 }
 
 void ChatApp::sync_vim_composer_intercept() {
@@ -3981,10 +4041,30 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
                                             TurnMetricsNote::reserved_right_width(show_actions, version_count));
         }
         const std::string note = format_turn_metrics_line(taiji_handle_, metrics_input, stats_width);
-        if (!show_actions && note.empty()) {
+        std::string agent_label;
+        std::string model_label;
+        if (turn.status == TurnStatus::Done && !note.empty()) {
+            const std::string raw_author = assistant_author_label_for_turn(turn);
+            const std::size_t lp = raw_author.find(" (");
+            const std::size_t rp = raw_author.rfind(')');
+            if (lp != std::string::npos && rp != std::string::npos && rp > lp + 2) {
+                agent_label = raw_author.substr(0, lp);
+                model_label = raw_author.substr(lp + 2, rp - (lp + 2));
+            } else {
+                agent_label = !raw_author.empty() ? raw_author : (!template_display_name_.empty() ? template_display_name_ : "Taiji");
+                model_label = chat_model_label_;
+            }
+            // Strip leading nerd-font icon glyph if present so agent name reads cleanly in metrics.
+            const std::string icon_prefix = std::string(kNfModel) + " ";
+            if (agent_label.compare(0, icon_prefix.size(), icon_prefix) == 0) {
+                agent_label.erase(0, icon_prefix.size());
+            }
+        }
+        if (!show_actions && note.empty() && agent_label.empty() && model_label.empty()) {
             view.metrics->clear();
         } else {
-            view.metrics->set_content(note, show_actions, turn.active_version, version_count);
+            view.metrics->set_content(note, show_actions, turn.active_version, version_count,
+                                      std::move(agent_label), std::move(model_label));
         }
     }
     refresh_user_edit_highlights();
@@ -4184,7 +4264,8 @@ bool ChatApp::try_graph_hotkey(const tuinator::KeyPress& key) {
         return false;
     }
     const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
-    if (settings_open) {
+    const bool new_project_open = new_project_modal_ != nullptr && new_project_modal_->is_open();
+    if (settings_open || new_project_open) {
         return false;
     }
     if (input_ != nullptr && input_->is_focused() && input_mode_ == UiInputMode::Insert) {
@@ -4808,6 +4889,8 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
 
     SessionContextMenu* menu = session_context_menu_;
 
+    const std::string settings_label = ui_tr("common", "app.settings_title");
+    const std::string settings_text = settings_label.empty() ? "Settings" : settings_label;
     const std::string project = project_root;
     if (session_id.empty()) {
         const std::string open_label = ui_shell("folder_menu.open");
@@ -4818,6 +4901,11 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
                                      [this, project]() { open_workspace_folder(project); }},
             SessionContextMenu::Item{new_label.empty() ? "New chat" : new_label,
                                      [this, project]() { create_new_session(project); }},
+            SessionContextMenu::Item{settings_text,
+                                     [this, project]() {
+                                         open_workspace_folder(project);
+                                         open_settings_surface(SettingsModal::Surface::Project);
+                                     }},
             SessionContextMenu::Item{delete_label.empty() ? "Remove" : delete_label,
                                      [this, project]() { delete_project(project); }},
         });
@@ -4827,9 +4915,25 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
     }
 
     const std::string id = session_id;
+    const std::string delete_text =
+        ui_shell("session_menu.delete").empty() ? "Delete" : ui_shell("session_menu.delete");
     menu->set_items({
         SessionContextMenu::Item{ui_shell("session_menu.open").empty() ? "Open" : ui_shell("session_menu.open"), [this, project, id]() { switch_to_session(project, id); }},
-        SessionContextMenu::Item{ui_shell("session_menu.delete").empty() ? "Delete" : ui_shell("session_menu.delete"), [this, project, id]() { delete_session(project, id); }},
+        SessionContextMenu::Item{settings_text, [this, project, id]() {
+                                     switch_to_session(project, id);
+                                     open_settings_surface(SettingsModal::Surface::Chat);
+                                 }},
+        SessionContextMenu::Item{delete_text, [this, menu, position, project, id, delete_text]() {
+                                     menu->set_items({
+                                         SessionContextMenu::Item{"Cancel", []() {}},
+                                         SessionContextMenu::Item{"Confirm " + delete_text,
+                                                                  [this, project, id]() {
+                                                                      delete_session(project, id);
+                                                                  }},
+                                     });
+                                     menu->show(position);
+                                     app_.repaint_all();
+                                 }},
     });
     menu->show(position);
     app_.repaint_all();
@@ -4987,6 +5091,61 @@ std::optional<std::string> pick_directory_dialog() {
 }
 
 } // namespace
+
+void ChatApp::prompt_create_project() {
+    if (taiji_handle_ == 0 || new_project_modal_ == nullptr) {
+        return;
+    }
+    new_project_modal_->open([this](const std::string& name) {
+        create_standalone_project(name);
+    });
+    app_.repaint_all();
+}
+
+void ChatApp::create_standalone_project(const std::string& name) {
+    if (taiji_handle_ == 0 || name.empty()) {
+        return;
+    }
+    cancel_edit_turn();
+    if (worker_busy_) {
+        taiji_cancel(taiji_handle_);
+    }
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+    worker_busy_ = false;
+    has_active_turn_ = false;
+
+    char* error = nullptr;
+    if (taiji_project_create(taiji_handle_, const_cast<char*>(name.c_str()), &error) == 0) {
+        if (error != nullptr) {
+            set_footer_status(std::string("Could not create project: ") + error);
+            std::free(error);
+        }
+        return;
+    }
+    if (error != nullptr) {
+        std::free(error);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        turns_.clear();
+        job_queue_.clear();
+    }
+    for (std::size_t idx = 0; idx < turn_views_.size(); ++idx) {
+        clear_turn_view(idx);
+    }
+    request_chat_layout_refresh();
+    flush_chat_layout(true);
+    reload_turns_from_backend();
+    refresh_session_sidebar();
+    refresh_session_nav();
+    refresh_context_sidebar();
+    refresh_status_footer();
+    set_footer_status("Created project: " + name);
+    focus_input();
+}
 
 void ChatApp::prompt_add_workspace_folder() {
     if (taiji_handle_ == 0) {
@@ -5154,6 +5313,9 @@ void ChatApp::create_new_session(const std::string& project_root) {
     refresh_status_footer();
     sync_empty_state();
     apply_composer_after_session_nav(project_root);
+    if (session_nav_ != nullptr) {
+        session_nav_->set_draft_title(input_ != nullptr ? input_->value() : "");
+    }
     focus_input();
 }
 

@@ -3,6 +3,8 @@ import type {
   ApplyWebSettingsRequest,
   AuthMeResponse,
   ContextPanelSnapshot,
+  GroupRecord,
+  GroupsListResponse,
   HealthResponse,
   LoginResponse,
   ProjectsSidebar,
@@ -10,10 +12,13 @@ import type {
   QuestionRequest,
   RegisterResponse,
   SessionSnapshot,
+  UpsertGroupRequest,
   UserRole,
   UsersListResponse,
   UserSummary,
   WebSettings,
+  WorkspaceProject,
+  CreateWorkspaceProjectRequest,
 } from '../types/protocol';
 import { notifyNativeAuthExpired, type MobileStatus } from './mobile';
 
@@ -101,10 +106,10 @@ export const api = {
 
   listUsers: () => request<UsersListResponse>('/api/v1/admin/users'),
 
-  createUser: (username: string, password: string, role: UserRole) =>
+  createUser: (username: string, password: string, role: UserRole, groupIds?: string[]) =>
     request<UserSummary>('/api/v1/admin/users', {
       method: 'POST',
-      body: JSON.stringify({ username, password, role }),
+      body: JSON.stringify({ username, password, role, ...(groupIds ? { group_ids: groupIds } : {}) }),
     }),
 
   approveUser: (userId: string, role: UserRole = 'user') =>
@@ -113,7 +118,10 @@ export const api = {
       body: JSON.stringify({ role }),
     }),
 
-  updateUser: (userId: string, payload: { username?: string; password?: string; role?: UserRole }) =>
+  updateUser: (
+    userId: string,
+    payload: { username?: string; password?: string; role?: UserRole; group_ids?: string[] },
+  ) =>
     request<UserSummary>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
@@ -121,6 +129,25 @@ export const api = {
 
   deleteUser: (userId: string) =>
     request<void>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+
+  listGroups: () => request<GroupsListResponse>('/api/v1/admin/groups'),
+
+  createGroup: (payload: UpsertGroupRequest) =>
+    request<GroupRecord>('/api/v1/admin/groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateGroup: (groupId: string, payload: UpsertGroupRequest) =>
+    request<GroupRecord>(`/api/v1/admin/groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteGroup: (groupId: string) =>
+    request<void>(`/api/v1/admin/groups/${encodeURIComponent(groupId)}`, {
       method: 'DELETE',
     }),
 
@@ -156,6 +183,40 @@ export const api = {
   removeWorkspace: (path: string) =>
     request<ProjectsSidebar>('/api/v1/workspaces/remove', {
       method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+
+  listProjects: () => request<{ projects: WorkspaceProject[] }>('/api/v1/projects'),
+
+  createProject: (payload: CreateWorkspaceProjectRequest) =>
+    request<WorkspaceProject>('/api/v1/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProject: (
+    projectId: string,
+    payload: { name?: string; description?: string; settings?: WorkspaceProject['settings'] },
+  ) =>
+    request<WorkspaceProject>(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProject: (projectId: string) =>
+    request<void>(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    }),
+
+  addProjectFolder: (projectId: string, path: string) =>
+    request<WorkspaceProject>(`/api/v1/projects/${encodeURIComponent(projectId)}/folders`, {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+
+  removeProjectFolder: (projectId: string, path: string) =>
+    request<WorkspaceProject>(`/api/v1/projects/${encodeURIComponent(projectId)}/folders`, {
+      method: 'DELETE',
       body: JSON.stringify({ path }),
     }),
 
@@ -238,6 +299,14 @@ export const api = {
     });
     return request<WebSettings>(`/api/v1/settings?${params.toString()}`);
   },
+
+  getPersonalSettings: () => request<WebSettings>('/api/v1/settings/personal'),
+
+  patchPersonalSettings: (payload: Partial<ApplyWebSettingsRequest>) =>
+    request<{ ok: boolean }>('/api/v1/settings/personal', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   applySettings: (payload: ApplyWebSettingsRequest) =>
     request<{ ok: boolean }>('/api/v1/settings', {

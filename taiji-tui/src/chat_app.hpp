@@ -47,6 +47,7 @@
 
 class SpeechMicButton;
 class ComposerImageModal;
+class NewProjectModal;
 
 class ChatApp {
   public:
@@ -215,6 +216,8 @@ class ChatApp {
     void stash_new_session_composer_draft();
     void apply_composer_after_session_nav(const std::string& project_root);
     void prompt_add_workspace_folder();
+    void prompt_create_project();
+    void create_standalone_project(const std::string& name);
     void open_workspace_folder(const std::string& path);
     void reload_turns_from_backend();
     void clear_turn_view(std::size_t index);
@@ -240,6 +243,7 @@ class ChatApp {
     void refresh_todos_sidebar();
     void sync_activity_handles();
     void open_settings_modal();
+    void open_settings_surface(SettingsModal::Surface surface);
     void refresh_appearance_prefs();
     void apply_chat_spacing_prefs();
     void apply_navigation_prefs(const std::string& keybinding_style, const std::string& vim_escape_sequence,
@@ -323,6 +327,7 @@ class ChatApp {
     SettingsModal* settings_modal_ = nullptr;
     std::optional<SettingsModal::Draft> preview_layout_baseline_;
     ComposerImageModal* image_preview_modal_ = nullptr;
+    NewProjectModal* new_project_modal_ = nullptr;
     int last_terminal_width_ = 0;
     int last_terminal_height_ = 0;
     ChatTextInput* input_ = nullptr;
@@ -430,6 +435,7 @@ class ChatApp {
     std::chrono::steady_clock::time_point last_queue_ui_refresh_{};
     std::optional<std::size_t> pending_regenerate_turn_;
     std::optional<std::string> pending_regenerate_goal_;
+    bool pending_new_project_name_ = false;
     std::optional<std::size_t> pending_edit_turn_;
 
     struct PendingSttUpdate {

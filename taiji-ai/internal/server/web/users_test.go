@@ -383,6 +383,8 @@ func TestUserSettingsAndContextPanelAreSanitized(t *testing.T) {
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create carol status=%d body=%s", rr.Code, rr.Body.String())
 	}
+	var carol UserSummary
+	_ = json.NewDecoder(rr.Body).Decode(&carol)
 	rr = doReq(t, h, http.MethodPost, "/api/v1/auth/login", userAddr, LoginRequest{
 		Username: "carol",
 		Password: "carol-password",
@@ -407,24 +409,55 @@ func TestUserSettingsAndContextPanelAreSanitized(t *testing.T) {
 		t.Fatalf("carol settings leaked admin capabilities: tools=%v mcp=%v perms=%v", st.BuiltinToolsAvailable, st.MCPAvailable, st.Permissions)
 	}
 
-	// POST settings with scope=project must fail for chat-only user
+	// POST settings with scope=project must fail with 403 Forbidden for chat-only user
 	rr = doReq(t, h, http.MethodPost, "/api/v1/settings", userAddr, ApplyWebSettingsRequest{
 		Scope:       "project",
 		ProjectRoot: userWorkspaceAlias,
 		SessionID:   created.SessionID,
 		Provider:    "capture",
 	}, cookie)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("carol project-scope settings status=%d want 400", rr.Code)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("carol project-scope settings status=%d want 403", rr.Code)
 	}
 
-	// POST settings with chat scope can switch model on her own session
+	// Default group does NOT allow switching model/provider -> 403 Forbidden
 	rr = doReq(t, h, http.MethodPost, "/api/v1/settings", userAddr, ApplyWebSettingsRequest{
 		Scope:       "chat",
 		ProjectRoot: userWorkspaceAlias,
 		SessionID:   created.SessionID,
 		Provider:    "capture",
 		Model:       "alpha",
+	}, cookie)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("carol ungranted model switch status=%d want 403 body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Grant carol a group allowing provider=capture & model=alpha
+	rr = doReq(t, h, http.MethodPost, "/api/v1/admin/groups", "127.0.0.1:4444", UpsertGroupRequest{
+		ID:   "grp_model_users",
+		Name: "Model Users",
+		SettingsPolicy: GroupSettingsPolicy{
+			ProviderAllow: []string{"capture"},
+			ModelAllow:    []string{"alpha"},
+		},
+	}, nil)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create group status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(t, h, http.MethodPatch, "/api/v1/admin/users/"+carol.ID, "127.0.0.1:4444", UpdateUserRequest{
+		GroupIDs: []string{DefaultGroupID, "grp_model_users"},
+	}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("assign group status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Now POST settings with chat scope can switch to allowed provider/model
+	rr = doReq(t, h, http.MethodPost, "/api/v1/settings", userAddr, map[string]any{
+		"scope":        "chat",
+		"project_root": userWorkspaceAlias,
+		"session_id":   created.SessionID,
+		"provider":     "capture",
+		"model":        "alpha",
 	}, cookie)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("carol chat-scope model switch status=%d body=%s", rr.Code, rr.Body.String())

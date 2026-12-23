@@ -28,6 +28,14 @@ taiji-ai/bin/taiji-tools
 **/libtaiji.a
 **/libtaiji.h
 
+# Android app build outputs & local signing keystore
+taiji-android/.gradle/
+taiji-android/.keystore/
+taiji-android/build/
+taiji-android/app/build/
+taiji-android/dist/
+taiji-android/local.properties
+
 # Local clone of the Wuji CLI (separate repo; not vendored in Taiji)
 /wuji-ai/
 

@@ -112,15 +112,18 @@ type ProjectsSidebar = config.ProjectsSidebar
 
 // AuthMeResponse is GET /api/v1/auth/me.
 type AuthMeResponse struct {
-	Authenticated bool   `json:"authenticated"`
-	UserID        string `json:"user_id,omitempty"`
-	Username      string `json:"username,omitempty"`
-	Role          string `json:"role,omitempty"`
-	Local         bool   `json:"local"`
-	AuthMethod    string `json:"auth_method,omitempty"`
-	LAN           bool   `json:"lan"`
-	HasUsers      bool   `json:"has_users"`
-	SignupEnabled bool   `json:"signup_enabled"`
+	Authenticated   bool             `json:"authenticated"`
+	UserID          string           `json:"user_id,omitempty"`
+	Username        string           `json:"username,omitempty"`
+	Role            string           `json:"role,omitempty"`
+	IsAdmin         bool             `json:"is_admin"`
+	GroupIDs        []string         `json:"group_ids,omitempty"`
+	EffectivePolicy *EffectivePolicy `json:"effective_policy,omitempty"`
+	Local           bool             `json:"local"`
+	AuthMethod      string           `json:"auth_method,omitempty"`
+	LAN             bool             `json:"lan"`
+	HasUsers        bool             `json:"has_users"`
+	SignupEnabled   bool             `json:"signup_enabled"`
 }
 
 // LoginRequest is POST /api/v1/auth/login and POST /api/v1/auth/register.
@@ -138,11 +141,14 @@ type RegisterResponse struct {
 
 // LoginResponse is the 200 body for POST /api/v1/auth/login.
 type LoginResponse struct {
-	OK       bool   `json:"ok"`
-	Token    string `json:"token,omitempty"`
-	UserID   string `json:"user_id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	OK              bool             `json:"ok"`
+	Token           string           `json:"token,omitempty"`
+	UserID          string           `json:"user_id"`
+	Username        string           `json:"username"`
+	Role            string           `json:"role"`
+	IsAdmin         bool             `json:"is_admin"`
+	GroupIDs        []string         `json:"group_ids,omitempty"`
+	EffectivePolicy *EffectivePolicy `json:"effective_policy,omitempty"`
 }
 
 // UserSummary is a sanitized user account row returned to admins.
@@ -150,6 +156,8 @@ type UserSummary struct {
 	ID        string    `json:"id"`
 	Username  string    `json:"username"`
 	Role      string    `json:"role"`
+	IsAdmin   bool      `json:"is_admin"`
+	GroupIDs  []string  `json:"group_ids"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -158,6 +166,7 @@ type UserSummary struct {
 // UsersListResponse is GET /api/v1/admin/users.
 type UsersListResponse struct {
 	Users              []UserSummary `json:"users"`
+	Groups             []GroupRecord `json:"groups,omitempty"`
 	AllowSignup        bool          `json:"allow_signup"`
 	LANRunning         bool          `json:"lan_running"`
 	LoginURL           string        `json:"login_url,omitempty"`
@@ -168,9 +177,10 @@ type UsersListResponse struct {
 
 // CreateUserRequest is POST /api/v1/admin/users.
 type CreateUserRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Role     string `json:"role"`
+	Username string   `json:"username"`
+	Password string   `json:"password"`
+	Role     string   `json:"role"`
+	GroupIDs []string `json:"group_ids,omitempty"`
 }
 
 // ApproveUserRequest is POST /api/v1/admin/users/{userId}/approve.
@@ -191,9 +201,25 @@ type RevokePairedResponse struct {
 
 // UpdateUserRequest is PATCH /api/v1/admin/users/{userId}.
 type UpdateUserRequest struct {
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
-	Role     string `json:"role,omitempty"`
+	Username string   `json:"username,omitempty"`
+	Password string   `json:"password,omitempty"`
+	Role     string   `json:"role,omitempty"`
+	GroupIDs []string `json:"group_ids,omitempty"`
+}
+
+// GroupsListResponse is GET /api/v1/admin/groups.
+type GroupsListResponse struct {
+	Groups []GroupRecord `json:"groups"`
+}
+
+// UpsertGroupRequest is POST /api/v1/admin/groups and PATCH /api/v1/admin/groups/{groupId}.
+type UpsertGroupRequest struct {
+	ID             string              `json:"id,omitempty"`
+	Name           string              `json:"name"`
+	Description    string              `json:"description,omitempty"`
+	Capabilities   GroupCapabilities   `json:"capabilities"`
+	Resources      GroupResources      `json:"resources"`
+	SettingsPolicy GroupSettingsPolicy `json:"settings_policy"`
 }
 
 // UpdateSelfRequest is PATCH /api/v1/auth/me for a signed-in user to update
