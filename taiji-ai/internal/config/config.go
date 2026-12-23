@@ -29,6 +29,7 @@ type Config struct {
 	UI              UIConfig                  `yaml:"ui"`
 	STT             STTConfig                 `yaml:"stt"`
 	TTS             TTSConfig                 `yaml:"tts"`
+	Call            CallConfig                `yaml:"call"`
 	Tools           ToolsConfig               `yaml:"tools"`
 	Root            string                    `yaml:"-"`
 	// StorageLocal is true when runtime data lives in <root>/.taiji (e.g. --local).
@@ -315,6 +316,7 @@ type fileConfig struct {
 	UI               UIConfig                  `yaml:"ui,omitempty"`
 	STT              STTConfig                 `yaml:"stt,omitempty"`
 	TTS              TTSConfig                 `yaml:"tts,omitempty"`
+	Call             CallConfig                `yaml:"call,omitempty"`
 	Tools            ToolsConfig               `yaml:"tools,omitempty"`
 	// Chat holds settings-modal preferences that follow the user, not the folder.
 	Chat map[string]any `yaml:"chat,omitempty"`
@@ -353,11 +355,15 @@ func (c *Config) Save() error {
 		fc.UI = c.UI
 		fc.STT = c.STT
 		fc.TTS = c.TTS
+		fc.Call = c.Call
 	}
 	if err := SaveGlobalUserPrefs(c.UI, c.STT); err != nil {
 		return err
 	}
 	if err := SaveGlobalUserTTS(c.TTS); err != nil {
+		return err
+	}
+	if err := SaveGlobalUserCall(c.Call); err != nil {
 		return err
 	}
 	raw, err := yaml.Marshal(fc)

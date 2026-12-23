@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 )
@@ -32,7 +33,7 @@ const (
 	pcmReadChunkBytes     = 3200 // 100ms at 16kHz s16le mono
 )
 
-var nonSpeechMarkerRe = regexp.MustCompile(`(?i)\[(?:blank_audio|silence|music|noise|applause|laughter|inaudible)\]|\((?:silence|music|noise|applause|laughter|inaudible|musik|stille)\)`)
+var nonSpeechMarkerRe = regexp.MustCompile(`(?i)\[[^\[\]\r\n]{1,80}\]|\((?:blank_audio|silence|music|noise|applause|laughter|laughs|laughing|inaudible|typing|keyboard(?:\s+clicking)?|clicking|clicks?|tapping|tap|cough(?:ing|s)?|sigh(?:ing|s)?|breathing|breathe|snort(?:ing)?|sniff(?:ing)?|footsteps|rustling|static|beep(?:ing)?|buzz(?:ing)?|pop|thud|door|wind|panting|groan(?:ing)?|gasp(?:ing)?|yawn(?:ing)?|cheering|whispering|snoring|clearing\s+throat|sound|audio|musik|stille|geräusch(?:e)?|rauschen|tippen|tastatur(?:klappern)?|klick(?:en)?|husten|seufzen|atmen|lachen|applaus)\)|\*(?:typing|keyboard(?:\s+clicking)?|clicking|clicks?|tapping|cough(?:ing|s)?|sigh(?:ing|s)?|laughs?|laughing|snort(?:ing)?|sniff(?:ing)?|gasp(?:ing)?|yawn(?:ing)?|groan(?:ing)?|rustling|beep|buzz|music|silence|applause|tippen|klicken|husten|seufzen|lachen)\*|[♪♫♩♬]+`)
 
 // LiveStreamConfig tunes continuous PCM utterance detection and partial updates.
 type LiveStreamConfig struct {
@@ -88,11 +89,19 @@ func DefaultLiveStreamConfig(cfg taijicfg.STTConfig) LiveStreamConfig {
 	return out
 }
 
-// CleanTranscriptText strips common Whisper non-speech placeholder markers.
+// CleanTranscriptText strips common Whisper non-speech placeholder markers
+// (e.g. [typing], [BLANK_AUDIO], (clicking), *typing*, music symbols) and returns
+// an empty string when no spoken letters or digits remain.
 func CleanTranscriptText(s string) string {
 	s = nonSpeechMarkerRe.ReplaceAllString(s, " ")
 	fields := strings.Fields(s)
-	return strings.TrimSpace(strings.Join(fields, " "))
+	cleaned := strings.TrimSpace(strings.Join(fields, " "))
+	for _, r := range cleaned {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return cleaned
+		}
+	}
+	return ""
 }
 
 // PCMRMS returns normalized RMS energy in [0, 1] for mono signed 16-bit LE PCM.

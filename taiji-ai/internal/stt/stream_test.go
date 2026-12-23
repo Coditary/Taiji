@@ -201,6 +201,46 @@ func TestRunLiveStreamDropsBlankAudioMarker(t *testing.T) {
 	}
 }
 
+func TestCleanTranscriptTextDropsNonSpeechAndTypingTags(t *testing.T) {
+	dropCases := []string{
+		"[typing]",
+		"[TYPING]",
+		"[keyboard clicking]",
+		"[clicking]",
+		"[tapping]",
+		"[sighs]",
+		"[coughing]",
+		"[some sound effect]",
+		"(typing)",
+		"(keyboard clicking)",
+		"(clicking)",
+		"(Tastaturklappern)",
+		"(tippen)",
+		"(Musik)",
+		"*typing*",
+		"*clicks*",
+		"♪ ♫",
+		"...",
+		"  [typing]  ...  (clicking) ",
+	}
+	for _, in := range dropCases {
+		if got := CleanTranscriptText(in); got != "" {
+			t.Errorf("CleanTranscriptText(%q) = %q, want empty", in, got)
+		}
+	}
+	keepCases := map[string]string{
+		"[typing] Hallo Welt": "Hallo Welt",
+		"Ja":                  "Ja",
+		"Okay.":               "Okay.",
+		"Nein, warte kurz":    "Nein, warte kurz",
+	}
+	for in, want := range keepCases {
+		if got := CleanTranscriptText(in); got != want {
+			t.Errorf("CleanTranscriptText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNormalizeAudioLevel(t *testing.T) {
 	lvl, speaking := NormalizeAudioLevel(0, 0.006)
 	if lvl != 0 || speaking {

@@ -190,6 +190,12 @@ class SettingsModal : public tuinator::Widget {
         std::string tts_base_url;
         std::string tts_api_key_env;
         std::string tts_command;
+        bool call_enabled = true;
+        bool call_voice_prompt = true;
+        bool call_tool_chime = true;
+        int call_silence_ms = 700;
+        std::string call_barge_in = "auto";
+        int call_echo_cooldown_ms = 550;
     };
 
     explicit SettingsModal(tuinator::Theme theme);

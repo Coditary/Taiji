@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/stt"
 	"github.com/coditary/taiji/internal/tts"
 )
@@ -30,6 +31,75 @@ func isEchoCancelledDevice(device string) bool {
 	lower := strings.ToLower(strings.TrimSpace(device))
 	return strings.Contains(lower, "echo-cancel") || strings.Contains(lower, "echo_cancel") ||
 		strings.Contains(lower, "webrtc-aec") || strings.Contains(lower, "aec")
+}
+
+func resolveCallAutoBargeIn(mode, captureDevice string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "on":
+		return true
+	case "off":
+		return false
+	default:
+		return isEchoCancelledDevice(captureDevice)
+	}
+}
+
+func fillCallSettings(h *runtimeHandle, out *settingsPayload) {
+	if h == nil || h.cfg == nil || out == nil {
+		return
+	}
+	cc := h.cfg.ResolvedCall()
+	enabled := cc.EnabledOrDefault()
+	chime := cc.ToolChimeOrDefault()
+	prompt := cc.VoicePromptOrDefault()
+	cooldown := cc.EchoCooldownMSOrDefault()
+	out.CallEnabled = &enabled
+	out.CallSilenceMS = cc.SilenceMSOrDefault()
+	out.CallBargeIn = cc.BargeInOrDefault()
+	out.CallEchoCooldownMS = &cooldown
+	out.CallToolChime = &chime
+	out.CallVoicePrompt = &prompt
+}
+
+func applyCallSettings(cfg *taijicfg.Config, payload settingsPayload) {
+	if cfg == nil {
+		return
+	}
+	cc := cfg.ResolvedCall()
+	if payload.CallEnabled != nil {
+		v := *payload.CallEnabled
+		cc.Enabled = &v
+	}
+	if payload.CallSilenceMS > 0 {
+		ms := payload.CallSilenceMS
+		if ms < taijicfg.MinCallSilenceMS {
+			ms = taijicfg.MinCallSilenceMS
+		} else if ms > taijicfg.MaxCallSilenceMS {
+			ms = taijicfg.MaxCallSilenceMS
+		}
+		cc.SilenceMS = ms
+	}
+	if b := strings.ToLower(strings.TrimSpace(payload.CallBargeIn)); b == "auto" || b == "on" || b == "off" {
+		cc.BargeIn = b
+	}
+	if payload.CallEchoCooldownMS != nil {
+		ms := *payload.CallEchoCooldownMS
+		if ms < taijicfg.MinCallEchoCooldownMS {
+			ms = taijicfg.MinCallEchoCooldownMS
+		} else if ms > taijicfg.MaxCallEchoCooldownMS {
+			ms = taijicfg.MaxCallEchoCooldownMS
+		}
+		cc.EchoCooldownMS = &ms
+	}
+	if payload.CallToolChime != nil {
+		v := *payload.CallToolChime
+		cc.ToolChime = &v
+	}
+	if payload.CallVoicePrompt != nil {
+		v := *payload.CallVoicePrompt
+		cc.VoicePrompt = &v
+	}
+	cfg.Call = cc
 }
 
 type callActionResult struct {
@@ -114,6 +184,10 @@ func (h *runtimeHandle) callStart(ctx context.Context) callActionResult {
 	if h == nil || h.cfg == nil {
 		return callActionResult{State: callStateIdle, Error: "runtime not ready"}
 	}
+	callCfg := h.cfg.ResolvedCall()
+	if !callCfg.EnabledOrDefault() {
+		return callActionResult{State: callStateIdle, Error: "voice calls are disabled in settings"}
+	}
 	if !h.cfg.ResolvedSTT().EnabledOrDefault() {
 		return callActionResult{State: callStateIdle, Error: "speech input is disabled in settings"}
 	}
@@ -168,10 +242,12 @@ func (h *runtimeHandle) callStart(ctx context.Context) callActionResult {
 
 	streamCfg := stt.DefaultLiveStreamConfig(sttCfg)
 	vad := stt.NewAdaptiveVAD(pcmStream.SampleRate(), stt.VADConfig{
-		CommitSilence: 700 * time.Millisecond,
+		CommitSilence: time.Duration(callCfg.SilenceMSOrDefault()) * time.Millisecond,
 		PreRoll:       210 * time.Millisecond,
+		MinUtterance:  280 * time.Millisecond,
+		MinVoiced:     180 * time.Millisecond,
 		MinSpeechRMS:  streamCfg.MinSpeechRMS,
-		OnsetFrames:   2,
+		OnsetFrames:   4,
 		BargeInFrames: 6,
 		BargeInBoost:  2.4,
 	})
@@ -192,7 +268,7 @@ func (h *runtimeHandle) callStart(ctx context.Context) callActionResult {
 	h.callDone = doneCh
 	h.callState = callStateListening
 	h.callMuted = false
-	h.callAutoBargeIn = isEchoCancelledDevice(sttCfg.CaptureDevice)
+	h.callAutoBargeIn = resolveCallAutoBargeIn(callCfg.BargeInOrDefault(), sttCfg.CaptureDevice)
 	h.callEchoGuardUntil = time.Time{}
 	h.callVAD = vad
 	h.callQueue = nil
@@ -559,9 +635,10 @@ func (h *runtimeHandle) callOnToolStart() {
 	}
 	h.callChimeAt = time.Now()
 	ttsEnabled := h.cfg.ResolvedTTS().EnabledOrDefault()
+	chimeEnabled := h.cfg.ResolvedCall().ToolChimeOrDefault()
 	h.callMu.Unlock()
 
-	if !ttsEnabled {
+	if !ttsEnabled || !chimeEnabled {
 		return
 	}
 	go func() {
@@ -669,7 +746,11 @@ func (h *runtimeHandle) callOnTurnDone() {
 		h.callState = callStateListening
 		h.callCaption = ""
 		h.callRawCaption = ""
-		h.callEchoGuardUntil = time.Now().Add(callEchoCooldown)
+		cooldown := callEchoCooldown
+		if h.cfg != nil {
+			cooldown = time.Duration(h.cfg.ResolvedCall().EchoCooldownMSOrDefault()) * time.Millisecond
+		}
+		h.callEchoGuardUntil = time.Now().Add(cooldown)
 		if h.callVAD != nil {
 			h.callVAD.Reset()
 		}

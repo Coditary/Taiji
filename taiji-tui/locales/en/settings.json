@@ -45,6 +45,7 @@
     "builtin_tools": "Built-in tools",
     "council": "Council",
     "speech_to_text": "Speech-to-text",
+    "voice_calls": "Voice calls",
     "theme": "Theme",
     "agent_chat": "Agent & Chat",
     "your_messages": "Your messages",
@@ -174,6 +175,30 @@
     "stt_enabled": {
       "label": "Voice input enabled",
       "hint": "Microphone button in the chat input (|O|)."
+    },
+    "call_enabled": {
+      "label": "Voice calls enabled",
+      "hint": "Enable live phone call mode button and Ctrl+P shortcut."
+    },
+    "call_voice_prompt": {
+      "label": "Voice system prompt",
+      "hint": "Ask the model for short, natural spoken sentences without Markdown during calls."
+    },
+    "call_tool_chime": {
+      "label": "Tool activity chime",
+      "hint": "Play a subtle audio tick while tools run during a call."
+    },
+    "call_silence_ms": {
+      "label": "End-of-speech pause (ms)",
+      "hint": "Silence duration after speaking before your utterance is sent (250–3000 ms)."
+    },
+    "call_barge_in": {
+      "label": "Barge-in (interrupt AI)",
+      "hint": "Auto enables barge-in only on echo-cancelled mics; use Always on with headphones."
+    },
+    "call_echo_cooldown_ms": {
+      "label": "Echo cooldown (ms)",
+      "hint": "Delay after AI speech ends before listening resumes in half-duplex mode (0–2000 ms)."
     },
     "stt_backend": {
       "label": "STT backend",

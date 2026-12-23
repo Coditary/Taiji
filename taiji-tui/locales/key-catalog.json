@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 500,
+  "key_count": 514,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -192,6 +192,18 @@
       "rows.assistant_message_style.label",
       "rows.auto_compact_context_pct.hint",
       "rows.auto_compact_context_pct.label",
+      "rows.call_barge_in.hint",
+      "rows.call_barge_in.label",
+      "rows.call_echo_cooldown_ms.hint",
+      "rows.call_echo_cooldown_ms.label",
+      "rows.call_enabled.hint",
+      "rows.call_enabled.label",
+      "rows.call_silence_ms.hint",
+      "rows.call_silence_ms.label",
+      "rows.call_tool_chime.hint",
+      "rows.call_tool_chime.label",
+      "rows.call_voice_prompt.hint",
+      "rows.call_voice_prompt.label",
       "rows.chain_of_thought.hint",
       "rows.chain_of_thought.label",
       "rows.chat_width.hint",
@@ -346,6 +358,7 @@
       "sections.speech_to_text",
       "sections.theme",
       "sections.thinking",
+      "sections.voice_calls",
       "sections.web_accounts",
       "sections.web_lan",
       "sections.your_messages",
@@ -460,6 +473,7 @@
       "status.starting",
       "status.starting_agent",
       "status.transcription_inserted",
+      "status.voice_calls_off",
       "status.voice_input_off",
       "status.wait_before_branch",
       "status.wait_before_compact",
@@ -1353,6 +1367,66 @@
     },
     {
       "module": "settings",
+      "key": "rows.call_barge_in.hint",
+      "en": "Auto enables barge-in only on echo-cancelled mics; use Always on with headphones."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_barge_in.label",
+      "en": "Barge-in (interrupt AI)"
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_echo_cooldown_ms.hint",
+      "en": "Delay after AI speech ends before listening resumes in half-duplex mode (0–2000 ms)."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_echo_cooldown_ms.label",
+      "en": "Echo cooldown (ms)"
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_enabled.hint",
+      "en": "Enable live phone call mode button and Ctrl+P shortcut."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_enabled.label",
+      "en": "Voice calls enabled"
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_silence_ms.hint",
+      "en": "Silence duration after speaking before your utterance is sent (250–3000 ms)."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_silence_ms.label",
+      "en": "End-of-speech pause (ms)"
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_tool_chime.hint",
+      "en": "Play a subtle audio tick while tools run during a call."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_tool_chime.label",
+      "en": "Tool activity chime"
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_voice_prompt.hint",
+      "en": "Ask the model for short, natural spoken sentences without Markdown during calls."
+    },
+    {
+      "module": "settings",
+      "key": "rows.call_voice_prompt.label",
+      "en": "Voice system prompt"
+    },
+    {
+      "module": "settings",
       "key": "rows.chain_of_thought.hint",
       "en": "How reasoning is exposed ({modes})."
     },
@@ -2123,6 +2197,11 @@
     },
     {
       "module": "settings",
+      "key": "sections.voice_calls",
+      "en": "Voice calls"
+    },
+    {
+      "module": "settings",
       "key": "sections.web_accounts",
       "en": "Accounts"
     },
@@ -2680,6 +2759,11 @@
       "module": "shell",
       "key": "status.transcription_inserted",
       "en": "Transcription inserted."
+    },
+    {
+      "module": "shell",
+      "key": "status.voice_calls_off",
+      "en": "Voice calls are off (Settings -> Audio -> Voice calls)."
     },
     {
       "module": "shell",

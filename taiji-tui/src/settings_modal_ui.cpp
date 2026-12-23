@@ -1382,6 +1382,47 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                     rows.push_back(err);
                 }
             }
+            {
+                Row sec_call;
+                sec_call.kind = Row::Kind::Section;
+                sec_call.label = settings_section_label("voice_calls", "Voice calls");
+                rows.push_back(sec_call);
+                Row call_enabled;
+                call_enabled.label = "Voice calls enabled";
+                call_enabled.kind = Row::Kind::BoolToggle;
+                call_enabled.enum_key = "call_enabled";
+                rows.push_back(call_enabled);
+                Row voice_prompt;
+                voice_prompt.label = "Voice system prompt";
+                voice_prompt.kind = Row::Kind::BoolToggle;
+                voice_prompt.enum_key = "call_voice_prompt";
+                rows.push_back(voice_prompt);
+                Row tool_chime;
+                tool_chime.label = "Tool activity chime";
+                tool_chime.kind = Row::Kind::BoolToggle;
+                tool_chime.enum_key = "call_tool_chime";
+                rows.push_back(tool_chime);
+                Row silence_ms;
+                silence_ms.label = "End-of-speech pause (ms)";
+                silence_ms.kind = Row::Kind::IntValue;
+                silence_ms.enum_key = "call_silence_ms";
+                silence_ms.int_min = 250;
+                silence_ms.int_max = 3000;
+                rows.push_back(silence_ms);
+                Row barge_in;
+                barge_in.label = "Barge-in (interrupt AI)";
+                barge_in.kind = Row::Kind::EnumCycle;
+                barge_in.enum_key = "call_barge_in";
+                barge_in.enum_values = {"auto", "on", "off"};
+                rows.push_back(barge_in);
+                Row cooldown_ms;
+                cooldown_ms.label = "Echo cooldown (ms)";
+                cooldown_ms.kind = Row::Kind::IntValue;
+                cooldown_ms.enum_key = "call_echo_cooldown_ms";
+                cooldown_ms.int_min = 0;
+                cooldown_ms.int_max = 2000;
+                rows.push_back(cooldown_ms);
+            }
             break;
         }
         case Category::Appearance: {
@@ -1842,6 +1883,15 @@ bool SettingsModal::row_bool_toggle_on(const Row& row) const {
     if (row.enum_key == "stt_trim_silence") {
         return draft_.stt_trim_silence;
     }
+    if (row.enum_key == "call_enabled") {
+        return draft_.call_enabled;
+    }
+    if (row.enum_key == "call_voice_prompt") {
+        return draft_.call_voice_prompt;
+    }
+    if (row.enum_key == "call_tool_chime") {
+        return draft_.call_tool_chime;
+    }
     if (row.enum_key == "web_lan_server") {
         return web_admin_.running;
     }
@@ -2031,6 +2081,12 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "stt_sample_rate") {
                 return std::to_string(draft_.stt_sample_rate) + " Hz";
             }
+            if (row.enum_key == "call_silence_ms") {
+                return std::to_string(draft_.call_silence_ms) + " ms";
+            }
+            if (row.enum_key == "call_echo_cooldown_ms") {
+                return std::to_string(draft_.call_echo_cooldown_ms) + " ms";
+            }
             if (row.enum_key == "thought_max_chars") {
                 if (draft_.thought_max_chars <= 0) {
                     return settings_value_label("unlimited", "0 (unlimited)");
@@ -2193,6 +2249,9 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 }
                 return ui_settings_option("stt_quality", draft_.stt_quality, draft_.stt_quality);
             }
+            if (row.enum_key == "call_barge_in") {
+                return enum_option_display_label(row, draft_.call_barge_in);
+            }
             if (row.enum_key == "web_qr_mode") {
                 return web_admin_.qr_mode == "admin_pair" ? "Admin (Direct)" : "Normal (Login)";
             }
@@ -2248,6 +2307,15 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             if (row.enum_key == "stt_trim_silence") {
                 return settings_bool_label(draft_.stt_trim_silence);
+            }
+            if (row.enum_key == "call_enabled") {
+                return settings_bool_label(draft_.call_enabled);
+            }
+            if (row.enum_key == "call_voice_prompt") {
+                return settings_bool_label(draft_.call_voice_prompt);
+            }
+            if (row.enum_key == "call_tool_chime") {
+                return settings_bool_label(draft_.call_tool_chime);
             }
             return settings_bool_label(false);
         case Row::Kind::MCPToggle: {
@@ -2442,6 +2510,15 @@ std::string SettingsModal::enum_option_display_label(const Row& row, const std::
         }
         return ui_settings_option("stt_quality", raw, raw);
     }
+    if (row.enum_key == "call_barge_in") {
+        if (raw == "on") {
+            return "Always on";
+        }
+        if (raw == "off") {
+            return "Off (half-duplex)";
+        }
+        return "Auto (AEC only)";
+    }
     if (row.enum_key == "web_qr_mode") {
         return raw == "admin_pair" ? "Admin (Direct)" : "Normal (Login)";
     }
@@ -2559,6 +2636,10 @@ void SettingsModal::begin_value_edit(int row, const std::string& initial_buffer,
             draft_.thought_max_chars <= 0 ? "0" : std::to_string(draft_.thought_max_chars);
     } else if (r.enum_key == "stt_sample_rate") {
         text_edit_buffer_ = std::to_string(draft_.stt_sample_rate);
+    } else if (r.enum_key == "call_silence_ms") {
+        text_edit_buffer_ = std::to_string(draft_.call_silence_ms);
+    } else if (r.enum_key == "call_echo_cooldown_ms") {
+        text_edit_buffer_ = std::to_string(draft_.call_echo_cooldown_ms);
     } else if (r.enum_key == "stt_silence_level") {
         text_edit_buffer_ = draft_.stt_silence_level <= 0.f ? "0" : format_float(draft_.stt_silence_level);
     } else if (r.enum_key == "tts_speed") {
@@ -2781,6 +2862,33 @@ void SettingsModal::commit_text_edit() {
             inline_error_.clear();
         } catch (...) {
             inline_error_ = "Invalid sample rate (8000–48000 Hz).";
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "call_silence_ms") {
+        try {
+            const long v = std::stol(buf);
+            const int min_v = r != nullptr ? r->int_min : 250;
+            const int max_v = r != nullptr ? r->int_max : 3000;
+            draft_.call_silence_ms = static_cast<int>(std::clamp(v, static_cast<long>(min_v), static_cast<long>(max_v)));
+            inline_error_.clear();
+        } catch (...) {
+            inline_error_ = "Invalid pause duration (250–3000 ms).";
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "call_echo_cooldown_ms") {
+        try {
+            const long v = std::stol(buf);
+            const int min_v = r != nullptr ? r->int_min : 0;
+            const int max_v = r != nullptr ? r->int_max : 2000;
+            draft_.call_echo_cooldown_ms =
+                static_cast<int>(std::clamp(v, static_cast<long>(min_v), static_cast<long>(max_v)));
+            inline_error_.clear();
+        } catch (...) {
+            inline_error_ = "Invalid echo cooldown (0–2000 ms).";
         }
         note_dirty();
         return;
@@ -3025,6 +3133,11 @@ void SettingsModal::activate_row(int row, int direction) {
                 draft_.thought_max_chars = std::max(0, draft_.thought_max_chars + dir * 500);
             } else if (r.enum_key == "stt_sample_rate") {
                 draft_.stt_sample_rate = std::clamp(draft_.stt_sample_rate + dir * 1000, r.int_min, r.int_max);
+            } else if (r.enum_key == "call_silence_ms") {
+                draft_.call_silence_ms = std::clamp(draft_.call_silence_ms + dir * 50, r.int_min, r.int_max);
+            } else if (r.enum_key == "call_echo_cooldown_ms") {
+                draft_.call_echo_cooldown_ms =
+                    std::clamp(draft_.call_echo_cooldown_ms + dir * 50, r.int_min, r.int_max);
             }
             break;
         case Row::Kind::FloatValue:
@@ -3188,6 +3301,9 @@ void SettingsModal::activate_row(int row, int direction) {
             } else if (r.enum_key == "tts_language") {
                 field = &draft_.tts_language;
                 current = draft_.tts_language;
+            } else if (r.enum_key == "call_barge_in") {
+                field = &draft_.call_barge_in;
+                current = draft_.call_barge_in.empty() ? "auto" : draft_.call_barge_in;
             } else if (r.enum_key == "stream_pacing") {
                 field = &draft_.stream_pacing;
                 current = draft_.stream_pacing;
@@ -3263,6 +3379,12 @@ void SettingsModal::activate_row(int row, int direction) {
                 draft_.tts_enabled = !draft_.tts_enabled;
             } else if (r.enum_key == "stt_trim_silence") {
                 draft_.stt_trim_silence = !draft_.stt_trim_silence;
+            } else if (r.enum_key == "call_enabled") {
+                draft_.call_enabled = !draft_.call_enabled;
+            } else if (r.enum_key == "call_voice_prompt") {
+                draft_.call_voice_prompt = !draft_.call_voice_prompt;
+            } else if (r.enum_key == "call_tool_chime") {
+                draft_.call_tool_chime = !draft_.call_tool_chime;
             } else if (r.enum_key == "message_timestamps") {
                 draft_.message_timestamps = !draft_.message_timestamps;
                 rebuild_rows();
@@ -4514,7 +4636,9 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 const bool numeric_field = text_edit_target_ == "max_tokens" || text_edit_target_ == "max_steps" ||
                                            text_edit_target_ == "thought_max_chars" ||
                                            text_edit_target_ == "context_window" ||
-                                           text_edit_target_ == "stt_sample_rate";
+                                           text_edit_target_ == "stt_sample_rate" ||
+                                           text_edit_target_ == "call_silence_ms" ||
+                                           text_edit_target_ == "call_echo_cooldown_ms";
                 const bool float_field = text_edit_target_ == "temperature" ||
                                          text_edit_target_ == "stt_silence_level" ||
                                          text_edit_target_ == "tts_speed";

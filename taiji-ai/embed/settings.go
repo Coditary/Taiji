@@ -172,6 +172,13 @@ type settingsPayload struct {
 	TTSVoiceOptions  []string `json:"tts_voice_options"`
 	TTSDriversError  string   `json:"tts_drivers_error,omitempty"`
 	TTSActiveBackend string   `json:"tts_active_backend"`
+
+	CallEnabled        *bool  `json:"call_enabled,omitempty"`
+	CallSilenceMS      int    `json:"call_silence_ms,omitempty"`
+	CallBargeIn        string `json:"call_barge_in,omitempty"`
+	CallEchoCooldownMS *int   `json:"call_echo_cooldown_ms,omitempty"`
+	CallToolChime      *bool  `json:"call_tool_chime,omitempty"`
+	CallVoicePrompt    *bool  `json:"call_voice_prompt,omitempty"`
 }
 
 func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
@@ -368,6 +375,7 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	fillSTTSettings(h, &out)
 	out.STTRecording = sttRecording(h)
 	fillTTSSettings(h, &out)
+	fillCallSettings(h, &out)
 	if svc != nil && svc.Tools != nil {
 		out.BuiltinToolsAvailable = listBuiltinToolNames(svc.Tools, out.MCPTools)
 	}
@@ -603,6 +611,7 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		applyAppearancePrefs(h.cfg, payload)
 		applySTTSettings(h.cfg, payload)
 		applyTTSSettings(h.cfg, payload)
+		applyCallSettings(h.cfg, payload)
 		if err := applyPermissionSettings(h, payload); err != nil {
 			return err
 		}
@@ -714,6 +723,7 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 	applyAppearancePrefs(h.cfg, payload)
 	applySTTSettings(h.cfg, payload)
 	applyTTSSettings(h.cfg, payload)
+	applyCallSettings(h.cfg, payload)
 	if err := applyPermissionSettings(h, payload); err != nil {
 		return err
 	}

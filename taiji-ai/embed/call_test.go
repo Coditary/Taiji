@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/stt"
 )
 
@@ -14,9 +17,9 @@ func TestCallBargeInCancelsRunAndPreventsTurnDoneReset(t *testing.T) {
 	vad := stt.NewAdaptiveVAD(16000, stt.VADConfig{OnsetFrames: 2})
 	// Simulate user starting to speak during barge-in so VAD has buffered audio.
 	tone := make([]byte, 960)
-	for i := 0; i < len(tone); i += 2 {
-		tone[i] = 0x00
-		tone[i+1] = 0x20
+	for i := 0; i < len(tone)/2; i++ {
+		s := int16(0.25 * 32767.0 * math.Sin(2*math.Pi*400*float64(i)/16000.0))
+		binary.LittleEndian.PutUint16(tone[i*2:i*2+2], uint16(s))
 	}
 	for i := 0; i < 4; i++ {
 		_ = vad.Push(tone, false)
@@ -151,4 +154,29 @@ func TestCallSetMutedAndCaptionTruncation(t *testing.T) {
 		t.Fatalf("caption exceeded limit: %q", got)
 	}
 	_ = time.Second
+}
+
+func TestCallDisabledRejectsStartAndBargeInModes(t *testing.T) {
+	disabled := false
+	h := &runtimeHandle{
+		cfg: &config.Config{
+			Call: config.CallConfig{Enabled: &disabled},
+		},
+	}
+	res := h.callStart(context.Background())
+	if res.Active || res.Error == "" {
+		t.Fatalf("expected callStart to reject when call_enabled=false, got %+v", res)
+	}
+	if !resolveCallAutoBargeIn("on", "alsa_input.raw-usb") {
+		t.Fatal("barge_in=on should enable auto barge-in even without AEC device")
+	}
+	if resolveCallAutoBargeIn("off", "echo-cancel-source") {
+		t.Fatal("barge_in=off should disable auto barge-in even with AEC device")
+	}
+	if resolveCallAutoBargeIn("auto", "alsa_input.raw-usb") {
+		t.Fatal("barge_in=auto should stay off for raw mic")
+	}
+	if !resolveCallAutoBargeIn("auto", "echo-cancel-source") {
+		t.Fatal("barge_in=auto should enable for AEC mic")
+	}
 }

@@ -609,6 +609,30 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     out.tts_base_url = json_extract_string(json, "tts_base_url");
     out.tts_api_key_env = json_extract_string(json, "tts_api_key_env");
     out.tts_command = json_extract_string(json, "tts_command");
+    out.call_enabled = json_extract_bool(json, "call_enabled");
+    if (json.find("\"call_enabled\":") == std::string::npos) {
+        out.call_enabled = true;
+    }
+    out.call_voice_prompt = json_extract_bool(json, "call_voice_prompt");
+    if (json.find("\"call_voice_prompt\":") == std::string::npos) {
+        out.call_voice_prompt = true;
+    }
+    out.call_tool_chime = json_extract_bool(json, "call_tool_chime");
+    if (json.find("\"call_tool_chime\":") == std::string::npos) {
+        out.call_tool_chime = true;
+    }
+    out.call_silence_ms = json_extract_int(json, "call_silence_ms", 700);
+    if (out.call_silence_ms <= 0) {
+        out.call_silence_ms = 700;
+    }
+    out.call_barge_in = json_extract_string(json, "call_barge_in");
+    if (out.call_barge_in != "on" && out.call_barge_in != "off") {
+        out.call_barge_in = "auto";
+    }
+    out.call_echo_cooldown_ms = json_extract_int(json, "call_echo_cooldown_ms", 550);
+    if (out.call_echo_cooldown_ms < 0) {
+        out.call_echo_cooldown_ms = 550;
+    }
     return true;
 }
 
@@ -885,6 +909,13 @@ std::string SettingsModal::build_apply_json() const {
     json_escape_append(body, draft_.tts_api_key_env);
     body += ",\"tts_command\":";
     json_escape_append(body, draft_.tts_command);
+    body += std::string(",\"call_enabled\":") + (draft_.call_enabled ? "true" : "false");
+    body += std::string(",\"call_voice_prompt\":") + (draft_.call_voice_prompt ? "true" : "false");
+    body += std::string(",\"call_tool_chime\":") + (draft_.call_tool_chime ? "true" : "false");
+    body += ",\"call_silence_ms\":" + std::to_string(draft_.call_silence_ms);
+    body += ",\"call_barge_in\":";
+    json_escape_append(body, draft_.call_barge_in.empty() ? "auto" : draft_.call_barge_in);
+    body += ",\"call_echo_cooldown_ms\":" + std::to_string(draft_.call_echo_cooldown_ms);
     body += "}";
     return body;
 }

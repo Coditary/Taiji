@@ -25,6 +25,7 @@ func applyGlobalUserPrefs(cfg *Config) {
 	}
 	mergeSTT(&cfg.STT, global.STT)
 	mergeTTS(&cfg.TTS, global.TTS)
+	mergeCall(&cfg.Call, global.Call)
 	if global.PermissionsSaved {
 		cfg.Permissions = append([]PermissionRule(nil), global.Permissions...)
 	}
@@ -133,6 +134,16 @@ func SaveGlobalUserTTS(tts TTSConfig) error {
 		return err
 	}
 	fc.TTS = tts
+	return writeGlobalFile(fc)
+}
+
+// SaveGlobalUserCall persists voice call preferences to the global config file.
+func SaveGlobalUserCall(call CallConfig) error {
+	fc, err := readOrCreateGlobalFile()
+	if err != nil {
+		return err
+	}
+	fc.Call = call
 	return writeGlobalFile(fc)
 }
 

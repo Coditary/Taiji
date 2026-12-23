@@ -102,6 +102,7 @@
     "could_not_send_answer": "Could not send answer",
     "agent_still_starting": "Agent is still starting...",
     "voice_input_off": "Voice input is off (Settings -> Audio).",
+    "voice_calls_off": "Voice calls are off (Settings -> Audio -> Voice calls).",
     "speech_input": "Speech input...",
     "wait_before_compact": "Wait for the current reply before compacting.",
     "compacting": "Compacting conversation...",

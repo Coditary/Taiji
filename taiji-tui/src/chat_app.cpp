@@ -2352,6 +2352,10 @@ void ChatApp::refresh_speech_input_prefs() {
     if (json.find("\"tts_enabled\":") == std::string::npos) {
         tts_enabled_ = true;
     }
+    call_enabled_ = json_extract_bool(json, "call_enabled");
+    if (json.find("\"call_enabled\":") == std::string::npos) {
+        call_enabled_ = true;
+    }
     const std::string ind_mode = json_extract_string(json, "stt_indicator_mode");
     stt_indicator_mode_ = (ind_mode == "text") ? "text" : "visual";
     const bool recording = json_extract_bool(json, "stt_recording");
@@ -2368,7 +2372,7 @@ void ChatApp::refresh_speech_input_prefs() {
         speech_mic_->set_recording(recording);
     }
     if (call_button_ != nullptr) {
-        call_button_->set_enabled(stt_enabled_);
+        call_button_->set_enabled(call_enabled_ && stt_enabled_);
         call_button_->set_active(call_active_);
     }
     if (input_ != nullptr) {
@@ -2387,6 +2391,10 @@ void ChatApp::toggle_speech_input() {
     }
     if (!runtime_ready_applied_ || taiji_runtime_ready(taiji_handle_) == 0) {
         set_footer_status(ui_shell("status.agent_still_starting"));
+        return;
+    }
+    if (!call_enabled_) {
+        set_footer_status(ui_shell("status.voice_calls_off"));
         return;
     }
     if (!stt_enabled_) {
@@ -2466,6 +2474,10 @@ void ChatApp::toggle_call_mode() {
     }
     if (taiji_handle_ == 0 || !runtime_ready_applied_ || taiji_runtime_ready(taiji_handle_) == 0) {
         set_footer_status(ui_shell("status.agent_still_starting"));
+        return;
+    }
+    if (!call_enabled_) {
+        set_footer_status(ui_shell("status.voice_calls_off"));
         return;
     }
     if (!stt_enabled_) {

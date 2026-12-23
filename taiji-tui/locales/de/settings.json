@@ -45,6 +45,7 @@
     "builtin_tools": "Integrierte Tools",
     "council": "Council",
     "speech_to_text": "Sprache-zu-Text",
+    "voice_calls": "Telefonie",
     "theme": "Thema",
     "agent_chat": "Agent & Gespräch",
     "your_messages": "Deine Nachrichten",
@@ -156,6 +157,30 @@
     "stt_enabled": {
       "label": "Spracheingabe aktiv",
       "hint": "Mikrofon-Schaltfläche in der Chat-Eingabe (|O|)."
+    },
+    "call_enabled": {
+      "label": "Telefonie aktiv",
+      "hint": "Aktiviert die Anruf-Schaltfläche und das Tastenkürzel Strg+P."
+    },
+    "call_voice_prompt": {
+      "label": "Sprach-System-Prompt",
+      "hint": "Weist das Modell im Anruf an, kurz und natürlich ohne Markdown zu antworten."
+    },
+    "call_tool_chime": {
+      "label": "Tool-Aktivitäts-Ton",
+      "hint": "Spielt während laufender Tool-Aufrufe im Anruf einen dezenten Ton ab."
+    },
+    "call_silence_ms": {
+      "label": "Sprechpause (ms)",
+      "hint": "Stille-Dauer nach dem Sprechen, bevor deine Eingabe gesendet wird (250–3000 ms)."
+    },
+    "call_barge_in": {
+      "label": "Unterbrechen (Barge-in)",
+      "hint": "Auto aktiviert Barge-in nur bei Echokompensation; Immer an empfiehlt sich mit Kopfhörern."
+    },
+    "call_echo_cooldown_ms": {
+      "label": "Echo-Abklingzeit (ms)",
+      "hint": "Wartezeit nach KI-Sprachausgabe im Halbduplex-Modus (0–2000 ms)."
     },
     "stt_backend": {
       "label": "STT-Backend",

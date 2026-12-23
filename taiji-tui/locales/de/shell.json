@@ -99,6 +99,7 @@
     "could_not_send_answer": "Antwort konnte nicht gesendet werden",
     "agent_still_starting": "Agent startet noch...",
     "voice_input_off": "Spracheingabe aus (Einstellungen -> Audio).",
+    "voice_calls_off": "Telefonie aus (Einstellungen -> Audio -> Telefonie).",
     "speech_input": "Spracheingabe...",
     "wait_before_compact": "Warte auf die aktuelle Antwort vor dem Komprimieren.",
     "compacting": "Konversation wird komprimiert...",

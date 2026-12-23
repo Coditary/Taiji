@@ -565,7 +565,7 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	}
 
 	var callPrompt string
-	if h.isCallActive() && h.cfg != nil {
+	if h.isCallActive() && h.cfg != nil && h.cfg.ResolvedCall().VoicePromptOrDefault() {
 		callPrompt = tts.VoiceCallSystemPrompt(h.cfg.ResolvedTTS().Language)
 	}
 	var result *agent.RunResult

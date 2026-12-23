@@ -403,6 +403,23 @@ categories:
           - { id: tts_command, label: "TTS command", control: text, empty_meaning: "not configured", scope: system, tier: admin_only, visible_when: "tts_backend == 'command' or (tts_backend == 'auto' and tts_active_backend != 'wuji')" }
           - { id: tts_active_backend, label: "Active TTS backend", control: info, scope: system, tier: admin_only, personal_audio_readonly: true }
           - { id: tts_drivers_error, label: "TTS driver status", control: info, visible_when: "tts_drivers_error != ''", scope: system, tier: admin_only }
+      - id: voice_calls
+        title: "Voice calls"
+        web_status: planned
+        fields:
+          - { id: call_enabled, label: "Voice calls enabled", control: toggle, scope: user, tier: personal, web_status: planned }
+          - { id: call_voice_prompt, label: "Voice system prompt", control: toggle, scope: user, tier: personal, web_status: planned }
+          - { id: call_tool_chime, label: "Tool activity chime", control: toggle, scope: user, tier: personal, web_status: planned }
+          - { id: call_silence_ms, label: "End-of-speech pause (ms)", control: number, range: { min: 250, max: 3000, step: 50 }, scope: user, tier: personal, web_status: planned }
+          - id: call_barge_in
+            label: "Barge-in (interrupt AI)"
+            control: select
+            values: ["auto", "on", "off"]
+            labels: { "auto": "Auto (AEC only)", "on": "Always on", "off": "Off (half-duplex)" }
+            scope: user
+            tier: personal
+            web_status: planned
+          - { id: call_echo_cooldown_ms, label: "Echo cooldown (ms)", control: number, range: { min: 0, max: 2000, step: 50 }, scope: user, tier: personal, web_status: planned }
 
   - id: appearance
     label: "Appearance"

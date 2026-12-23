@@ -501,6 +501,7 @@ class ChatApp {
     PendingTtsUpdate pending_tts_{};
     std::string tts_speaking_key_;
     bool tts_enabled_ = true;
+    bool call_enabled_ = true;
 
     struct PendingCompactUpdate {
         bool ok = false;
