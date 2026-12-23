@@ -371,6 +371,32 @@ categories:
           - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 }, tier: group_delegatable, constraint: max_number, visible_when: "stt_backend != 'browser'" }
           - { id: stt_active_backend, label: "Active STT backend", control: info, scope: system, tier: admin_only, personal_audio_readonly: true }
           - { id: stt_drivers_error, label: "Driver status", control: info, visible_when: "stt_drivers_error != ''", scope: system, tier: admin_only }
+      - id: tts
+        title: "Text-to-speech"
+        fields:
+          - { id: tts_enabled, label: "Read aloud enabled", control: toggle, scope: user, tier: personal }
+          - { id: tts_host_settings_hint, label: "Host text-to-speech is configured in Admin Console", control: info, scope: user, tier: personal, visible_when: "personal audio tab" }
+          - id: tts_backend
+            label: "TTS backend"
+            control: select
+            values: ["auto", "wuji", "openai_compat", "command", "browser"]
+            scope: system
+            tier: admin_only
+          - { id: tts_driver, label: "TTS driver", control: select, options_source: "tts_driver_options", scope: system, tier: admin_only, visible_when: "tts_backend in ['auto', 'wuji', '']" }
+          - { id: tts_model, label: "TTS model", control: fuzzy_picker_or_select, options_source: "tts_model_options", allow_manual_fallback: true, empty_meaning: "driver default", scope: system, tier: admin_only, visible_when: "tts_backend != 'browser'" }
+          - { id: tts_voice, label: "TTS voice", control: fuzzy_picker_or_select, options_source: "tts_voice_options", allow_manual_fallback: true, empty_meaning: "driver default", scope: user, tier: personal }
+          - id: tts_language
+            label: "Speech language"
+            control: select
+            values: ["auto", "de", "en", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh"]
+            scope: user
+            tier: personal
+          - { id: tts_speed, label: "Speech speed", control: number, range: { min: 0.5, max: 2.5, step: 0.1 }, scope: user, tier: personal }
+          - { id: tts_base_url, label: "TTS base URL", control: text, empty_meaning: "not configured", scope: system, tier: admin_only, visible_when: "tts_backend == 'openai_compat' or (tts_backend == 'auto' and tts_active_backend != 'wuji')" }
+          - { id: tts_api_key_env, label: "TTS API key env var", control: text, empty_meaning: "no API key", scope: system, tier: admin_only, visible_when: "tts_backend == 'openai_compat' or (tts_backend == 'auto' and tts_active_backend != 'wuji')" }
+          - { id: tts_command, label: "TTS command", control: text, empty_meaning: "not configured", scope: system, tier: admin_only, visible_when: "tts_backend == 'command' or (tts_backend == 'auto' and tts_active_backend != 'wuji')" }
+          - { id: tts_active_backend, label: "Active TTS backend", control: info, scope: system, tier: admin_only, personal_audio_readonly: true }
+          - { id: tts_drivers_error, label: "TTS driver status", control: info, visible_when: "tts_drivers_error != ''", scope: system, tier: admin_only }
 
   - id: appearance
     label: "Appearance"

@@ -118,6 +118,11 @@ type runtimeHandle struct {
 	sttAccum        string
 	sttLastErr      string
 
+	ttsMu      sync.Mutex
+	ttsCancel  context.CancelFunc
+	ttsKey     string
+	ttsLastErr string
+
 	webMu   sync.Mutex
 	webSrv  *web.Server
 	webHTTP *http.Server
@@ -2135,6 +2140,49 @@ func taiji_stt_toggle(handle C.uint64_t) *C.char {
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return C.CString(`{"error":"encode result"}`)
+	}
+	return C.CString(string(raw))
+}
+
+//export taiji_tts_speak
+func taiji_tts_speak(handle C.uint64_t, text *C.char, key *C.char) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"error":"runtime not ready"}`)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out := h.ttsSpeak(ctx, C.GoString(text), C.GoString(key))
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return C.CString(`{"error":"encode result"}`)
+	}
+	return C.CString(string(raw))
+}
+
+//export taiji_tts_stop
+func taiji_tts_stop(handle C.uint64_t) {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if ok && h != nil {
+		h.ttsStop()
+	}
+}
+
+//export taiji_tts_status
+func taiji_tts_status(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"speaking":false}`)
+	}
+	raw, err := json.Marshal(h.ttsStatus())
+	if err != nil {
+		return C.CString(`{"speaking":false}`)
 	}
 	return C.CString(string(raw))
 }

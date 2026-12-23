@@ -173,6 +173,22 @@ class SettingsModal : public tuinator::Widget {
         float stt_silence_level = 0.f;
         std::string stt_capture_device = "default";
         int stt_sample_rate = 16000;
+        bool tts_enabled = true;
+        std::string tts_backend = "auto";
+        std::string tts_driver;
+        std::vector<std::string> tts_driver_options;
+        std::vector<std::string> tts_driver_labels;
+        std::vector<std::string> tts_model_options;
+        std::vector<std::string> tts_voice_options;
+        std::string tts_drivers_error;
+        std::string tts_active_backend;
+        std::string tts_model;
+        std::string tts_voice;
+        std::string tts_language = "auto";
+        float tts_speed = 1.0f;
+        std::string tts_base_url;
+        std::string tts_api_key_env;
+        std::string tts_command;
     };
 
     explicit SettingsModal(tuinator::Theme theme);
@@ -473,6 +489,7 @@ class SettingsModal : public tuinator::Widget {
     bool model_context_limit_fixed() const;
     void sync_context_from_catalog();
     std::string stt_driver_display() const;
+    std::string tts_driver_display() const;
     std::string model_value_with_thinking(const std::string& model) const;
     void open_model_detail(const std::string& model_id);
     void paint_model_detail_overlay(tuinator::Canvas& clipped, const PanelRect& panel) const;

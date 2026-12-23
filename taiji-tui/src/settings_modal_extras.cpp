@@ -224,6 +224,21 @@ std::string SettingsModal::stt_driver_display() const {
     return draft_.stt_driver;
 }
 
+std::string SettingsModal::tts_driver_display() const {
+    for (std::size_t i = 0; i < draft_.tts_driver_options.size(); ++i) {
+        if (draft_.tts_driver_options[i] == draft_.tts_driver) {
+            if (i < draft_.tts_driver_labels.size() && !draft_.tts_driver_labels[i].empty()) {
+                return draft_.tts_driver_labels[i];
+            }
+            break;
+        }
+    }
+    if (draft_.tts_driver.empty()) {
+        return "(wuji default)";
+    }
+    return draft_.tts_driver;
+}
+
 void SettingsModal::sync_context_from_catalog() {
     if (model_context_limit_fixed()) {
         draft_.context_window = draft_.model_catalog_context;
@@ -536,6 +551,17 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
             draft_.stt_model = pick.model;
         } else if (fuzzy_target_enum_key_ == "stt_language") {
             draft_.stt_language = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tts_backend") {
+            draft_.tts_backend = pick.model;
+            rebuild_rows();
+        } else if (fuzzy_target_enum_key_ == "tts_driver") {
+            draft_.tts_driver = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tts_model") {
+            draft_.tts_model = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tts_voice") {
+            draft_.tts_voice = pick.model;
+        } else if (fuzzy_target_enum_key_ == "tts_language") {
+            draft_.tts_language = pick.model;
         } else if (fuzzy_target_enum_key_ == "stt_quality") {
             draft_.stt_quality = pick.model;
         }
@@ -739,6 +765,16 @@ bool SettingsModal::enum_option_index_and_count(const Row& row, int& out_index, 
             cur = draft_.stt_language;
         } else if (row.enum_key == "stt_quality") {
             cur = draft_.stt_quality;
+        } else if (row.enum_key == "tts_backend") {
+            cur = draft_.tts_backend.empty() ? "auto" : draft_.tts_backend;
+        } else if (row.enum_key == "tts_driver") {
+            cur = draft_.tts_driver;
+        } else if (row.enum_key == "tts_model") {
+            cur = draft_.tts_model;
+        } else if (row.enum_key == "tts_voice") {
+            cur = draft_.tts_voice;
+        } else if (row.enum_key == "tts_language") {
+            cur = draft_.tts_language;
         }
         for (int i = 0; i < out_count; ++i) {
             if (row.enum_values[static_cast<std::size_t>(i)] == cur) {
@@ -776,6 +812,7 @@ bool SettingsModal::numeric_at_min(const Row& row) const {
     if (row.enum_key == "thought_max_chars") return draft_.thought_max_chars <= 0;
     if (row.enum_key == "stt_sample_rate") return draft_.stt_sample_rate <= row.int_min;
     if (row.enum_key == "stt_silence_level") return draft_.stt_silence_level <= 0.f;
+    if (row.enum_key == "tts_speed") return draft_.tts_speed <= 0.5f;
     if (row.enum_key == "temperature") return draft_.temperature <= 0.0;
     return false;
 }
@@ -787,6 +824,7 @@ bool SettingsModal::numeric_at_max(const Row& row) const {
     if (row.enum_key == "thought_max_chars") return draft_.thought_max_chars >= row.int_max;
     if (row.enum_key == "stt_sample_rate") return draft_.stt_sample_rate >= row.int_max;
     if (row.enum_key == "stt_silence_level") return draft_.stt_silence_level >= 1.f;
+    if (row.enum_key == "tts_speed") return draft_.tts_speed >= 2.5f;
     if (row.enum_key == "temperature") return draft_.temperature >= 2.0;
     return false;
 }

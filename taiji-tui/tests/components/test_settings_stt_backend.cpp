@@ -41,6 +41,31 @@ TAIJI_TUI_TEST(settings_audio_section_is_speech_to_text_without_wuji_suffix) {
     TAIJI_TUI_CHECK(snap.find("Speech-to-text (Wuji)") == std::string::npos);
 }
 
+TAIJI_TUI_TEST(settings_audio_shows_tts_section_and_driver_fields) {
+    SettingsModal modal(tuinator::dark_theme());
+    modal.open();
+    SettingsModal::Draft d;
+    d.tts_enabled = true;
+    d.tts_backend = "wuji";
+    d.tts_driver = "espeak";
+    d.tts_driver_options = {"espeak"};
+    d.tts_driver_labels = {"eSpeak NG (local TTS)"};
+    d.tts_voice = "de";
+    d.tts_active_backend = "wuji";
+    modal.set_draft_for_test(d);
+    modal.select_category_for_test(SettingsModal::Category::Audio);
+    const std::string snap = render_modal(modal, 110, 90);
+    TAIJI_TUI_CHECK(snap.find("Text-to-speech") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("TTS backend") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("eSpeak NG (local TTS)") != std::string::npos);
+    for (int i = 0; i < 20; ++i) {
+        send_key(modal, tuinator::Key::Down);
+    }
+    const std::string scrolled = render_modal(modal, 110, 90);
+    TAIJI_TUI_CHECK(scrolled.find("TTS voice") != std::string::npos);
+    TAIJI_TUI_CHECK(scrolled.find("Speech speed") != std::string::npos);
+}
+
 TAIJI_TUI_TEST(settings_audio_shows_stt_backend_and_manual_fields) {
     SettingsModal modal(tuinator::dark_theme());
     modal.open();

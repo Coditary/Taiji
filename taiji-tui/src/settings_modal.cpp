@@ -577,6 +577,34 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
         out.stt_capture_device = "default";
     }
     out.stt_sample_rate = json_extract_int(json, "stt_sample_rate", 16000);
+    out.tts_enabled = json_extract_bool(json, "tts_enabled");
+    if (json.find("\"tts_enabled\":") == std::string::npos) {
+        out.tts_enabled = true;
+    }
+    out.tts_backend = json_extract_string(json, "tts_backend");
+    if (out.tts_backend.empty()) {
+        out.tts_backend = "auto";
+    }
+    out.tts_driver = json_extract_string(json, "tts_driver");
+    out.tts_driver_options = json_extract_string_array(json, "tts_driver_options");
+    out.tts_driver_labels = json_extract_string_array(json, "tts_driver_labels");
+    out.tts_drivers_error = json_extract_string(json, "tts_drivers_error");
+    out.tts_active_backend = json_extract_string(json, "tts_active_backend");
+    out.tts_model = json_extract_string(json, "tts_model");
+    out.tts_model_options = json_extract_string_array(json, "tts_model_options");
+    out.tts_voice_options = json_extract_string_array(json, "tts_voice_options");
+    out.tts_voice = json_extract_string(json, "tts_voice");
+    out.tts_language = json_extract_string(json, "tts_language");
+    if (out.tts_language.empty()) {
+        out.tts_language = "auto";
+    }
+    out.tts_speed = static_cast<float>(json_extract_double(json, "tts_speed", 1.0));
+    if (out.tts_speed <= 0.f) {
+        out.tts_speed = 1.0f;
+    }
+    out.tts_base_url = json_extract_string(json, "tts_base_url");
+    out.tts_api_key_env = json_extract_string(json, "tts_api_key_env");
+    out.tts_command = json_extract_string(json, "tts_command");
     return true;
 }
 
@@ -829,6 +857,28 @@ std::string SettingsModal::build_apply_json() const {
     body += ",\"stt_capture_device\":";
     json_escape_append(body, draft_.stt_capture_device);
     body += ",\"stt_sample_rate\":" + std::to_string(draft_.stt_sample_rate);
+    body += std::string(",\"tts_enabled\":") + (draft_.tts_enabled ? "true" : "false");
+    body += ",\"tts_backend\":";
+    json_escape_append(body, draft_.tts_backend.empty() ? "auto" : draft_.tts_backend);
+    body += ",\"tts_driver\":";
+    json_escape_append(body, draft_.tts_driver);
+    body += ",\"tts_model\":";
+    json_escape_append(body, draft_.tts_model);
+    body += ",\"tts_voice\":";
+    json_escape_append(body, draft_.tts_voice);
+    body += ",\"tts_language\":";
+    json_escape_append(body, draft_.tts_language);
+    {
+        std::ostringstream num;
+        num << draft_.tts_speed;
+        body += ",\"tts_speed\":" + num.str();
+    }
+    body += ",\"tts_base_url\":";
+    json_escape_append(body, draft_.tts_base_url);
+    body += ",\"tts_api_key_env\":";
+    json_escape_append(body, draft_.tts_api_key_env);
+    body += ",\"tts_command\":";
+    json_escape_append(body, draft_.tts_command);
     body += "}";
     return body;
 }

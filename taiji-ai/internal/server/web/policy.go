@@ -770,6 +770,10 @@ type UserPreferences struct {
 	STTLanguage     string   `json:"stt_language,omitempty"`
 	STTTrimSilence  *bool    `json:"stt_trim_silence,omitempty"`
 	STTSilenceLevel *float32 `json:"stt_silence_level,omitempty"`
+	TTSEnabled      *bool    `json:"tts_enabled,omitempty"`
+	TTSVoice        string   `json:"tts_voice,omitempty"`
+	TTSLanguage     string   `json:"tts_language,omitempty"`
+	TTSSpeed        *float32 `json:"tts_speed,omitempty"`
 
 	StreamPacing              string `json:"stream_pacing,omitempty"`
 	ThoughtMaxChars           *int   `json:"thought_max_chars,omitempty"`
@@ -823,6 +827,10 @@ type UserPrefsPatch struct {
 	STTLanguage               *string          `json:"stt_language,omitempty"`
 	STTTrimSilence            *bool            `json:"stt_trim_silence,omitempty"`
 	STTSilenceLevel           *float32         `json:"stt_silence_level,omitempty"`
+	TTSEnabled                *bool            `json:"tts_enabled,omitempty"`
+	TTSVoice                  *string          `json:"tts_voice,omitempty"`
+	TTSLanguage               *string          `json:"tts_language,omitempty"`
+	TTSSpeed                  *float32         `json:"tts_speed,omitempty"`
 	StreamPacing              *string          `json:"stream_pacing,omitempty"`
 	ThoughtMaxChars           *int             `json:"thought_max_chars,omitempty"`
 	AllowProjectThemeOverride *bool            `json:"allow_project_theme_override,omitempty"`
@@ -951,6 +959,20 @@ func applyUserPrefsPatch(existing UserPreferences, patch UserPrefsPatch) UserPre
 	if patch.STTSilenceLevel != nil && *patch.STTSilenceLevel >= 0 {
 		v := *patch.STTSilenceLevel
 		prefs.STTSilenceLevel = &v
+	}
+	if patch.TTSEnabled != nil {
+		v := *patch.TTSEnabled
+		prefs.TTSEnabled = &v
+	}
+	if patch.TTSVoice != nil {
+		prefs.TTSVoice = strings.TrimSpace(*patch.TTSVoice)
+	}
+	if patch.TTSLanguage != nil && strings.TrimSpace(*patch.TTSLanguage) != "" {
+		prefs.TTSLanguage = strings.TrimSpace(*patch.TTSLanguage)
+	}
+	if patch.TTSSpeed != nil && *patch.TTSSpeed >= 0.5 && *patch.TTSSpeed <= 2.5 {
+		v := *patch.TTSSpeed
+		prefs.TTSSpeed = &v
 	}
 	if patch.StreamPacing != nil && strings.TrimSpace(*patch.StreamPacing) != "" {
 		prefs.StreamPacing = strings.TrimSpace(*patch.StreamPacing)
@@ -1204,6 +1226,18 @@ func mergePersonalPrefsIntoWebSettings(out *WebSettings, prefs UserPreferences) 
 	if prefs.STTSilenceLevel != nil {
 		out.STTSilenceLevel = *prefs.STTSilenceLevel
 	}
+	if prefs.TTSEnabled != nil {
+		out.TTSEnabled = *prefs.TTSEnabled
+	}
+	if v := strings.TrimSpace(prefs.TTSVoice); v != "" {
+		out.TTSVoice = v
+	}
+	if v := strings.TrimSpace(prefs.TTSLanguage); v != "" {
+		out.TTSLanguage = v
+	}
+	if prefs.TTSSpeed != nil && *prefs.TTSSpeed > 0 {
+		out.TTSSpeed = *prefs.TTSSpeed
+	}
 	if v := strings.TrimSpace(prefs.StreamPacing); v != "" {
 		out.StreamPacing = v
 	}
@@ -1267,6 +1301,11 @@ func validateNonAdminSettingsUpdate(req ApplyWebSettingsRequest, rawKeys map[str
 	}
 	if hasKey("stt_command") {
 		return forbiddenErr("setting %q is admin-only", "stt_command")
+	}
+	for _, key := range []string{"tts_driver", "tts_model", "tts_backend", "tts_base_url", "tts_api_key_env", "tts_command"} {
+		if hasKey(key) {
+			return forbiddenErr("setting %q is admin-only", key)
+		}
 	}
 	if hasKey("permissions") && len(req.Permissions) > 0 {
 		return forbiddenErr("setting %q is admin-only", "permissions")

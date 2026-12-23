@@ -2029,6 +2029,11 @@ html[data-asst-msg-fill='false'] .asst-bubble {
   background: var(--pill-bg);
 }
 
+.turn-action-btn.is-active {
+  color: var(--accent);
+  background: var(--pill-bg);
+}
+
 .status-footer-left {
   display: flex;
   align-items: center;

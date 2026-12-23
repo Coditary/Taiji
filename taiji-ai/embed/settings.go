@@ -154,6 +154,23 @@ type settingsPayload struct {
 	STTDriversError  string   `json:"stt_drivers_error,omitempty"`
 	STTActiveBackend string   `json:"stt_active_backend"`
 	STTRecording     bool     `json:"stt_recording"`
+
+	TTSEnabled       bool     `json:"tts_enabled"`
+	TTSBackend       string   `json:"tts_backend"`
+	TTSDriver        string   `json:"tts_driver"`
+	TTSModel         string   `json:"tts_model"`
+	TTSVoice         string   `json:"tts_voice"`
+	TTSLanguage      string   `json:"tts_language"`
+	TTSSpeed         float32  `json:"tts_speed"`
+	TTSBaseURL       string   `json:"tts_base_url"`
+	TTSAPIKeyEnv     string   `json:"tts_api_key_env"`
+	TTSCommand       string   `json:"tts_command"`
+	TTSDriverOptions []string `json:"tts_driver_options"`
+	TTSDriverLabels  []string `json:"tts_driver_labels"`
+	TTSModelOptions  []string `json:"tts_model_options"`
+	TTSVoiceOptions  []string `json:"tts_voice_options"`
+	TTSDriversError  string   `json:"tts_drivers_error,omitempty"`
+	TTSActiveBackend string   `json:"tts_active_backend"`
 }
 
 func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
@@ -349,6 +366,7 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	}
 	fillSTTSettings(h, &out)
 	out.STTRecording = sttRecording(h)
+	fillTTSSettings(h, &out)
 	if svc != nil && svc.Tools != nil {
 		out.BuiltinToolsAvailable = listBuiltinToolNames(svc.Tools, out.MCPTools)
 	}
@@ -583,6 +601,7 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 		applyAppearancePrefs(h.cfg, payload)
 		applySTTSettings(h.cfg, payload)
+		applyTTSSettings(h.cfg, payload)
 		if err := applyPermissionSettings(h, payload); err != nil {
 			return err
 		}
@@ -693,6 +712,7 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	applyAppearancePrefs(h.cfg, payload)
 	applySTTSettings(h.cfg, payload)
+	applyTTSSettings(h.cfg, payload)
 	if err := applyPermissionSettings(h, payload); err != nil {
 		return err
 	}

@@ -331,6 +331,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_settings_cycle_arrows.cpp
         tests/components/test_settings_redesign.cpp
         tests/components/test_settings_stt_backend.cpp
+        tests/components/test_turn_metrics_speak.cpp
         tests/components/test_settings_surfaces.cpp
         tests/components/test_chat_empty_state.cpp
         tests/components/test_session_sidebar_draft_row.cpp

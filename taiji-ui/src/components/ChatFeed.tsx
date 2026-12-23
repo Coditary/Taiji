@@ -21,6 +21,8 @@ interface ChatFeedProps {
   onRedoTurn?: (userPrompt: string) => void;
   onBranchTurn?: () => void;
   onEditUser?: (text: string) => void;
+  onSpeakTurn?: (turnKey: string, text: string) => void;
+  speakingTurnKey?: string | null;
 }
 
 const QUICK_ACTIONS = [
@@ -92,6 +94,8 @@ export function ChatFeed({
   onRedoTurn,
   onBranchTurn,
   onEditUser,
+  onSpeakTurn,
+  speakingTurnKey,
 }: ChatFeedProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -171,11 +175,18 @@ export function ChatFeed({
           const title = assistantTitle(turn.assistant_author_label, modelLabel);
           const identity = splitAgentAndModel(turn.assistant_author_label, modelLabel);
           const segments = hasAssistantBody ? parsePersonaSegments(turn.assistant) : [];
+          const turnKey = `turn:${idx}`;
           const metricsNode = (
             <TurnMetricsRow
               metrics={turn.metrics}
               agentLabel={identity.agent}
               modelLabel={identity.model}
+              isSpeaking={speakingTurnKey === turnKey}
+              onSpeak={
+                onSpeakTurn && hasAssistantBody
+                  ? () => onSpeakTurn(turnKey, turn.assistant)
+                  : undefined
+              }
               onRedo={
                 onRedoTurn && turn.user
                   ? () => onRedoTurn(turn.user)

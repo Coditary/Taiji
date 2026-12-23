@@ -85,4 +85,8 @@ modes:
           - id: turn_metrics_row
             visible_when: "turn.done"
             left: colored_agent_and_model_plus_formatted_metrics
-            right_on_hover: [redo, copy, branch, optional_version_pager("< i/N >")]
+            right_on_hover: [speak, redo, copy, branch, optional_version_pager("< i/N >")]
+            speak_action:
+              test_id: turn.action.speak
+              description: "Speaker button next to redo/copy/branch that reads the assistant reply via TTS using a markdown-stripped spoken script; clicking while speaking stops playback."
+              visible_when: "turn.done && (hover(turn_metrics_row) || speaking)"

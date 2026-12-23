@@ -264,6 +264,10 @@ export function SettingsModal({
     stt_language: d.stt_language,
     stt_trim_silence: d.stt_trim_silence,
     stt_silence_level: d.stt_silence_level,
+    tts_enabled: d.tts_enabled,
+    tts_voice: d.tts_voice,
+    tts_language: d.tts_language,
+    tts_speed: d.tts_speed,
     stream_pacing: d.stream_pacing,
     thought_max_chars: d.thought_max_chars,
     chain_of_thought: d.chain_of_thought,
@@ -764,6 +768,59 @@ export function SettingsModal({
                     />
                   </label>
                 )}
+                <hr className="settings-sep" />
+                <h4>Text-to-speech</h4>
+                <label className="settings-toggle">
+                  <input type="checkbox" checked={draft.tts_enabled !== false} onChange={(e) => patch({ tts_enabled: e.target.checked })} />
+                  Read aloud enabled
+                </label>
+                <p className="settings-hint">
+                  Host text-to-speech is configured in Admin Console.
+                  {settings?.tts_active_backend ? ` Active TTS backend: ${settings.tts_active_backend}` : ''}
+                </p>
+                <label className="settings-field">
+                  TTS voice
+                  {(settings?.tts_voice_options?.length ?? 0) > 1 ? (
+                    <select
+                      value={draft.tts_voice ?? ''}
+                      onChange={(e) => patch({ tts_voice: e.target.value })}
+                    >
+                      {(settings?.tts_voice_options ?? []).map((opt) => (
+                        <option key={opt || '__default'} value={opt}>
+                          {opt || '(driver default)'}
+                        </option>
+                      ))}
+                      {draft.tts_voice && !(settings?.tts_voice_options ?? []).includes(draft.tts_voice) ? (
+                        <option value={draft.tts_voice}>{draft.tts_voice}</option>
+                      ) : null}
+                    </select>
+                  ) : (
+                    <input
+                      value={draft.tts_voice ?? ''}
+                      placeholder="(driver default)"
+                      onChange={(e) => patch({ tts_voice: e.target.value })}
+                    />
+                  )}
+                </label>
+                <label className="settings-field">
+                  Speech language
+                  <select value={draft.tts_language ?? 'auto'} onChange={(e) => patch({ tts_language: e.target.value })}>
+                    {['auto', 'de', 'en', 'fr', 'es', 'it', 'nl', 'pl', 'pt', 'ru', 'ja', 'zh'].map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-field">
+                  Speech speed
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={2.5}
+                    step={0.1}
+                    value={draft.tts_speed ?? 1.0}
+                    onChange={(e) => patch({ tts_speed: Number(e.target.value) })}
+                  />
+                </label>
               </>
             )}
             {!loading && draft && tab === 'shortcuts' && (

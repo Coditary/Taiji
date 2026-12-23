@@ -12,6 +12,8 @@ import type {
 } from './types/protocol';
 import { api, consumePairingCode } from './lib/api';
 import { createLiveTranscriptionController, mergeTranscript } from './lib/liveStt';
+import { toSpokenScript } from './lib/speechScript';
+import { runTTSStreamQueue, splitSpokenSentences } from './lib/ttsStream';
 import { isAdminAuth, isChatOnlyAuth } from './lib/auth';
 import { TaijiWsClient, type ConnectionState } from './lib/ws';
 import { LoginScreen } from './components/LoginScreen';
@@ -119,6 +121,12 @@ export function App() {
   const [sttEnabled, setSttEnabled] = useState(true);
   const [sttLanguage, setSttLanguage] = useState('auto');
   const [sttActiveBackend, setSttActiveBackend] = useState('auto');
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [ttsVoice, setTtsVoice] = useState('');
+  const [ttsLanguage, setTtsLanguage] = useState('auto');
+  const [ttsSpeed, setTtsSpeed] = useState(1.0);
+  const [speakingTurnKey, setSpeakingTurnKey] = useState<string | null>(null);
+  const ttsAudioRef = useRef<{ stop: () => void } | null>(null);
   const [themeKey, setThemeKey] = useState('Ctrl+T');
   const [themes, setThemes] = useState<string[]>(['dark']);
   const [thinkingChoices, setThinkingChoices] = useState<string[]>(['off', 'prompt', 'full']);
@@ -171,6 +179,10 @@ export function App() {
       setSttEnabled(settings.stt_enabled !== false);
       setSttLanguage(settings.stt_language || 'auto');
       setSttActiveBackend(settings.stt_active_backend || settings.stt_backend || 'auto');
+      setTtsEnabled(settings.tts_enabled !== false);
+      setTtsVoice(settings.tts_voice || '');
+      setTtsLanguage(settings.tts_language || 'auto');
+      setTtsSpeed(settings.tts_speed && settings.tts_speed > 0 ? settings.tts_speed : 1.0);
       setThemeKey(settings.key_open_theme_picker || 'Ctrl+T');
       setThemes(settings.theme_options?.length ? settings.theme_options : ['dark']);
       const levels = settings.thinking_levels?.length ? settings.thinking_levels : ['off', 'prompt', 'full'];
@@ -1060,6 +1072,139 @@ export function App() {
           running={running}
           workDir={chatOnly ? '' : activeProject || health?.work_dir || ''}
           modelLabel={contextPanel?.model_label || providerLabel}
+          speakingTurnKey={speakingTurnKey}
+          onSpeakTurn={(turnKey, text) => {
+            if (ttsAudioRef.current) {
+              ttsAudioRef.current.stop();
+              ttsAudioRef.current = null;
+            }
+            if (speakingTurnKey === turnKey) {
+              setSpeakingTurnKey(null);
+              return;
+            }
+            if (!ttsEnabled) {
+              setError('Text-to-speech is disabled in Settings → Audio.');
+              return;
+            }
+            setError(null);
+            setSpeakingTurnKey(turnKey);
+            const controller = new AbortController();
+            let activeUrl: string | null = null;
+            let activeAudio: HTMLAudioElement | null = null;
+            const cleanupAudio = () => {
+              if (activeAudio) {
+                activeAudio.pause();
+                activeAudio.src = '';
+                activeAudio = null;
+              }
+              if (activeUrl) {
+                URL.revokeObjectURL(activeUrl);
+                activeUrl = null;
+              }
+            };
+            const stop = () => {
+              controller.abort();
+              cleanupAudio();
+              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+              }
+            };
+            ttsAudioRef.current = { stop };
+
+            const playBrowser = (script: string, signal: AbortSignal) =>
+              new Promise<void>((resolve) => {
+                if (signal.aborted) {
+                  resolve();
+                  return;
+                }
+                if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+                  setError('Browser speech synthesis is not available.');
+                  resolve();
+                  return;
+                }
+                const utter = new SpeechSynthesisUtterance(script);
+                if (ttsLanguage && ttsLanguage !== 'auto') utter.lang = ttsLanguage;
+                utter.rate = Math.max(0.5, Math.min(2.5, ttsSpeed || 1.0));
+                const done = () => {
+                  signal.removeEventListener('abort', onAbort);
+                  resolve();
+                };
+                const onAbort = () => {
+                  window.speechSynthesis.cancel();
+                  done();
+                };
+                signal.addEventListener('abort', onAbort, { once: true });
+                utter.onend = done;
+                utter.onerror = done;
+                window.speechSynthesis.speak(utter);
+              });
+
+            const playBlob = (blob: Blob, signal: AbortSignal) =>
+              new Promise<void>((resolve, reject) => {
+                if (signal.aborted) {
+                  resolve();
+                  return;
+                }
+                cleanupAudio();
+                activeUrl = URL.createObjectURL(blob);
+                activeAudio = new Audio(activeUrl);
+                const finish = (err?: unknown) => {
+                  signal.removeEventListener('abort', onAbort);
+                  cleanupAudio();
+                  if (err) reject(err);
+                  else resolve();
+                };
+                const onAbort = () => finish();
+                signal.addEventListener('abort', onAbort, { once: true });
+                activeAudio.onended = () => finish();
+                activeAudio.onerror = () => finish(new Error('Audio playback failed.'));
+                void activeAudio.play().catch((err) => {
+                  if (signal.aborted) finish();
+                  else finish(err);
+                });
+              });
+
+            void (async () => {
+              try {
+                let backend = '';
+                let sentences: string[] = [];
+                try {
+                  const prep = await api.getTTSScript(text, ttsLanguage, controller.signal);
+                  backend = prep.backend;
+                  sentences = prep.sentences;
+                } catch {
+                  sentences = splitSpokenSentences(toSpokenScript(text, ttsLanguage));
+                }
+                if (controller.signal.aborted) return;
+                if (sentences.length === 0) {
+                  setSpeakingTurnKey(null);
+                  return;
+                }
+                if (backend === 'browser') {
+                  await playBrowser(sentences.join(' '), controller.signal);
+                  return;
+                }
+                await runTTSStreamQueue(sentences, controller.signal, {
+                  synthesize: (sentence, sig) =>
+                    api.speakTTS(sentence, { language: ttsLanguage, voice: ttsVoice, speed: ttsSpeed, signal: sig }),
+                  playBlob,
+                  playBrowser,
+                });
+              } catch (err) {
+                if (!controller.signal.aborted) {
+                  await playBrowser(toSpokenScript(text, ttsLanguage), controller.signal);
+                  if (err instanceof Error && err.message && !controller.signal.aborted) {
+                    setError(err.message);
+                  }
+                }
+              } finally {
+                if (!controller.signal.aborted) {
+                  ttsAudioRef.current = null;
+                  setSpeakingTurnKey(null);
+                }
+              }
+            })();
+          }}
           onQuickAction={(prompt) => void sendGoal(prompt)}
           onRedoTurn={(prompt) => void sendGoal(prompt)}
           onBranchTurn={() => {

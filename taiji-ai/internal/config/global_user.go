@@ -24,6 +24,7 @@ func applyGlobalUserPrefs(cfg *Config) {
 		overlayUI(&cfg.UI, global.UI)
 	}
 	mergeSTT(&cfg.STT, global.STT)
+	mergeTTS(&cfg.TTS, global.TTS)
 	if global.PermissionsSaved {
 		cfg.Permissions = append([]PermissionRule(nil), global.Permissions...)
 	}
@@ -123,6 +124,16 @@ func SaveGlobalUserPrefs(ui UIConfig, stt STTConfig) error {
 		return fmt.Errorf("write global config: %w", err)
 	}
 	return nil
+}
+
+// SaveGlobalUserTTS persists TTS preferences to the global config file.
+func SaveGlobalUserTTS(tts TTSConfig) error {
+	fc, err := readOrCreateGlobalFile()
+	if err != nil {
+		return err
+	}
+	fc.TTS = tts
+	return writeGlobalFile(fc)
 }
 
 func overlayUI(dst *UIConfig, src UIConfig) {

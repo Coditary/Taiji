@@ -25,6 +25,7 @@ export function AdminConsoleModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sttLiveStatus, setSttLiveStatus] = useState<string>('');
+  const [ttsLiveStatus, setTtsLiveStatus] = useState<string>('');
 
   const hasSession = Boolean(projectRoot && sessionId);
 
@@ -97,6 +98,12 @@ export function AdminConsoleModal({
         stt_api_key_env: draft.stt_api_key_env,
         stt_command: draft.stt_command,
         stt_capture_device: draft.stt_capture_device,
+        tts_backend: draft.tts_backend,
+        tts_driver: draft.tts_driver,
+        tts_model: draft.tts_model,
+        tts_base_url: draft.tts_base_url,
+        tts_api_key_env: draft.tts_api_key_env,
+        tts_command: draft.tts_command,
       });
       onApplied?.();
     } catch (e) {
@@ -355,6 +362,137 @@ export function AdminConsoleModal({
                           }}
                         >
                           Test connection
+                        </button>
+                      </div>
+                      <hr className="settings-sep" />
+                      <h3>Host Text-to-Speech</h3>
+                      <p className="settings-hint">
+                        These settings control the server TTS backend, driver, and voice synthesis model. Admin-only.
+                      </p>
+                      <label className="settings-field">
+                        TTS backend
+                        <select
+                          value={draft.tts_backend ?? 'auto'}
+                          onChange={(e) =>
+                            setDraft((d) => (d ? { ...d, tts_backend: e.target.value } : d))
+                          }
+                        >
+                          {['auto', 'wuji', 'openai_compat', 'command', 'browser'].map((id) => (
+                            <option key={id} value={id}>{id}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {(() => {
+                        const ttsBackend = draft.tts_backend ?? 'auto';
+                        const isAutoOrWuji = ttsBackend === 'auto' || ttsBackend === 'wuji';
+                        const autoNeedsManual = ttsBackend === 'auto' && settings?.tts_active_backend !== 'wuji';
+                        return (
+                          <>
+                            {isAutoOrWuji ? (
+                              <label className="settings-field">
+                                TTS driver
+                                <select
+                                  value={draft.tts_driver ?? ''}
+                                  onChange={(e) =>
+                                    setDraft((d) => (d ? { ...d, tts_driver: e.target.value } : d))
+                                  }
+                                >
+                                  <option value="">(default)</option>
+                                  {(settings?.tts_driver_options ?? []).map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : null}
+                            {ttsBackend !== 'browser' ? (
+                              <label className="settings-field">
+                                TTS model
+                                {(settings?.tts_model_options?.length ?? 0) > 1 ? (
+                                  <select
+                                    value={draft.tts_model ?? ''}
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, tts_model: e.target.value } : d))
+                                    }
+                                  >
+                                    {(settings?.tts_model_options ?? []).map((opt) => (
+                                      <option key={opt || '__default'} value={opt}>
+                                        {opt || '(driver default)'}
+                                      </option>
+                                    ))}
+                                    {draft.tts_model &&
+                                    !(settings?.tts_model_options ?? []).includes(draft.tts_model) ? (
+                                      <option value={draft.tts_model}>{draft.tts_model}</option>
+                                    ) : null}
+                                  </select>
+                                ) : (
+                                  <input
+                                    value={draft.tts_model ?? ''}
+                                    placeholder="(driver default)"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, tts_model: e.target.value } : d))
+                                    }
+                                  />
+                                )}
+                              </label>
+                            ) : null}
+                            {ttsBackend === 'openai_compat' || autoNeedsManual ? (
+                              <>
+                                <label className="settings-field">
+                                  TTS base URL
+                                  <input
+                                    value={draft.tts_base_url ?? ''}
+                                    placeholder="https://api.openai.com/v1"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, tts_base_url: e.target.value } : d))
+                                    }
+                                  />
+                                </label>
+                                <label className="settings-field">
+                                  TTS API key env var
+                                  <input
+                                    value={draft.tts_api_key_env ?? ''}
+                                    placeholder="OPENAI_API_KEY"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, tts_api_key_env: e.target.value } : d))
+                                    }
+                                  />
+                                </label>
+                              </>
+                            ) : null}
+                            {ttsBackend === 'command' || autoNeedsManual ? (
+                              <label className="settings-field">
+                                TTS command
+                                <input
+                                  value={draft.tts_command ?? ''}
+                                  placeholder="espeak-ng -w {output} {text}"
+                                  onChange={(e) =>
+                                    setDraft((d) => (d ? { ...d, tts_command: e.target.value } : d))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                          </>
+                        );
+                      })()}
+                      <p className="settings-hint">
+                        Active TTS backend: {ttsLiveStatus || settings?.tts_active_backend || 'none'}
+                        {settings?.tts_drivers_error ? ` — ${settings.tts_drivers_error}` : ''}
+                      </p>
+                      <div className="settings-action-row">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => {
+                            void api.ttsStatus().then((st) => {
+                              const detail = [st.active_backend, st.error, st.drivers_error].filter(Boolean).join(' — ');
+                              setTtsLiveStatus(detail);
+                              setError(null);
+                            }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+                          }}
+                        >
+                          Test TTS
                         </button>
                         <button
                           type="button"

@@ -63,6 +63,16 @@ export const SETTINGS_SURFACE_MAP: Record<string, SurfaceFieldMeta> = {
   stt_api_key_env: { ownerSurface: 'admin', overrideSurfaces: [] },
   stt_command: { ownerSurface: 'admin', overrideSurfaces: [] },
   stt_capture_device: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_enabled: { ownerSurface: 'personal', overrideSurfaces: [] },
+  tts_voice: { ownerSurface: 'personal', overrideSurfaces: [] },
+  tts_language: { ownerSurface: 'personal', overrideSurfaces: [] },
+  tts_speed: { ownerSurface: 'personal', overrideSurfaces: [] },
+  tts_backend: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_driver: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_model: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_base_url: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_api_key_env: { ownerSurface: 'admin', overrideSurfaces: [] },
+  tts_command: { ownerSurface: 'admin', overrideSurfaces: [] },
 
   // Personal Ergonomics & Accessibility (NEVER override per project or chat)
   ui_locale: { ownerSurface: 'personal', overrideSurfaces: [] },

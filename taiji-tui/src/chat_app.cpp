@@ -953,7 +953,11 @@ ChatApp::~ChatApp() {
     if (stt_thread_.joinable()) {
         stt_thread_.join();
     }
+    if (tts_thread_.joinable()) {
+        tts_thread_.join();
+    }
     if (taiji_handle_ != 0) {
+        taiji_tts_stop(taiji_handle_);
         taiji_close(taiji_handle_);
     }
 }
@@ -2305,6 +2309,10 @@ void ChatApp::refresh_speech_input_prefs() {
     if (json.find("\"stt_enabled\":") == std::string::npos) {
         stt_enabled_ = true;
     }
+    tts_enabled_ = json_extract_bool(json, "tts_enabled");
+    if (json.find("\"tts_enabled\":") == std::string::npos) {
+        tts_enabled_ = true;
+    }
     const bool recording = json_extract_bool(json, "stt_recording");
     if (speech_mic_ != nullptr) {
         speech_mic_->set_enabled(stt_enabled_);
@@ -3437,6 +3445,64 @@ void ChatApp::copy_turn_response(std::size_t turn_index) {
     set_footer_status(ui_shell("status.response_copied"));
 }
 
+void ChatApp::sync_tts_speaking_indicators() {
+    for (std::size_t i = 0; i < turn_views_.size(); ++i) {
+        if (turn_views_[i].metrics == nullptr) {
+            continue;
+        }
+        const std::string key = "turn:" + std::to_string(i);
+        turn_views_[i].metrics->set_speaking(!tts_speaking_key_.empty() && tts_speaking_key_ == key);
+    }
+}
+
+void ChatApp::speak_turn_response(std::size_t turn_index) {
+    if (!tts_enabled_) {
+        set_footer_status("Text-to-speech is disabled in Settings → Audio");
+        return;
+    }
+    if (tts_busy_ || taiji_handle_ == 0) {
+        return;
+    }
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (turn_index >= turns_.size()) {
+            return;
+        }
+        text = combined_assistant_text(turns_[turn_index].assistant_preamble, turns_[turn_index].assistant);
+    }
+    if (text.empty()) {
+        return;
+    }
+    const std::string key = "turn:" + std::to_string(turn_index);
+    const bool stopping = (tts_speaking_key_ == key);
+    if (tts_thread_.joinable()) {
+        tts_thread_.join();
+    }
+    tts_busy_ = true;
+    set_footer_status(stopping ? "Stopping speech…" : "Preparing speech…");
+    const std::uint64_t handle = taiji_handle_;
+    tts_thread_ = std::thread([this, handle, text, key]() {
+        char* raw = taiji_tts_speak(handle, const_cast<char*>(text.c_str()), const_cast<char*>(key.c_str()));
+        PendingTtsUpdate update{};
+        if (raw != nullptr) {
+            const std::string payload(raw);
+            std::free(raw);
+            update.speaking = json_extract_bool(payload, "speaking");
+            update.key = json_extract_string(payload, "key");
+            update.error = json_extract_string(payload, "error");
+        } else {
+            update.error = "text-to-speech failed";
+        }
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            pending_tts_ = std::move(update);
+            has_pending_tts_ = true;
+        }
+        tts_busy_ = false;
+    });
+}
+
 void ChatApp::step_turn_version(std::size_t turn_index, int delta) {
     {
         std::lock_guard<std::mutex> lock(state_mu_);
@@ -3796,6 +3862,9 @@ void ChatApp::ensure_turn_widgets(std::size_t count) {
 
         auto metrics = std::make_unique<TurnMetricsNote>(theme_, [this, index](TurnMetricsNote::Action action) {
             switch (action) {
+            case TurnMetricsNote::Action::Speak:
+                speak_turn_response(index);
+                break;
             case TurnMetricsNote::Action::Redo:
                 redo_turn(index);
                 break;
@@ -5608,6 +5677,48 @@ bool ChatApp::apply_pending_updates() {
     }
 
     bool changed = false;
+
+    PendingTtsUpdate tts_update{};
+    bool has_tts = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (has_pending_tts_) {
+            tts_update = pending_tts_;
+            has_tts = true;
+            has_pending_tts_ = false;
+        }
+    }
+    if (has_tts) {
+        changed = true;
+        if (!tts_update.error.empty()) {
+            tts_speaking_key_.clear();
+            set_footer_status("TTS: " + tts_update.error);
+        } else if (tts_update.speaking) {
+            tts_speaking_key_ = tts_update.key;
+            set_footer_status("Reading aloud…");
+        } else {
+            tts_speaking_key_.clear();
+            refresh_status_footer();
+        }
+        sync_tts_speaking_indicators();
+    } else if (!tts_speaking_key_.empty() && taiji_handle_ != 0 && !tts_busy_) {
+        char* raw = taiji_tts_status(taiji_handle_);
+        if (raw != nullptr) {
+            const std::string payload(raw);
+            std::free(raw);
+            if (!json_extract_bool(payload, "speaking")) {
+                const std::string err = json_extract_string(payload, "error");
+                tts_speaking_key_.clear();
+                sync_tts_speaking_indicators();
+                if (!err.empty()) {
+                    set_footer_status("TTS: " + err);
+                } else {
+                    refresh_status_footer();
+                }
+                changed = true;
+            }
+        }
+    }
 
     bool actor_chrome_refresh = false;
     {

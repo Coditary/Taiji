@@ -19,6 +19,7 @@ import (
 	"github.com/coditary/taiji/internal/settings"
 	"github.com/coditary/taiji/internal/stt"
 	"github.com/coditary/taiji/internal/tools"
+	"github.com/coditary/taiji/internal/tts"
 )
 
 // PermissionRule is one persisted permission rule (JSON shape for web clients).
@@ -88,6 +89,22 @@ type WebSettings struct {
 	STTCaptureDevice string   `json:"stt_capture_device"`
 	STTSampleRate    int      `json:"stt_sample_rate"`
 
+	TTSEnabled       bool     `json:"tts_enabled"`
+	TTSBackend       string   `json:"tts_backend"`
+	TTSDriver        string   `json:"tts_driver"`
+	TTSDriverOptions []string `json:"tts_driver_options"`
+	TTSModelOptions  []string `json:"tts_model_options"`
+	TTSVoiceOptions  []string `json:"tts_voice_options"`
+	TTSDriversError  string   `json:"tts_drivers_error,omitempty"`
+	TTSActiveBackend string   `json:"tts_active_backend"`
+	TTSModel         string   `json:"tts_model"`
+	TTSVoice         string   `json:"tts_voice"`
+	TTSLanguage      string   `json:"tts_language"`
+	TTSSpeed         float32  `json:"tts_speed"`
+	TTSBaseURL       string   `json:"tts_base_url"`
+	TTSAPIKeyEnv     string   `json:"tts_api_key_env"`
+	TTSCommand       string   `json:"tts_command"`
+
 	KeybindingStyle           string `json:"keybinding_style"`
 	VimEscapeSequence         string `json:"vim_escape_sequence"`
 	LeaderKey                 string `json:"leader_key"`
@@ -144,6 +161,17 @@ type ApplyWebSettingsRequest struct {
 	STTCaptureDevice string  `json:"stt_capture_device"`
 	STTSampleRate    int     `json:"stt_sample_rate"`
 
+	TTSEnabled   *bool   `json:"tts_enabled"`
+	TTSBackend   string  `json:"tts_backend"`
+	TTSDriver    string  `json:"tts_driver"`
+	TTSModel     string  `json:"tts_model"`
+	TTSVoice     string  `json:"tts_voice"`
+	TTSLanguage  string  `json:"tts_language"`
+	TTSSpeed     float32 `json:"tts_speed"`
+	TTSBaseURL   string  `json:"tts_base_url"`
+	TTSAPIKeyEnv string  `json:"tts_api_key_env"`
+	TTSCommand   string  `json:"tts_command"`
+
 	KeybindingStyle           string `json:"keybinding_style"`
 	VimEscapeSequence         string `json:"vim_escape_sequence"`
 	LeaderKey                 string `json:"leader_key"`
@@ -176,6 +204,14 @@ func emptyWebSettings(scope string) WebSettings {
 		STTModelOptions:       []string{},
 		STTBackend:            "auto",
 		STTActiveBackend:      "none",
+		TTSDriverOptions:      []string{},
+		TTSModelOptions:       []string{},
+		TTSVoiceOptions:       []string{},
+		TTSBackend:            "auto",
+		TTSActiveBackend:      "none",
+		TTSEnabled:            true,
+		TTSSpeed:              1.0,
+		TTSLanguage:           "auto",
 	}
 }
 
@@ -388,6 +424,7 @@ func buildWebSettings(rt *runtime.Runtime, projectRoot, sessionID, scope string)
 	}
 	if cfg != nil {
 		fillWebSTTSettings(cfg, &out)
+		fillWebTTSSettings(cfg, &out)
 		out.KeybindingStyle = cfg.UI.KeybindingStyleOrDefault()
 		out.VimEscapeSequence = cfg.UI.VimEscapeSequenceOrDefault()
 		out.LeaderKey = cfg.UI.LeaderKeyOrDefault()
@@ -621,6 +658,36 @@ func applyWebSTTAndKeys(cfg *taijicfg.Config, req ApplyWebSettingsRequest, rawKe
 	if req.STTSampleRate > 0 {
 		cfg.STT.SampleRate = req.STTSampleRate
 	}
+	if req.TTSEnabled != nil {
+		cfg.TTS.Enabled = req.TTSEnabled
+	}
+	if hasKey("tts_backend") {
+		cfg.TTS.Backend = strings.TrimSpace(req.TTSBackend)
+	}
+	if hasKey("tts_driver") {
+		cfg.TTS.Driver = strings.TrimSpace(req.TTSDriver)
+	}
+	if hasKey("tts_model") {
+		cfg.TTS.Model = strings.TrimSpace(req.TTSModel)
+	}
+	if hasKey("tts_voice") {
+		cfg.TTS.Voice = strings.TrimSpace(req.TTSVoice)
+	}
+	if hasKey("tts_language") {
+		cfg.TTS.Language = strings.TrimSpace(req.TTSLanguage)
+	}
+	if req.TTSSpeed > 0 {
+		cfg.TTS.Speed = req.TTSSpeed
+	}
+	if hasKey("tts_base_url") {
+		cfg.TTS.BaseURL = strings.TrimSpace(req.TTSBaseURL)
+	}
+	if hasKey("tts_api_key_env") {
+		cfg.TTS.APIKeyEnv = strings.TrimSpace(req.TTSAPIKeyEnv)
+	}
+	if hasKey("tts_command") {
+		cfg.TTS.Command = strings.TrimSpace(req.TTSCommand)
+	}
 	if style := strings.TrimSpace(req.KeybindingStyle); style != "" {
 		cfg.UI.KeybindingStyle = taijicfg.NormalizeKeybindingStyle(style)
 	}
@@ -748,13 +815,23 @@ func (s *Server) handlePersonalSettingsGet(w http.ResponseWriter, r *http.Reques
 		out.STTSilenceLevel = sttCfg.SilenceLevel
 		out.STTQuality = sttCfg.Quality
 		out.STTSampleRate = sttCfg.SampleRate
+		ttsCfg := s.rt.Config.ResolvedTTS()
+		out.TTSEnabled = ttsCfg.EnabledOrDefault()
+		out.TTSVoice = ttsCfg.Voice
+		out.TTSLanguage = ttsCfg.Language
+		out.TTSSpeed = ttsCfg.SpeedOrDefault()
 		if p.IsAdmin() {
 			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 			status, _ := stt.Status(ctx, s.rt.Config)
-			cancel()
 			out.STTActiveBackend = status.ActiveBackend
 			if out.STTActiveBackend == "" {
 				out.STTActiveBackend = "none"
+			}
+			ttsStatus, _ := tts.Status(ctx, s.rt.Config)
+			cancel()
+			out.TTSActiveBackend = ttsStatus.ActiveBackend
+			if out.TTSActiveBackend == "" {
+				out.TTSActiveBackend = "none"
 			}
 		}
 	}
@@ -768,13 +845,14 @@ func (s *Server) handlePersonalSettingsGet(w http.ResponseWriter, r *http.Reques
 		out.STTModel = ""
 		out.STTCaptureDevice = ""
 		out.STTDriverOptions = []string{}
-	out.STTModelOptions = []string{}
+		out.STTModelOptions = []string{}
 		out.STTBackend = ""
 		out.STTBaseURL = ""
 		out.STTAPIKeyEnv = ""
 		out.STTCommand = ""
 		out.STTDriversError = ""
 		out.STTActiveBackend = ""
+		clearWebTTSAdminFields(&out)
 	}
 	pol := p.Policy
 	out.EffectivePolicy = &pol
@@ -929,6 +1007,7 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID, scope st
 	out.STTCommand = ""
 	out.STTDriversError = ""
 	out.STTActiveBackend = ""
+	clearWebTTSAdminFields(&out)
 	out.Permissions = []PermissionRule{}
 
 	// Narrow-only resource lists filtered to group allowed resources.
@@ -1017,6 +1096,12 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID, scope st
 	out.STTTrimSilence = stt.TrimSilenceOrDefault()
 	out.STTSilenceLevel = stt.SilenceLevel
 	out.STTSampleRate = stt.SampleRate
+
+	ttsCfg := cfg.ResolvedTTS()
+	out.TTSEnabled = ttsCfg.EnabledOrDefault()
+	out.TTSVoice = ttsCfg.Voice
+	out.TTSLanguage = ttsCfg.Language
+	out.TTSSpeed = ttsCfg.SpeedOrDefault()
 
 	// Overlay this user's personal Tier 1 preferences on top.
 	mergePersonalPrefsIntoWebSettings(&out, prefs)

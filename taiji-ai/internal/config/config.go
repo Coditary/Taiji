@@ -28,6 +28,7 @@ type Config struct {
 	Permissions     []PermissionRule          `yaml:"permissions,omitempty"`
 	UI              UIConfig                  `yaml:"ui"`
 	STT             STTConfig                 `yaml:"stt"`
+	TTS             TTSConfig                 `yaml:"tts"`
 	Tools           ToolsConfig               `yaml:"tools"`
 	Root            string                    `yaml:"-"`
 	// StorageLocal is true when runtime data lives in <root>/.taiji (e.g. --local).
@@ -206,6 +207,7 @@ func defaultConfig(root string) *Config {
 		Packs: defaultPacksConfig(),
 		UI:    DefaultUIConfig(),
 		STT:   DefaultSTTConfig(),
+		TTS:   DefaultTTSConfig(),
 	}
 }
 
@@ -312,6 +314,7 @@ type fileConfig struct {
 	PermissionsSaved bool                      `yaml:"permissions_saved,omitempty"`
 	UI               UIConfig                  `yaml:"ui,omitempty"`
 	STT              STTConfig                 `yaml:"stt,omitempty"`
+	TTS              TTSConfig                 `yaml:"tts,omitempty"`
 	Tools            ToolsConfig               `yaml:"tools,omitempty"`
 	// Chat holds settings-modal preferences that follow the user, not the folder.
 	Chat map[string]any `yaml:"chat,omitempty"`
@@ -349,8 +352,12 @@ func (c *Config) Save() error {
 	if c.StorageLocal {
 		fc.UI = c.UI
 		fc.STT = c.STT
+		fc.TTS = c.TTS
 	}
 	if err := SaveGlobalUserPrefs(c.UI, c.STT); err != nil {
+		return err
+	}
+	if err := SaveGlobalUserTTS(c.TTS); err != nil {
 		return err
 	}
 	raw, err := yaml.Marshal(fc)

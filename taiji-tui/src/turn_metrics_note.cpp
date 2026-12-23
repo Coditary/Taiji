@@ -13,7 +13,9 @@ namespace {
 constexpr int kActionGapCols = 2;
 constexpr int kVersionGapCols = 3;
 constexpr int kNavGapCols = 1;
-// Font Awesome PUA: redo (U+F01E), copy (U+F0C5), code-branch (U+F126)
+// Font Awesome PUA: volume-up (U+F028), stop (U+F04D), redo (U+F01E), copy (U+F0C5), code-branch (U+F126)
+constexpr char kSpeakGlyph[] = "\xEF\x80\xA8";
+constexpr char kStopSpeakGlyph[] = "\xEF\x81\x8D";
 constexpr char kRedoGlyph[] = "\xEF\x80\x9E";
 constexpr char kCopyGlyph[] = "\xEF\x83\x85";
 constexpr char kBranchGlyph[] = "\xEF\x84\xA6";
@@ -72,6 +74,7 @@ void TurnMetricsNote::clear() {
     model_label_.clear();
     actions_enabled_ = false;
     actions_hover_ = false;
+    speaking_ = false;
     version_index_ = 0;
     version_count_ = 0;
     mark_dirty();
@@ -100,6 +103,14 @@ bool TurnMetricsNote::set_actions_hover(bool hovered) {
     return true;
 }
 
+void TurnMetricsNote::set_speaking(bool speaking) {
+    if (speaking_ == speaking) {
+        return;
+    }
+    speaking_ = speaking;
+    mark_dirty();
+}
+
 void TurnMetricsNote::set_right_inset(int columns) {
     columns = std::max(0, columns);
     if (right_inset_ == columns) {
@@ -113,8 +124,8 @@ void TurnMetricsNote::set_right_inset(int columns) {
 int TurnMetricsNote::reserved_right_width(bool actions_visible, std::size_t version_count) {
     int width = 0;
     if (actions_visible) {
-        width += glyph_width(kRedoGlyph) + kActionGapCols + glyph_width(kCopyGlyph) + kActionGapCols +
-                 glyph_width(kBranchGlyph);
+        width += glyph_width(kSpeakGlyph) + kActionGapCols + glyph_width(kRedoGlyph) + kActionGapCols +
+                 glyph_width(kCopyGlyph) + kActionGapCols + glyph_width(kBranchGlyph);
     }
     if (version_count > 1) {
         if (width > 0) {
@@ -142,15 +153,16 @@ std::string TurnMetricsNote::version_label() const {
 }
 
 bool TurnMetricsNote::show_primary_actions() const {
-    return actions_enabled_ && actions_hover_;
+    return actions_enabled_ && (actions_hover_ || speaking_);
 }
 
 int TurnMetricsNote::primary_actions_width() const {
     if (!actions_enabled_) {
         return 0;
     }
-    return glyph_width(kRedoGlyph) + kActionGapCols + glyph_width(kCopyGlyph) + kActionGapCols +
-           glyph_width(kBranchGlyph);
+    const int speak_w = glyph_width(speaking_ ? kStopSpeakGlyph : kSpeakGlyph);
+    return speak_w + kActionGapCols + glyph_width(kRedoGlyph) + kActionGapCols + glyph_width(kCopyGlyph) +
+           kActionGapCols + glyph_width(kBranchGlyph);
 }
 
 int TurnMetricsNote::actions_cluster_width() const {
@@ -190,8 +202,16 @@ int TurnMetricsNote::actions_cluster_start_x() const {
     return std::max(0, content_right_x() - right_inset_ - cluster_width);
 }
 
-int TurnMetricsNote::redo_x() const {
+int TurnMetricsNote::speak_x() const {
     return actions_cluster_start_x();
+}
+
+int TurnMetricsNote::redo_x() const {
+    if (!show_primary_actions()) {
+        return actions_cluster_start_x();
+    }
+    const int speak_w = glyph_width(speaking_ ? kStopSpeakGlyph : kSpeakGlyph);
+    return speak_x() + speak_w + kActionGapCols;
 }
 
 int TurnMetricsNote::copy_x() const {
@@ -313,6 +333,8 @@ void TurnMetricsNote::paint(tuinator::PaintContext& ctx) const {
 
     if (show_primary_actions()) {
         tuinator::Style action_style = ui_resolve_main_text(ui_thinking_style());
+        tuinator::Style speak_style = speaking_ ? ui_accent_on_main() : action_style;
+        ctx.canvas.draw_text({speak_x(), 0}, speaking_ ? kStopSpeakGlyph : kSpeakGlyph, speak_style);
         ctx.canvas.draw_text({redo_x(), 0}, kRedoGlyph, action_style);
         ctx.canvas.draw_text({copy_x(), 0}, kCopyGlyph, action_style);
         ctx.canvas.draw_text({branch_x(), 0}, kBranchGlyph, action_style);
@@ -373,10 +395,11 @@ bool TurnMetricsNote::handle_event(const tuinator::Event& event) {
         return false;
     }
 
-    const int primary_w = primary_actions_width();
-    const int redo = std::max(0, content_right_x() - right_inset_ - primary_w);
-    const int copy = redo + glyph_width(kRedoGlyph) + kActionGapCols;
-    const int branch = copy + glyph_width(kCopyGlyph) + kActionGapCols;
+    const int speak_w = glyph_width(speaking_ ? kStopSpeakGlyph : kSpeakGlyph);
+    const int speak = speak_x();
+    const int redo = redo_x();
+    const int copy = copy_x();
+    const int branch = branch_x();
 
     if (local.x >= branch && local.x < branch + glyph_width(kBranchGlyph)) {
         if (on_action_) {
@@ -395,6 +418,13 @@ bool TurnMetricsNote::handle_event(const tuinator::Event& event) {
     if (local.x >= redo && local.x < redo + glyph_width(kRedoGlyph)) {
         if (on_action_) {
             on_action_(Action::Redo);
+        }
+        return true;
+    }
+
+    if (local.x >= speak && local.x < speak + speak_w) {
+        if (on_action_) {
+            on_action_(Action::Speak);
         }
         return true;
     }

@@ -156,6 +156,8 @@ class ChatApp {
     void redo_turn(std::size_t turn_index);
     void branch_turn(std::size_t turn_index);
     void copy_turn_response(std::size_t turn_index);
+    void speak_turn_response(std::size_t turn_index);
+    void sync_tts_speaking_indicators();
     void copy_turn_user(std::size_t turn_index);
     void begin_edit_turn(std::size_t turn_index);
     void cancel_edit_turn();
@@ -375,6 +377,8 @@ class ChatApp {
     std::atomic<bool> compact_busy_{false};
     std::thread stt_thread_;
     std::atomic<bool> stt_busy_{false};
+    std::thread tts_thread_;
+    std::atomic<bool> tts_busy_{false};
     std::atomic<bool> worker_busy_{false};
     std::atomic<std::size_t> active_turn_index_{0};
     std::atomic<bool> has_active_turn_{false};
@@ -449,6 +453,16 @@ class ChatApp {
     std::string stt_input_base_;
     bool has_pending_stt_partial_ = false;
     std::string pending_stt_partial_;
+
+    struct PendingTtsUpdate {
+        bool speaking = false;
+        std::string key;
+        std::string error;
+    };
+    bool has_pending_tts_ = false;
+    PendingTtsUpdate pending_tts_{};
+    std::string tts_speaking_key_;
+    bool tts_enabled_ = true;
 
     struct PendingCompactUpdate {
         bool ok = false;

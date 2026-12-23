@@ -1259,6 +1259,123 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 err.enum_key = "none";
                 rows.push_back(err);
             }
+            {
+                Row sec_tts;
+                sec_tts.label = "Text-to-speech";
+                sec_tts.kind = Row::Kind::Section;
+                rows.push_back(sec_tts);
+                Row tts_enabled;
+                tts_enabled.label = "Read aloud enabled";
+                tts_enabled.kind = Row::Kind::BoolToggle;
+                tts_enabled.enum_key = "tts_enabled";
+                rows.push_back(tts_enabled);
+                Row tts_backend_row;
+                tts_backend_row.label = "TTS backend";
+                tts_backend_row.kind = Row::Kind::EnumCycle;
+                tts_backend_row.enum_key = "tts_backend";
+                tts_backend_row.enum_values = {"auto", "wuji", "openai_compat", "command", "browser"};
+                rows.push_back(tts_backend_row);
+                const std::string tts_backend = draft_.tts_backend.empty() ? "auto" : draft_.tts_backend;
+                const bool tts_auto_or_wuji = (tts_backend == "auto" || tts_backend == "wuji");
+                const bool tts_needs_manual = (tts_backend == "auto" && draft_.tts_active_backend != "wuji");
+                if (tts_auto_or_wuji) {
+                    Row drv;
+                    drv.label = "TTS driver";
+                    drv.kind = Row::Kind::EnumCycle;
+                    drv.enum_key = "tts_driver";
+                    drv.enum_values = draft_.tts_driver_options;
+                    if (drv.enum_values.empty() && !draft_.tts_driver.empty()) {
+                        drv.enum_values.push_back(draft_.tts_driver);
+                    }
+                    rows.push_back(drv);
+                }
+                if (tts_backend != "browser") {
+                    Row mdl;
+                    mdl.label = "TTS model";
+                    mdl.enum_key = "tts_model";
+                    if (draft_.tts_model_options.size() > 1) {
+                        mdl.kind = Row::Kind::EnumCycle;
+                        mdl.enum_values = draft_.tts_model_options;
+                        bool has_cur = false;
+                        for (const auto& opt : mdl.enum_values) {
+                            if (opt == draft_.tts_model) {
+                                has_cur = true;
+                                break;
+                            }
+                        }
+                        if (!has_cur) {
+                            mdl.enum_values.push_back(draft_.tts_model);
+                        }
+                    } else {
+                        mdl.kind = Row::Kind::Text;
+                    }
+                    rows.push_back(mdl);
+                }
+                Row voice;
+                voice.label = "TTS voice";
+                voice.enum_key = "tts_voice";
+                if (draft_.tts_voice_options.size() > 1) {
+                    voice.kind = Row::Kind::EnumCycle;
+                    voice.enum_values = draft_.tts_voice_options;
+                    bool has_cur = false;
+                    for (const auto& opt : voice.enum_values) {
+                        if (opt == draft_.tts_voice) {
+                            has_cur = true;
+                            break;
+                        }
+                    }
+                    if (!has_cur) {
+                        voice.enum_values.push_back(draft_.tts_voice);
+                    }
+                } else {
+                    voice.kind = Row::Kind::Text;
+                }
+                rows.push_back(voice);
+                Row tlang;
+                tlang.label = "Speech language";
+                tlang.kind = Row::Kind::EnumCycle;
+                tlang.enum_key = "tts_language";
+                tlang.enum_values = {"auto", "de", "en", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh"};
+                rows.push_back(tlang);
+                Row spd;
+                spd.label = "Speech speed";
+                spd.kind = Row::Kind::FloatValue;
+                spd.enum_key = "tts_speed";
+                rows.push_back(spd);
+                if (tts_backend == "openai_compat" || tts_needs_manual) {
+                    Row base;
+                    base.label = "TTS base URL";
+                    base.kind = Row::Kind::Text;
+                    base.enum_key = "tts_base_url";
+                    rows.push_back(base);
+                    Row key_env;
+                    key_env.label = "TTS API key env var";
+                    key_env.kind = Row::Kind::Text;
+                    key_env.enum_key = "tts_api_key_env";
+                    rows.push_back(key_env);
+                }
+                if (tts_backend == "command" || tts_needs_manual) {
+                    Row cmd;
+                    cmd.label = "TTS command";
+                    cmd.kind = Row::Kind::Text;
+                    cmd.enum_key = "tts_command";
+                    rows.push_back(cmd);
+                }
+                if (!draft_.tts_active_backend.empty()) {
+                    Row active;
+                    active.label = "Active TTS backend: " + draft_.tts_active_backend;
+                    active.kind = Row::Kind::Text;
+                    active.enum_key = "none";
+                    rows.push_back(active);
+                }
+                if (!draft_.tts_drivers_error.empty()) {
+                    Row err;
+                    err.label = draft_.tts_drivers_error;
+                    err.kind = Row::Kind::Text;
+                    err.enum_key = "none";
+                    rows.push_back(err);
+                }
+            }
             break;
         }
         case Category::Appearance: {
@@ -1713,6 +1830,9 @@ bool SettingsModal::row_bool_toggle_on(const Row& row) const {
     if (row.enum_key == "stt_enabled") {
         return draft_.stt_enabled;
     }
+    if (row.enum_key == "tts_enabled") {
+        return draft_.tts_enabled;
+    }
     if (row.enum_key == "stt_trim_silence") {
         return draft_.stt_trim_silence;
     }
@@ -1779,6 +1899,23 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             if (row.enum_key == "stt_command") {
                 return draft_.stt_command.empty() ? settings_value_label("empty", "(empty)") : draft_.stt_command;
+            }
+            if (row.enum_key == "tts_model") {
+                return draft_.tts_model.empty() ? settings_value_label("driver_default", "(driver default)")
+                                                 : draft_.tts_model;
+            }
+            if (row.enum_key == "tts_voice") {
+                return draft_.tts_voice.empty() ? settings_value_label("driver_default", "(driver default)")
+                                                 : draft_.tts_voice;
+            }
+            if (row.enum_key == "tts_base_url") {
+                return draft_.tts_base_url.empty() ? settings_value_label("empty", "(empty)") : draft_.tts_base_url;
+            }
+            if (row.enum_key == "tts_api_key_env") {
+                return draft_.tts_api_key_env.empty() ? settings_value_label("empty", "(empty)") : draft_.tts_api_key_env;
+            }
+            if (row.enum_key == "tts_command") {
+                return draft_.tts_command.empty() ? settings_value_label("empty", "(empty)") : draft_.tts_command;
             }
             if (row.enum_key == "stt_capture_device") {
                 return draft_.stt_capture_device.empty()
@@ -1913,6 +2050,9 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 }
                 return format_float(draft_.stt_silence_level);
             }
+            if (row.enum_key == "tts_speed") {
+                return format_float(draft_.tts_speed > 0.f ? draft_.tts_speed : 1.0f) + "x";
+            }
             if (!draft_.temperature_set) {
                 return format_float(draft_.temperature_default) + " " +
                        settings_value_label("default_paren", "(default)");
@@ -2021,6 +2161,23 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "stt_language") {
                 return settings_stt_language_label(draft_.stt_language);
             }
+            if (row.enum_key == "tts_backend") {
+                return draft_.tts_backend.empty() ? "auto" : draft_.tts_backend;
+            }
+            if (row.enum_key == "tts_driver") {
+                return tts_driver_display();
+            }
+            if (row.enum_key == "tts_model") {
+                return draft_.tts_model.empty() ? settings_value_label("driver_default", "(driver default)")
+                                                 : draft_.tts_model;
+            }
+            if (row.enum_key == "tts_voice") {
+                return draft_.tts_voice.empty() ? settings_value_label("driver_default", "(driver default)")
+                                                 : draft_.tts_voice;
+            }
+            if (row.enum_key == "tts_language") {
+                return settings_stt_language_label(draft_.tts_language);
+            }
             if (row.enum_key == "stt_quality") {
                 if (draft_.stt_quality.empty()) {
                     return ui_settings_option("stt_quality", "default", "(default)");
@@ -2076,6 +2233,9 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             if (row.enum_key == "stt_enabled") {
                 return settings_bool_label(draft_.stt_enabled);
+            }
+            if (row.enum_key == "tts_enabled") {
+                return settings_bool_label(draft_.tts_enabled);
             }
             if (row.enum_key == "stt_trim_silence") {
                 return settings_bool_label(draft_.stt_trim_silence);
@@ -2246,6 +2406,24 @@ std::string SettingsModal::enum_option_display_label(const Row& row, const std::
     if (row.enum_key == "stt_language") {
         return settings_stt_language_label(raw);
     }
+    if (row.enum_key == "tts_driver") {
+        for (std::size_t j = 0; j < draft_.tts_driver_options.size(); ++j) {
+            if (draft_.tts_driver_options[j] == raw && j < draft_.tts_driver_labels.size() &&
+                !draft_.tts_driver_labels[j].empty()) {
+                return draft_.tts_driver_labels[j];
+            }
+        }
+        return raw.empty() ? "(wuji default)" : raw;
+    }
+    if (row.enum_key == "tts_model") {
+        return raw.empty() ? settings_value_label("driver_default", "(driver default)") : raw;
+    }
+    if (row.enum_key == "tts_voice") {
+        return raw.empty() ? settings_value_label("driver_default", "(driver default)") : raw;
+    }
+    if (row.enum_key == "tts_language") {
+        return settings_stt_language_label(raw);
+    }
     if (row.enum_key == "stt_quality") {
         if (raw.empty()) {
             return ui_settings_option("stt_quality", "default", "(default)");
@@ -2371,6 +2549,8 @@ void SettingsModal::begin_value_edit(int row, const std::string& initial_buffer,
         text_edit_buffer_ = std::to_string(draft_.stt_sample_rate);
     } else if (r.enum_key == "stt_silence_level") {
         text_edit_buffer_ = draft_.stt_silence_level <= 0.f ? "0" : format_float(draft_.stt_silence_level);
+    } else if (r.enum_key == "tts_speed") {
+        text_edit_buffer_ = format_float(draft_.tts_speed > 0.f ? draft_.tts_speed : 1.0f);
     } else if (r.enum_key == "temperature") {
         text_edit_buffer_ = draft_.temperature_set ? format_float(draft_.temperature)
                                                    : format_float(draft_.temperature_default);
@@ -2444,6 +2624,31 @@ void SettingsModal::commit_text_edit() {
     }
     if (target == "stt_command") {
         draft_.stt_command = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "tts_model") {
+        draft_.tts_model = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "tts_voice") {
+        draft_.tts_voice = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "tts_base_url") {
+        draft_.tts_base_url = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "tts_api_key_env") {
+        draft_.tts_api_key_env = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "tts_command") {
+        draft_.tts_command = buf;
         note_dirty();
         return;
     }
@@ -2580,6 +2785,22 @@ void SettingsModal::commit_text_edit() {
             inline_error_.clear();
         } catch (...) {
             inline_error_ = "Invalid number for Silence level (0–1).";
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "tts_speed") {
+        if (buf.empty()) {
+            draft_.tts_speed = 1.0f;
+            inline_error_.clear();
+            note_dirty();
+            return;
+        }
+        try {
+            draft_.tts_speed = static_cast<float>(std::clamp(std::stod(buf), 0.5, 2.5));
+            inline_error_.clear();
+        } catch (...) {
+            inline_error_ = "Invalid number for Speech speed (0.5–2.5).";
         }
         note_dirty();
         return;
@@ -2752,6 +2973,16 @@ void SettingsModal::activate_row(int row, int direction) {
                 text_edit_buffer_ = draft_.stt_api_key_env;
             } else if (text_edit_target_ == "stt_command") {
                 text_edit_buffer_ = draft_.stt_command;
+            } else if (text_edit_target_ == "tts_model") {
+                text_edit_buffer_ = draft_.tts_model;
+            } else if (text_edit_target_ == "tts_voice") {
+                text_edit_buffer_ = draft_.tts_voice;
+            } else if (text_edit_target_ == "tts_base_url") {
+                text_edit_buffer_ = draft_.tts_base_url;
+            } else if (text_edit_target_ == "tts_api_key_env") {
+                text_edit_buffer_ = draft_.tts_api_key_env;
+            } else if (text_edit_target_ == "tts_command") {
+                text_edit_buffer_ = draft_.tts_command;
             } else if (text_edit_target_ == "stt_capture_device") {
                 text_edit_buffer_ = draft_.stt_capture_device;
             } else if (text_edit_target_ == "key_open_theme_picker") {
@@ -2788,6 +3019,9 @@ void SettingsModal::activate_row(int row, int direction) {
             if (r.enum_key == "stt_silence_level") {
                 draft_.stt_silence_level =
                     std::clamp(draft_.stt_silence_level + dir * 0.05f, 0.f, 1.f);
+            } else if (r.enum_key == "tts_speed") {
+                const float cur = draft_.tts_speed > 0.f ? draft_.tts_speed : 1.0f;
+                draft_.tts_speed = std::clamp(cur + dir * 0.1f, 0.5f, 2.5f);
             } else {
                 draft_.temperature_set = true;
                 draft_.temperature = std::clamp(draft_.temperature + dir * 0.1, 0.0, 2.0);
@@ -2924,6 +3158,21 @@ void SettingsModal::activate_row(int row, int direction) {
             } else if (r.enum_key == "stt_quality") {
                 field = &draft_.stt_quality;
                 current = draft_.stt_quality;
+            } else if (r.enum_key == "tts_backend") {
+                field = &draft_.tts_backend;
+                current = draft_.tts_backend.empty() ? "auto" : draft_.tts_backend;
+            } else if (r.enum_key == "tts_driver") {
+                field = &draft_.tts_driver;
+                current = draft_.tts_driver;
+            } else if (r.enum_key == "tts_model") {
+                field = &draft_.tts_model;
+                current = draft_.tts_model;
+            } else if (r.enum_key == "tts_voice") {
+                field = &draft_.tts_voice;
+                current = draft_.tts_voice;
+            } else if (r.enum_key == "tts_language") {
+                field = &draft_.tts_language;
+                current = draft_.tts_language;
             } else if (r.enum_key == "stream_pacing") {
                 field = &draft_.stream_pacing;
                 current = draft_.stream_pacing;
@@ -2944,7 +3193,7 @@ void SettingsModal::activate_row(int row, int direction) {
                 const int n = static_cast<int>(r.enum_values.size());
                 const int next = (static_cast<int>(idx) + dir + n) % n;
                 *field = r.enum_values[static_cast<std::size_t>(next)];
-                if (r.enum_key == "stt_backend") {
+                if (r.enum_key == "stt_backend" || r.enum_key == "tts_backend") {
                     rebuild_rows();
                 }
                 if ((r.enum_key == "user_message_style" || r.enum_key == "assistant_message_style") && *field == "chat") {
@@ -2995,6 +3244,8 @@ void SettingsModal::activate_row(int row, int direction) {
                 draft_.reduce_motion = !draft_.reduce_motion;
             } else if (r.enum_key == "stt_enabled") {
                 draft_.stt_enabled = !draft_.stt_enabled;
+            } else if (r.enum_key == "tts_enabled") {
+                draft_.tts_enabled = !draft_.tts_enabled;
             } else if (r.enum_key == "stt_trim_silence") {
                 draft_.stt_trim_silence = !draft_.stt_trim_silence;
             } else if (r.enum_key == "message_timestamps") {
@@ -4250,7 +4501,8 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                            text_edit_target_ == "context_window" ||
                                            text_edit_target_ == "stt_sample_rate";
                 const bool float_field = text_edit_target_ == "temperature" ||
-                                         text_edit_target_ == "stt_silence_level";
+                                         text_edit_target_ == "stt_silence_level" ||
+                                         text_edit_target_ == "tts_speed";
                 if (numeric_field) {
                     if (key->character < '0' || key->character > '9') {
                         return true;

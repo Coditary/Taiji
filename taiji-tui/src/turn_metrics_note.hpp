@@ -11,7 +11,7 @@
 
 class TurnMetricsNote : public tuinator::Widget {
   public:
-    enum class Action { Redo, Copy, Branch, PrevVersion, NextVersion };
+    enum class Action { Speak, Redo, Copy, Branch, PrevVersion, NextVersion };
 
     TurnMetricsNote(tuinator::Theme theme, std::function<void(Action)> on_action);
 
@@ -21,6 +21,9 @@ class TurnMetricsNote : public tuinator::Widget {
     void set_wrap_width(int width);
     void set_right_inset(int columns);
     bool set_actions_hover(bool hovered);
+    void set_speaking(bool speaking);
+    bool is_speaking() const { return speaking_; }
+    int speak_x_for_test() const { return speak_x(); }
     static int reserved_right_width(bool actions_visible, std::size_t version_count);
 
     std::string_view widget_type_name() const override { return "TurnMetricsNote"; }
@@ -35,6 +38,7 @@ class TurnMetricsNote : public tuinator::Widget {
     std::vector<std::string> metric_lines() const;
     int actions_cluster_width() const;
     int actions_cluster_start_x() const;
+    int speak_x() const;
     int redo_x() const;
     int copy_x() const;
     int branch_x() const;
@@ -57,6 +61,7 @@ class TurnMetricsNote : public tuinator::Widget {
     std::string model_label_;
     bool actions_enabled_ = false;
     bool actions_hover_ = false;
+    bool speaking_ = false;
     std::size_t version_index_ = 0;
     std::size_t version_count_ = 0;
     int wrap_width_hint_ = 0;

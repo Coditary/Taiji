@@ -8,6 +8,7 @@ import (
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/wujiscan"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,21 +47,18 @@ func ListModels(cfg *taijicfg.Config, driverID string) []string {
 		modelsDir, defaultModel := readWujiDriverModelConfig(root, driverID)
 		add(defaultModel)
 		if modelsDir != "" {
-			if entries, err := os.ReadDir(modelsDir); err == nil {
-				for _, entry := range entries {
-					if entry.IsDir() {
-						continue
-					}
-					name := entry.Name()
-					if strings.HasPrefix(name, ".") {
-						continue
-					}
-					ext := strings.ToLower(filepath.Ext(name))
-					if _, ok := sttModelExts[ext]; !ok {
-						continue
-					}
-					add(name)
-				}
+			for _, f := range wujiscan.ListModelFiles(modelsDir, sttModelExts) {
+				add(f)
+			}
+		}
+		// Fallback: automatically scan <pluginDir>/models even when models_dir is omitted in Wuji config.
+		wcfg, _ := loadWujiConfig(cfg)
+		for _, meta := range wujiscan.ScanSTTPlugins(cfg.Root, root, wcfg) {
+			if meta.ID != driverID {
+				continue
+			}
+			for _, f := range wujiscan.ListModelFiles(filepath.Join(meta.Dir, "models"), sttModelExts) {
+				add(f)
 			}
 		}
 	}

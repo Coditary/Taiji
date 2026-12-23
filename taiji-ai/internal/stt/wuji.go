@@ -10,6 +10,7 @@ import (
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/wujiscan"
 	"github.com/coditary/wuji-core/pkg/capability"
 	wujicfg "github.com/coditary/wuji-core/pkg/config"
 	"github.com/coditary/wuji-core/pkg/core"
@@ -58,8 +59,22 @@ func ListDrivers(ctx context.Context, cfg *taijicfg.Config) ([]DriverOption, err
 	wcfg, werr := loadWujiConfig(cfg)
 	if werr == nil {
 		out = mergeConfiguredDrivers(out, wcfg)
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	}
+	var taijiRoot string
+	if cfg != nil {
+		taijiRoot = cfg.Root
+	}
+	for _, meta := range wujiscan.ScanSTTPlugins(taijiRoot, provider.ResolveWujiRoot(cfg), wcfg) {
+		if _, ok := seen[meta.ID]; ok {
+			continue
+		}
+		if !meta.Ready() {
+			continue
+		}
+		seen[meta.ID] = struct{}{}
+		out = append(out, DriverOption{ID: meta.ID, Name: meta.DisplayLabel()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 
