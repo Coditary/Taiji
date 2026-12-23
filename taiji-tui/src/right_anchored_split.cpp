@@ -310,3 +310,14 @@ void RightAnchoredSplit::for_each_descendant(const std::function<void(tuinator::
         sidebar_->for_each_descendant(visitor);
     }
 }
+
+void RightAnchoredSplit::for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const {
+    if (main_ != nullptr) {
+        visitor(main_.get());
+        main_->for_each_descendant(visitor);
+    }
+    if (sidebar_ != nullptr) {
+        visitor(sidebar_.get());
+        sidebar_->for_each_descendant(visitor);
+    }
+}

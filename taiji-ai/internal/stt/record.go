@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -151,32 +150,7 @@ func ffmpegRecordArgs(cfg taijicfg.STTConfig, path string) ([]string, error) {
 	if rate <= 0 {
 		rate = 16000
 	}
-	device := strings.TrimSpace(cfg.CaptureDevice)
-	if device == "" {
-		device = "default"
-	}
-	switch runtime.GOOS {
-	case "darwin":
-		input := device
-		if input == "default" {
-			input = ":0"
-		}
-		return []string{
-			"ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-			"-f", "avfoundation", "-i", input,
-			"-ac", "1", "-ar", fmt.Sprintf("%d", rate), path,
-		}, nil
-	case "windows":
-		return []string{
-			"ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-			"-f", "dshow", "-i", fmt.Sprintf("audio=%s", device),
-			"-ac", "1", "-ar", fmt.Sprintf("%d", rate), path,
-		}, nil
-	default:
-		return []string{
-			"ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-			"-f", "pulse", "-i", device,
-			"-ac", "1", "-ar", fmt.Sprintf("%d", rate), path,
-		}, nil
-	}
+	return append(ffmpegInputArgs(cfg),
+		"-ac", "1", "-ar", fmt.Sprintf("%d", rate), path,
+	), nil
 }

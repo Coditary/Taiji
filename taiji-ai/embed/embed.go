@@ -116,6 +116,7 @@ type runtimeHandle struct {
 	sttStreamCancel context.CancelFunc
 	sttStreamDone   chan struct{}
 	sttAccum        string
+	sttLastErr      string
 
 	webMu   sync.Mutex
 	webSrv  *web.Server

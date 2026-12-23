@@ -314,3 +314,33 @@ TAIJI_TUI_TEST(composer_input_bar_leaves_one_blank_row_below_prompt) {
     const tuinator::Rect box = mc->text_input()->bounds();
     TAIJI_TUI_CHECK(bar_b.y + bar_b.height == box.y + box.height + 1);
 }
+
+TAIJI_TUI_TEST(composer_grows_and_wraps_long_programmatic_text) {
+    auto root = std::make_unique<tuinator::VBox>();
+    auto spacer = std::make_unique<tuinator::Label>("");
+    spacer->set_flex(1);
+    root->add_child(std::move(spacer));
+
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+    root->add_child(std::move(bar));
+
+    tuinator::testing::AppDriver driver({50, 14}, std::move(root));
+    driver.present();
+
+    TAIJI_TUI_CHECK(mc->text_input()->bounds().height == 5);
+
+    const std::string long_text =
+        "Das ist ein langer eingesprochener Text ZweiteZeileEnde";
+    // Simulate STT inserting text programmatically during the normal frame loop
+    // (step_frame only re-layouts when mark_layout_dirty() was called).
+    mc->text_input()->set_value(long_text);
+    driver.step_frame();
+
+    const tuinator::Rect box = mc->text_input()->bounds();
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(box.height >= 6);
+    TAIJI_TUI_CHECK(snap.find("ZweiteZeileEnde") != std::string::npos);
+}

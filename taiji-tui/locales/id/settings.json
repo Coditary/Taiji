@@ -39,7 +39,7 @@
     "mcp_servers": "Server MCP",
     "permissions": "Permissions",
     "skills": "Keterampilan",
-    "speech_to_text": "Pengubahan suara menjadi teks (Wuji)",
+    "speech_to_text": "Pengubahan suara menjadi teks",
     "theme": "Tema",
     "agent_chat": "Agen & Obrolan",
     "your_messages": "Pesan-pesan Anda",
@@ -128,7 +128,7 @@
     },
     "stt_driver": {
       "label": "Pengemudi STT",
-      "hint": "Driver Wuji untuk teks wuji --audio (misalnya, llama). Menyimpan berkas capability_drivers.text saat diterapkan."
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "Model STT",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "Batasi keterampilan hanya pada daftar yang diizinkan, atau izinkan semuanya."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

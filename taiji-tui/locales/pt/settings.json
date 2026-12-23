@@ -93,7 +93,7 @@
     },
     "stt_driver": {
       "label": "Condutor da STT",
-      "hint": "Driver Wuji para texto wuji --audio (por exemplo, llama). Guarda o ficheiro capability_drivers.text ao aplicar."
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "Modelo STT",
@@ -226,6 +226,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "Limitar as competências a uma lista de autorizações ou permitir todas."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "nav": {
@@ -253,7 +269,7 @@
     "mcp_servers": "Servidores MCP",
     "permissions": "Permissions",
     "skills": "Competências",
-    "speech_to_text": "Conversão de voz em texto (Wuji)",
+    "speech_to_text": "Conversão de voz em texto",
     "theme": "Tema",
     "agent_chat": "Agente e Chat",
     "your_messages": "As tuas mensagens",

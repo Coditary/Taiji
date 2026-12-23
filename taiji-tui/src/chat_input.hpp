@@ -12,6 +12,7 @@ class ChatTextInput : public tuinator::TextInput {
 
     ChatTextInput(tuinator::TextInputOptions options, tuinator::Style style, tuinator::Style focused_style);
 
+    void set_value(std::string value);
     void set_model_info(std::string model, std::string provider);
     void set_thinking_mode(std::string mode);
     const std::string& model_label() const { return model_label_; }

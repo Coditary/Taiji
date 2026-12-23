@@ -27,6 +27,7 @@ class ChatInputBar : public tuinator::Widget {
     void set_on_layout(std::function<void()> callback) override;
     void set_on_dirty(std::function<void(tuinator::Rect)> callback) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
+    void for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const override;
 
   private:
     std::unique_ptr<CenteredChatColumn> column_;

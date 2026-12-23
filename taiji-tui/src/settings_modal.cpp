@@ -551,11 +551,20 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     if (json.find("\"stt_enabled\":") == std::string::npos) {
         out.stt_enabled = true;
     }
+    out.stt_backend = json_extract_string(json, "stt_backend");
+    if (out.stt_backend.empty()) {
+        out.stt_backend = "auto";
+    }
     out.stt_driver = json_extract_string(json, "stt_driver");
     out.stt_driver_options = json_extract_string_array(json, "stt_driver_options");
     out.stt_driver_labels = json_extract_string_array(json, "stt_driver_labels");
     out.stt_drivers_error = json_extract_string(json, "stt_drivers_error");
+    out.stt_active_backend = json_extract_string(json, "stt_active_backend");
     out.stt_model = json_extract_string(json, "stt_model");
+    out.stt_model_options = json_extract_string_array(json, "stt_model_options");
+    out.stt_base_url = json_extract_string(json, "stt_base_url");
+    out.stt_api_key_env = json_extract_string(json, "stt_api_key_env");
+    out.stt_command = json_extract_string(json, "stt_command");
     out.stt_language = json_extract_string(json, "stt_language");
     if (out.stt_language.empty()) {
         out.stt_language = "auto";
@@ -795,10 +804,18 @@ std::string SettingsModal::build_apply_json() const {
     }
     body += "],\"stt_enabled\":";
     body += draft_.stt_enabled ? "true" : "false";
+    body += ",\"stt_backend\":";
+    json_escape_append(body, draft_.stt_backend.empty() ? "auto" : draft_.stt_backend);
     body += ",\"stt_driver\":";
     json_escape_append(body, draft_.stt_driver);
     body += ",\"stt_model\":";
     json_escape_append(body, draft_.stt_model);
+    body += ",\"stt_base_url\":";
+    json_escape_append(body, draft_.stt_base_url);
+    body += ",\"stt_api_key_env\":";
+    json_escape_append(body, draft_.stt_api_key_env);
+    body += ",\"stt_command\":";
+    json_escape_append(body, draft_.stt_command);
     body += ",\"stt_language\":";
     json_escape_append(body, draft_.stt_language);
     body += ",\"stt_quality\":";

@@ -39,7 +39,7 @@
     "mcp_servers": "Máy chủ MCP",
     "permissions": "Permissions",
     "skills": "Kỹ năng",
-    "speech_to_text": "Chuyển đổi giọng nói thành văn bản (Wuji)",
+    "speech_to_text": "Chuyển đổi giọng nói thành văn bản",
     "theme": "Chủ đề",
     "agent_chat": "Tư vấn viên & Trò chuyện",
     "your_messages": "Tin nhắn của bạn",
@@ -128,7 +128,7 @@
     },
     "stt_driver": {
       "label": "Tài xế STT",
-      "hint": "Trình điều khiển Wuji cho wuji text --audio (ví dụ: llama). Lưu tệp capability_drivers.text khi áp dụng."
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "Mô hình STT",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "Hạn chế các kỹ năng theo danh sách cho phép, hoặc cho phép tất cả."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

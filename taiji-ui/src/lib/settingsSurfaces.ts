@@ -56,8 +56,12 @@ export const SETTINGS_SURFACE_MAP: Record<string, SurfaceFieldMeta> = {
   stt_silence_level: { ownerSurface: 'personal', overrideSurfaces: [] },
   stt_quality: { ownerSurface: 'personal', overrideSurfaces: ['project'] },
   stt_sample_rate: { ownerSurface: 'personal', overrideSurfaces: ['project'] },
+  stt_backend: { ownerSurface: 'admin', overrideSurfaces: [] },
   stt_driver: { ownerSurface: 'admin', overrideSurfaces: [] },
   stt_model: { ownerSurface: 'admin', overrideSurfaces: [] },
+  stt_base_url: { ownerSurface: 'admin', overrideSurfaces: [] },
+  stt_api_key_env: { ownerSurface: 'admin', overrideSurfaces: [] },
+  stt_command: { ownerSurface: 'admin', overrideSurfaces: [] },
   stt_capture_device: { ownerSurface: 'admin', overrideSurfaces: [] },
 
   // Personal Ergonomics & Accessibility (NEVER override per project or chat)

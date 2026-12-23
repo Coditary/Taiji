@@ -314,6 +314,43 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  sttStatus: () =>
+    request<{
+      active_backend: string;
+      driver?: string;
+      drivers?: { id: string; name: string }[];
+      drivers_error?: string;
+      error?: string;
+      wuji_reachable?: boolean;
+    }>('/api/v1/stt/status'),
+
+  transcribeSTT: async (audio: Blob, language?: string) => {
+    const body = new FormData();
+    const filename = audio.type.includes('ogg') ? 'speech.ogg' : audio.type.includes('mp4') ? 'speech.mp4' : 'speech.webm';
+    body.append('file', audio, filename);
+    if (language && language !== 'auto') body.append('language', language);
+    const res = await fetch('/api/v1/stt/transcribe', {
+      method: 'POST',
+      credentials: 'include',
+      body,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      if (res.status === 401) {
+        notifyNativeAuthExpired();
+      }
+      let msg = `HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(text) as ApiError;
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        if (text) msg = text;
+      }
+      throw new Error(msg);
+    }
+    return (text ? JSON.parse(text) : { text: '' }) as { text: string; backend: string; driver: string };
+  },
+
   listProviderModels: (providerId: string) =>
     request<ProviderModelsResponse>(
       `/api/v1/providers/${encodeURIComponent(providerId)}/models`,

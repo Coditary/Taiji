@@ -21,7 +21,7 @@
     "mcp_servers": "Servidores MCP",
     "permissions": "Permissions",
     "skills": "Competencias",
-    "speech_to_text": "Voz a texto (Wuji)",
+    "speech_to_text": "Voz a texto",
     "theme": "Tema",
     "agent_chat": "Agente y chat",
     "your_messages": "Tus mensajes",
@@ -242,6 +242,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "Restringir las habilidades a una lista de permitidos o permitirlas todas."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "nav": {

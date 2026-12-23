@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -492,6 +493,64 @@ func TestApplySettingsStoresPermissionRules(t *testing.T) {
 	}
 	if len(loaded.Permissions) != 1 || loaded.Permissions[0].Action != "read_file" {
 		t.Fatalf("global rules=%+v", loaded.Permissions)
+	}
+}
+
+func TestApplySTTSettingsPersistsManualBackendWithoutTouchingWujiTextDriver(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := t.TempDir()
+	wujiRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(wujiRoot, ".wuji"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wujiCfg := filepath.Join(wujiRoot, ".wuji", "config.yaml")
+	if err := os.WriteFile(wujiCfg, []byte("capability_drivers:\n  text: llama\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &taijicfg.Config{
+		Root:         root,
+		StorageLocal: true,
+		Wuji:         taijicfg.WujiConfig{WujiRoot: wujiRoot},
+	}
+	s, err := session.New(root, "stt1", "dummy", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &runtimeHandle{cfg: cfg, session: s, workDir: root}
+	if err := applySettingsPayload(h, settingsPayload{
+		Scope:        "chat",
+		STTEnabled:   true,
+		STTBackend:   "openai_compat",
+		STTBaseURL:   "http://127.0.0.1:8080/v1",
+		STTAPIKeyEnv: "OPENAI_API_KEY",
+		STTCommand:   "whisper-cli -f {audio}",
+		STTDriver:    "whisper-local",
+		STTLanguage:  "de",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.STT.Backend != "openai_compat" || cfg.STT.BaseURL != "http://127.0.0.1:8080/v1" {
+		t.Fatalf("stt backend=%q url=%q", cfg.STT.Backend, cfg.STT.BaseURL)
+	}
+	if cfg.STT.APIKeyEnv != "OPENAI_API_KEY" || cfg.STT.Command != "whisper-cli -f {audio}" {
+		t.Fatalf("stt env=%q command=%q", cfg.STT.APIKeyEnv, cfg.STT.Command)
+	}
+	raw, err := os.ReadFile(wujiCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "text: llama") {
+		t.Fatalf("wuji text driver was overwritten: %s", raw)
+	}
+	if strings.Contains(string(raw), "whisper-local") {
+		t.Fatalf("STT apply wrote capability_drivers.text: %s", raw)
+	}
+
+	out := settingsPayload{}
+	fillSTTSettings(h, &out)
+	if out.STTBackend != "openai_compat" || out.STTBaseURL != "http://127.0.0.1:8080/v1" {
+		t.Fatalf("filled backend=%q url=%q", out.STTBackend, out.STTBaseURL)
 	}
 }
 

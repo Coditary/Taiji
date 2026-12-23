@@ -39,7 +39,7 @@
     "mcp_servers": "خوادم MCP",
     "permissions": "Permissions",
     "skills": "المهارات",
-    "speech_to_text": "تحويل الكلام إلى نص (Wuji)",
+    "speech_to_text": "تحويل الكلام إلى نص",
     "theme": "الموضوع",
     "agent_chat": "الوكيل والدردشة",
     "your_messages": "رسائلك",
@@ -128,7 +128,7 @@
     },
     "stt_driver": {
       "label": "سائق STT",
-      "hint": "برنامج تشغيل Wuji للنصوص الصوتية wuji --audio (مثل llama). يقوم بحفظ ملف capability_drivers.text عند التطبيق."
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "نموذج STT",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "قصر المهارات على قائمة المسموح بها، أو السماح بها جميعًا."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

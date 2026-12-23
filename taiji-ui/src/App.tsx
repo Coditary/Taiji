@@ -11,6 +11,7 @@ import type {
   WorkspaceProject,
 } from './types/protocol';
 import { api, consumePairingCode } from './lib/api';
+import { createLiveTranscriptionController, mergeTranscript } from './lib/liveStt';
 import { isAdminAuth, isChatOnlyAuth } from './lib/auth';
 import { TaijiWsClient, type ConnectionState } from './lib/ws';
 import { LoginScreen } from './components/LoginScreen';
@@ -53,6 +54,7 @@ import {
 interface SpeechRec {
   lang: string;
   continuous: boolean;
+  interimResults?: boolean;
   start: () => void;
   stop: () => void;
   onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
@@ -113,8 +115,10 @@ export function App() {
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
   const [openImageId, setOpenImageId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [sttEnabled, setSttEnabled] = useState(true);
   const [sttLanguage, setSttLanguage] = useState('auto');
+  const [sttActiveBackend, setSttActiveBackend] = useState('auto');
   const [themeKey, setThemeKey] = useState('Ctrl+T');
   const [themes, setThemes] = useState<string[]>(['dark']);
   const [thinkingChoices, setThinkingChoices] = useState<string[]>(['off', 'prompt', 'full']);
@@ -166,6 +170,7 @@ export function App() {
       setAppearance(applyWebAppearance(settings));
       setSttEnabled(settings.stt_enabled !== false);
       setSttLanguage(settings.stt_language || 'auto');
+      setSttActiveBackend(settings.stt_active_backend || settings.stt_backend || 'auto');
       setThemeKey(settings.key_open_theme_picker || 'Ctrl+T');
       setThemes(settings.theme_options?.length ? settings.theme_options : ['dark']);
       const levels = settings.thinking_levels?.length ? settings.thinking_levels : ['off', 'prompt', 'full'];
@@ -1187,31 +1192,93 @@ export function App() {
             onRemoveChip={(id) => setChips((prev) => prev.filter((chip) => chip.id !== id))}
             sttEnabled={sttEnabled}
             recording={recording}
+            transcribing={transcribing}
             onToggleMic={() => {
+              if (transcribing) return;
+              const startBrowserSpeech = () => {
+                const Ctor = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }).SpeechRecognition
+                  || (window as unknown as { webkitSpeechRecognition?: new () => SpeechRec }).webkitSpeechRecognition;
+                if (!Ctor) {
+                  setError('Speech recognition is not available in this browser.');
+                  return;
+                }
+                const baseDraft = draft;
+                const rec = new Ctor();
+                rec.lang = sttLanguage === 'auto' ? navigator.language : sttLanguage;
+                rec.continuous = true;
+                rec.interimResults = true;
+                rec.onresult = (ev) => {
+                  const results = ev.results;
+                  if (!results) return;
+                  const parts: string[] = [];
+                  for (let i = 0; i < results.length; i += 1) {
+                    const text = results[i]?.[0]?.transcript?.trim();
+                    if (text) parts.push(text);
+                  }
+                  if (parts.length > 0) setDraft(mergeTranscript(baseDraft, parts.join(' ')));
+                };
+                rec.onend = () => setRecording(false);
+                rec.onerror = () => setRecording(false);
+                recRef.current = rec;
+                setRecording(true);
+                rec.start();
+              };
+
               if (recording) {
                 recRef.current?.stop();
                 recRef.current = null;
                 setRecording(false);
                 return;
               }
-              const Ctor = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }).SpeechRecognition
-                || (window as unknown as { webkitSpeechRecognition?: new () => SpeechRec }).webkitSpeechRecognition;
-              if (!Ctor) {
-                setError('Speech recognition is not available in this browser.');
+
+              const preferBrowser = sttActiveBackend === 'browser';
+              if (preferBrowser) {
+                startBrowserSpeech();
                 return;
               }
-              const rec = new Ctor();
-              rec.lang = sttLanguage === 'auto' ? navigator.language : sttLanguage;
-              rec.continuous = false;
-              rec.onresult = (ev) => {
-                const text = ev.results?.[0]?.[0]?.transcript ?? '';
-                if (text) setDraft((prev) => (prev ? `${prev} ${text}` : text));
-              };
-              rec.onend = () => setRecording(false);
-              rec.onerror = () => setRecording(false);
-              recRef.current = rec;
-              setRecording(true);
-              rec.start();
+
+              if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+                setError('Microphone capture is not available in this browser.');
+                return;
+              }
+
+              const baseDraft = draft;
+              void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+                const chunks: BlobPart[] = [];
+                const recorder = new MediaRecorder(stream);
+                const live = createLiveTranscriptionController({
+                  baseText: baseDraft,
+                  transcribe: async (audio) => {
+                    const res = await api.transcribeSTT(audio, sttLanguage);
+                    return res.text ?? '';
+                  },
+                  onText: (merged) => setDraft(merged),
+                  onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+                });
+                recorder.ondataavailable = (ev) => {
+                  if (ev.data.size === 0) return;
+                  chunks.push(ev.data);
+                  const mime = recorder.mimeType || 'audio/webm';
+                  void live.pushPartial(new Blob(chunks, { type: mime }));
+                };
+                recorder.onstop = () => {
+                  stream.getTracks().forEach((track) => track.stop());
+                  const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+                  if (blob.size === 0) {
+                    setError('No speech detected.');
+                    return;
+                  }
+                  setTranscribing(true);
+                  void live.finish(blob).finally(() => {
+                    setTranscribing(false);
+                  });
+                };
+                recRef.current = recorder;
+                setRecording(true);
+                recorder.start(500);
+              }).catch((err) => {
+                setError(err instanceof Error ? err.message : String(err));
+              });
             }}
           />
         )}
@@ -1304,6 +1371,7 @@ export function App() {
           onApplied={() => {
             void refreshContext();
             void refreshSidebar();
+            void refreshAppearance();
           }}
         />
       )}

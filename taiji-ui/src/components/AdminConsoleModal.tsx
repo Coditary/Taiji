@@ -24,6 +24,7 @@ export function AdminConsoleModal({
   const [draft, setDraft] = useState<ApplyWebSettingsRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sttLiveStatus, setSttLiveStatus] = useState<string>('');
 
   const hasSession = Boolean(projectRoot && sessionId);
 
@@ -89,8 +90,12 @@ export function AdminConsoleModal({
         project_root: projectRoot,
         session_id: sessionId,
         permissions: draft.permissions,
+        stt_backend: draft.stt_backend,
         stt_driver: draft.stt_driver,
         stt_model: draft.stt_model,
+        stt_base_url: draft.stt_base_url,
+        stt_api_key_env: draft.stt_api_key_env,
+        stt_command: draft.stt_command,
         stt_capture_device: draft.stt_capture_device,
       });
       onApplied?.();
@@ -206,9 +211,9 @@ export function AdminConsoleModal({
 
               {section === 'host_audio' && (
                 <section>
-                  <h3>Host Speech-to-Text Hardware (Wuji)</h3>
+                  <h3>Host Speech-to-Text</h3>
                   <p className="settings-hint">
-                    These settings control the server machine&apos;s microphone and local STT model loading. Admin-only.
+                    These settings control the server STT backend, microphone, and model loading. Admin-only.
                   </p>
                   {!hasSession && (
                     <p className="settings-hint">Open a session to configure host audio drivers.</p>
@@ -216,41 +221,141 @@ export function AdminConsoleModal({
                   {draft && (
                     <>
                       <label className="settings-field">
-                        STT driver
+                        STT backend
                         <select
-                          value={draft.stt_driver ?? ''}
+                          value={draft.stt_backend ?? 'auto'}
                           onChange={(e) =>
-                            setDraft((d) => (d ? { ...d, stt_driver: e.target.value } : d))
+                            setDraft((d) => (d ? { ...d, stt_backend: e.target.value } : d))
                           }
                         >
-                          <option value="">(default)</option>
-                          {(settings?.stt_driver_options ?? []).map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
+                          {['auto', 'wuji', 'openai_compat', 'command', 'browser'].map((id) => (
+                            <option key={id} value={id}>{id}</option>
                           ))}
                         </select>
                       </label>
-                      <label className="settings-field">
-                        STT model
-                        <input
-                          value={draft.stt_model ?? ''}
-                          placeholder="(driver default)"
-                          onChange={(e) =>
-                            setDraft((d) => (d ? { ...d, stt_model: e.target.value } : d))
-                          }
-                        />
-                      </label>
-                      <label className="settings-field">
-                        Capture device
-                        <input
-                          value={draft.stt_capture_device ?? 'default'}
-                          onChange={(e) =>
-                            setDraft((d) => (d ? { ...d, stt_capture_device: e.target.value } : d))
-                          }
-                        />
-                      </label>
+                      {(() => {
+                        const backend = draft.stt_backend ?? 'auto';
+                        const isAutoOrWuji = backend === 'auto' || backend === 'wuji';
+                        const autoNeedsManual = backend === 'auto' && settings?.stt_active_backend !== 'wuji';
+                        return (
+                          <>
+                            {isAutoOrWuji ? (
+                              <label className="settings-field">
+                                STT driver
+                                <select
+                                  value={draft.stt_driver ?? ''}
+                                  onChange={(e) =>
+                                    setDraft((d) => (d ? { ...d, stt_driver: e.target.value } : d))
+                                  }
+                                >
+                                  <option value="">(default)</option>
+                                  {(settings?.stt_driver_options ?? []).map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : null}
+                            {backend !== 'browser' ? (
+                              <label className="settings-field">
+                                STT model
+                                {(settings?.stt_model_options?.length ?? 0) > 1 ? (
+                                  <select
+                                    value={draft.stt_model ?? ''}
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, stt_model: e.target.value } : d))
+                                    }
+                                  >
+                                    {(settings?.stt_model_options ?? []).map((opt) => (
+                                      <option key={opt || '__default'} value={opt}>
+                                        {opt || '(driver default)'}
+                                      </option>
+                                    ))}
+                                    {draft.stt_model &&
+                                    !(settings?.stt_model_options ?? []).includes(draft.stt_model) ? (
+                                      <option value={draft.stt_model}>{draft.stt_model}</option>
+                                    ) : null}
+                                  </select>
+                                ) : (
+                                  <input
+                                    value={draft.stt_model ?? ''}
+                                    placeholder="(driver default)"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, stt_model: e.target.value } : d))
+                                    }
+                                  />
+                                )}
+                              </label>
+                            ) : null}
+                            {backend === 'openai_compat' || autoNeedsManual ? (
+                              <>
+                                <label className="settings-field">
+                                  STT base URL
+                                  <input
+                                    value={draft.stt_base_url ?? ''}
+                                    placeholder="https://api.openai.com/v1"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, stt_base_url: e.target.value } : d))
+                                    }
+                                  />
+                                </label>
+                                <label className="settings-field">
+                                  API key env var
+                                  <input
+                                    value={draft.stt_api_key_env ?? ''}
+                                    placeholder="OPENAI_API_KEY"
+                                    onChange={(e) =>
+                                      setDraft((d) => (d ? { ...d, stt_api_key_env: e.target.value } : d))
+                                    }
+                                  />
+                                </label>
+                              </>
+                            ) : null}
+                            {backend === 'command' || autoNeedsManual ? (
+                              <label className="settings-field">
+                                STT command
+                                <input
+                                  value={draft.stt_command ?? ''}
+                                  placeholder="whisper-cli -f {audio} -l {language}"
+                                  onChange={(e) =>
+                                    setDraft((d) => (d ? { ...d, stt_command: e.target.value } : d))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                            {backend !== 'browser' ? (
+                              <label className="settings-field">
+                                Capture device
+                                <input
+                                  value={draft.stt_capture_device ?? 'default'}
+                                  onChange={(e) =>
+                                    setDraft((d) => (d ? { ...d, stt_capture_device: e.target.value } : d))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                          </>
+                        );
+                      })()}
+                      <p className="settings-hint">
+                        Active STT backend: {sttLiveStatus || settings?.stt_active_backend || 'none'}
+                        {settings?.stt_drivers_error ? ` — ${settings.stt_drivers_error}` : ''}
+                      </p>
                       <div className="settings-action-row">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => {
+                            void api.sttStatus().then((st) => {
+                              const detail = [st.active_backend, st.error, st.drivers_error].filter(Boolean).join(' — ');
+                              setSttLiveStatus(detail);
+                              setError(null);
+                            }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+                          }}
+                        >
+                          Test connection
+                        </button>
                         <button
                           type="button"
                           className="btn-primary"

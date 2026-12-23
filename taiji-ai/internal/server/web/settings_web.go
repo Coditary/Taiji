@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/modelref"
@@ -16,6 +17,7 @@ import (
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/settings"
+	"github.com/coditary/taiji/internal/stt"
 	"github.com/coditary/taiji/internal/tools"
 )
 
@@ -69,9 +71,16 @@ type WebSettings struct {
 	ThemeOptions []string `json:"theme_options"`
 
 	STTEnabled       bool     `json:"stt_enabled"`
+	STTBackend       string   `json:"stt_backend"`
 	STTDriver        string   `json:"stt_driver"`
 	STTDriverOptions []string `json:"stt_driver_options"`
+	STTModelOptions  []string `json:"stt_model_options"`
+	STTDriversError  string   `json:"stt_drivers_error,omitempty"`
+	STTActiveBackend string   `json:"stt_active_backend"`
 	STTModel         string   `json:"stt_model"`
+	STTBaseURL       string   `json:"stt_base_url"`
+	STTAPIKeyEnv     string   `json:"stt_api_key_env"`
+	STTCommand       string   `json:"stt_command"`
 	STTLanguage      string   `json:"stt_language"`
 	STTQuality       string   `json:"stt_quality"`
 	STTTrimSilence   bool     `json:"stt_trim_silence"`
@@ -122,8 +131,12 @@ type ApplyWebSettingsRequest struct {
 	ContextWindowSet  bool             `json:"context_window_set"`
 
 	STTEnabled       *bool   `json:"stt_enabled"`
+	STTBackend       string  `json:"stt_backend"`
 	STTDriver        string  `json:"stt_driver"`
 	STTModel         string  `json:"stt_model"`
+	STTBaseURL       string  `json:"stt_base_url"`
+	STTAPIKeyEnv     string  `json:"stt_api_key_env"`
+	STTCommand       string  `json:"stt_command"`
 	STTLanguage      string  `json:"stt_language"`
 	STTQuality       string  `json:"stt_quality"`
 	STTTrimSilence   *bool   `json:"stt_trim_silence"`
@@ -159,6 +172,64 @@ func emptyWebSettings(scope string) WebSettings {
 		BuiltinToolsAvailable: []string{},
 		BuiltinToolsAllow:     []string{},
 		BuiltinToolsDeny:      []string{},
+		STTDriverOptions:      []string{},
+		STTModelOptions:       []string{},
+		STTBackend:            "auto",
+		STTActiveBackend:      "none",
+	}
+}
+
+func fillWebSTTSettings(cfg *taijicfg.Config, out *WebSettings) {
+	if cfg == nil || out == nil {
+		return
+	}
+	sttCfg := cfg.ResolvedSTT()
+	out.STTEnabled = sttCfg.EnabledOrDefault()
+	out.STTBackend = sttCfg.BackendOrDefault()
+	out.STTDriver = sttCfg.Driver
+	out.STTModel = sttCfg.Model
+	out.STTBaseURL = sttCfg.BaseURL
+	out.STTAPIKeyEnv = sttCfg.APIKeyEnv
+	out.STTCommand = sttCfg.Command
+	out.STTLanguage = sttCfg.Language
+	out.STTQuality = sttCfg.Quality
+	out.STTTrimSilence = sttCfg.TrimSilenceOrDefault()
+	out.STTSilenceLevel = sttCfg.SilenceLevel
+	out.STTCaptureDevice = sttCfg.CaptureDevice
+	out.STTSampleRate = sttCfg.SampleRate
+	out.STTDriverOptions = []string{}
+	out.STTModelOptions = []string{}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	status, _ := stt.Status(ctx, cfg)
+	out.STTActiveBackend = status.ActiveBackend
+	if out.STTActiveBackend == "" {
+		out.STTActiveBackend = "none"
+	}
+	out.STTDriversError = status.DriversError
+	if status.Error != "" && out.STTDriversError == "" {
+		out.STTDriversError = status.Error
+	}
+	for _, d := range status.Drivers {
+		if id := strings.TrimSpace(d.ID); id != "" {
+			out.STTDriverOptions = append(out.STTDriverOptions, id)
+		}
+	}
+	if len(status.Models) > 0 {
+		out.STTModelOptions = append([]string{""}, status.Models...)
+	}
+	if out.STTDriver != "" {
+		found := false
+		for _, id := range out.STTDriverOptions {
+			if id == out.STTDriver {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out.STTDriverOptions = append(out.STTDriverOptions, out.STTDriver)
+		}
 	}
 }
 
@@ -316,24 +387,11 @@ func buildWebSettings(rt *runtime.Runtime, projectRoot, sessionID, scope string)
 		out.ThemeOptions = []string{}
 	}
 	if cfg != nil {
-		stt := cfg.ResolvedSTT()
-		out.STTEnabled = stt.EnabledOrDefault()
-		out.STTDriver = stt.Driver
-		out.STTModel = stt.Model
-		out.STTLanguage = stt.Language
-		out.STTQuality = stt.Quality
-		out.STTTrimSilence = stt.TrimSilenceOrDefault()
-		out.STTSilenceLevel = stt.SilenceLevel
-		out.STTCaptureDevice = stt.CaptureDevice
-		out.STTSampleRate = stt.SampleRate
+		fillWebSTTSettings(cfg, &out)
 		out.KeybindingStyle = cfg.UI.KeybindingStyleOrDefault()
 		out.VimEscapeSequence = cfg.UI.VimEscapeSequenceOrDefault()
 		out.LeaderKey = cfg.UI.LeaderKeyOrDefault()
 		out.KeyOpenThemePicker = cfg.UI.KeybindingsOrDefault().OpenThemePicker
-	}
-	out.STTDriverOptions = []string{"", "llama"}
-	if out.STTDriver != "" && out.STTDriver != "llama" {
-		out.STTDriverOptions = append(out.STTDriverOptions, out.STTDriver)
 	}
 
 	models, _ := listProviderModelOptions(context.Background(), cfg, out.Provider)
@@ -351,7 +409,7 @@ func buildWebSettings(rt *runtime.Runtime, projectRoot, sessionID, scope string)
 	return out, nil
 }
 
-func applyWebSettings(rt *runtime.Runtime, hub *Hub, req ApplyWebSettingsRequest) error {
+func applyWebSettings(rt *runtime.Runtime, hub *Hub, req ApplyWebSettingsRequest, rawKeys map[string]json.RawMessage) error {
 	projectRoot := strings.TrimSpace(req.ProjectRoot)
 	sessionID := strings.TrimSpace(req.SessionID)
 	sess, err := session.Load(projectRoot, sessionID)
@@ -466,7 +524,7 @@ func applyWebSettings(rt *runtime.Runtime, hub *Hub, req ApplyWebSettingsRequest
 	if rt != nil && rt.Config != nil {
 		cfg := rt.Config
 		settings.ApplyAppearance(cfg, req.Appearance)
-		applyWebSTTAndKeys(cfg, req)
+		applyWebSTTAndKeys(cfg, req, rawKeys)
 		cfgDirty = true
 		if req.Permissions != nil {
 			var toolReg *tools.Registry
@@ -513,18 +571,43 @@ func applyWebSettings(rt *runtime.Runtime, hub *Hub, req ApplyWebSettingsRequest
 	return nil
 }
 
-func applyWebSTTAndKeys(cfg *taijicfg.Config, req ApplyWebSettingsRequest) {
+func applyWebSTTAndKeys(cfg *taijicfg.Config, req ApplyWebSettingsRequest, rawKeys map[string]json.RawMessage) {
 	if cfg == nil {
 		return
 	}
+	hasKey := func(k string) bool {
+		if rawKeys == nil {
+			return false
+		}
+		_, ok := rawKeys[k]
+		return ok
+	}
 	if req.STTEnabled != nil {
 		cfg.STT.Enabled = req.STTEnabled
+	}
+	if hasKey("stt_driver") {
 		cfg.STT.Driver = strings.TrimSpace(req.STTDriver)
+	}
+	if hasKey("stt_model") {
 		cfg.STT.Model = strings.TrimSpace(req.STTModel)
+	}
+	if hasKey("stt_quality") {
 		cfg.STT.Quality = strings.TrimSpace(req.STTQuality)
 	}
-	if lang := strings.TrimSpace(req.STTLanguage); lang != "" {
-		cfg.STT.Language = lang
+	if hasKey("stt_backend") {
+		cfg.STT.Backend = strings.TrimSpace(req.STTBackend)
+	}
+	if hasKey("stt_base_url") {
+		cfg.STT.BaseURL = strings.TrimSpace(req.STTBaseURL)
+	}
+	if hasKey("stt_api_key_env") {
+		cfg.STT.APIKeyEnv = strings.TrimSpace(req.STTAPIKeyEnv)
+	}
+	if hasKey("stt_command") {
+		cfg.STT.Command = strings.TrimSpace(req.STTCommand)
+	}
+	if hasKey("stt_language") {
+		cfg.STT.Language = strings.TrimSpace(req.STTLanguage)
 	}
 	if req.STTTrimSilence != nil {
 		cfg.STT.TrimSilence = req.STTTrimSilence
@@ -532,8 +615,8 @@ func applyWebSTTAndKeys(cfg *taijicfg.Config, req ApplyWebSettingsRequest) {
 	if req.STTSilenceLevel > 0 {
 		cfg.STT.SilenceLevel = req.STTSilenceLevel
 	}
-	if dev := strings.TrimSpace(req.STTCaptureDevice); dev != "" {
-		cfg.STT.CaptureDevice = dev
+	if hasKey("stt_capture_device") {
+		cfg.STT.CaptureDevice = strings.TrimSpace(req.STTCaptureDevice)
 	}
 	if req.STTSampleRate > 0 {
 		cfg.STT.SampleRate = req.STTSampleRate
@@ -658,16 +741,40 @@ func (s *Server) handlePersonalSettingsGet(w http.ResponseWriter, r *http.Reques
 		out.VimEscapeSequence = s.rt.Config.UI.VimEscapeSequenceOrDefault()
 		out.LeaderKey = s.rt.Config.UI.LeaderKeyOrDefault()
 		out.KeyOpenThemePicker = s.rt.Config.UI.KeybindingsOrDefault().OpenThemePicker
-		stt := s.rt.Config.ResolvedSTT()
-		out.STTEnabled = stt.EnabledOrDefault()
-		out.STTLanguage = stt.Language
-		out.STTTrimSilence = stt.TrimSilenceOrDefault()
-		out.STTSilenceLevel = stt.SilenceLevel
+		sttCfg := s.rt.Config.ResolvedSTT()
+		out.STTEnabled = sttCfg.EnabledOrDefault()
+		out.STTLanguage = sttCfg.Language
+		out.STTTrimSilence = sttCfg.TrimSilenceOrDefault()
+		out.STTSilenceLevel = sttCfg.SilenceLevel
+		out.STTQuality = sttCfg.Quality
+		out.STTSampleRate = sttCfg.SampleRate
+		if p.IsAdmin() {
+			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			status, _ := stt.Status(ctx, s.rt.Config)
+			cancel()
+			out.STTActiveBackend = status.ActiveBackend
+			if out.STTActiveBackend == "" {
+				out.STTActiveBackend = "none"
+			}
+		}
 	}
 	if p.UserID != "" && s.userPrefs != nil {
 		if prefs, ok := s.userPrefs.Get(p.UserID); ok {
 			mergePersonalPrefsIntoWebSettings(&out, prefs)
 		}
+	}
+	if !p.IsAdmin() {
+		out.STTDriver = ""
+		out.STTModel = ""
+		out.STTCaptureDevice = ""
+		out.STTDriverOptions = []string{}
+	out.STTModelOptions = []string{}
+		out.STTBackend = ""
+		out.STTBaseURL = ""
+		out.STTAPIKeyEnv = ""
+		out.STTCommand = ""
+		out.STTDriversError = ""
+		out.STTActiveBackend = ""
 	}
 	pol := p.Policy
 	out.EffectivePolicy = &pol
@@ -771,7 +878,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, OKResponse{OK: true})
 		return
 	}
-	if err := applyWebSettings(s.rt, s.hub, body); err != nil {
+	if err := applyWebSettings(s.rt, s.hub, body, rawKeys); err != nil {
 		writeJSON(w, http.StatusBadRequest, APIError{Error: err.Error(), Code: "bad_request"})
 		return
 	}
@@ -815,6 +922,13 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID, scope st
 	out.STTModel = ""
 	out.STTCaptureDevice = ""
 	out.STTDriverOptions = []string{}
+	out.STTModelOptions = []string{}
+	out.STTBackend = ""
+	out.STTBaseURL = ""
+	out.STTAPIKeyEnv = ""
+	out.STTCommand = ""
+	out.STTDriversError = ""
+	out.STTActiveBackend = ""
 	out.Permissions = []PermissionRule{}
 
 	// Narrow-only resource lists filtered to group allowed resources.

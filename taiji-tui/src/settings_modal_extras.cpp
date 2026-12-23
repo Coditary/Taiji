@@ -527,8 +527,13 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
             draft_.keybinding_style = pick.model;
         } else if (fuzzy_target_enum_key_ == "message_time_clock") {
             draft_.message_time_clock = pick.model;
+        } else if (fuzzy_target_enum_key_ == "stt_backend") {
+            draft_.stt_backend = pick.model;
+            rebuild_rows();
         } else if (fuzzy_target_enum_key_ == "stt_driver") {
             draft_.stt_driver = pick.model;
+        } else if (fuzzy_target_enum_key_ == "stt_model") {
+            draft_.stt_model = pick.model;
         } else if (fuzzy_target_enum_key_ == "stt_language") {
             draft_.stt_language = pick.model;
         } else if (fuzzy_target_enum_key_ == "stt_quality") {
@@ -724,8 +729,12 @@ bool SettingsModal::enum_option_index_and_count(const Row& row, int& out_index, 
             cur = draft_.keybinding_style;
         } else if (row.enum_key == "message_time_clock") {
             cur = draft_.message_time_clock;
+        } else if (row.enum_key == "stt_backend") {
+            cur = draft_.stt_backend.empty() ? "auto" : draft_.stt_backend;
         } else if (row.enum_key == "stt_driver") {
             cur = draft_.stt_driver;
+        } else if (row.enum_key == "stt_model") {
+            cur = draft_.stt_model;
         } else if (row.enum_key == "stt_language") {
             cur = draft_.stt_language;
         } else if (row.enum_key == "stt_quality") {

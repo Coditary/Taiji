@@ -611,6 +611,15 @@ void SessionSidebar::for_each_descendant(const std::function<void(tuinator::Widg
     }
 }
 
+void SessionSidebar::for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const {
+    Widget::for_each_descendant(visitor);
+    for (const std::unique_ptr<tuinator::Widget>& region : hit_regions_) {
+        if (region != nullptr) {
+            visitor(region.get());
+        }
+    }
+}
+
 int SessionSidebar::row_at_y(int local_y) const {
     if (local_y < 1 || local_y >= bounds_.height - 1) {
         return -1;

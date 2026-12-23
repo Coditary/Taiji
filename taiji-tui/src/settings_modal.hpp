@@ -156,11 +156,17 @@ class SettingsModal : public tuinator::Widget {
         std::string vim_escape_sequence = "jk";
         std::string leader_key = "Space";
         bool stt_enabled = true;
+        std::string stt_backend = "auto";
         std::string stt_driver;
         std::vector<std::string> stt_driver_options;
         std::vector<std::string> stt_driver_labels;
+        std::vector<std::string> stt_model_options;
         std::string stt_drivers_error;
+        std::string stt_active_backend;
         std::string stt_model;
+        std::string stt_base_url;
+        std::string stt_api_key_env;
+        std::string stt_command;
         std::string stt_language = "auto";
         std::string stt_quality;
         bool stt_trim_silence = false;
@@ -201,6 +207,7 @@ class SettingsModal : public tuinator::Widget {
     tuinator::Rect look_preview_bounds_for_test() const;
     void select_look_setting_for_test(const std::string& enum_key);
     const Draft& draft_for_test() const { return draft_; }
+    void set_draft_for_test(const Draft& draft) { draft_ = draft; rebuild_rows(); }
     void persist_chat_ui_theme(const std::string& theme_id);
     void sync_pointer_from_screen(tuinator::Point root_point);
     /// Periodically refreshes live state (e.g. pending web profile requests) while open.

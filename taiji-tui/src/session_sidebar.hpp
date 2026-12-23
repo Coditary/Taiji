@@ -55,6 +55,7 @@ class SessionSidebar : public tuinator::Widget {
     bool handle_event(const tuinator::Event& event) override;
     void collect_focusable(std::vector<tuinator::Widget*>& out) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
+    void for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const override;
     bool wants_hover() const override { return true; }
 
   private:

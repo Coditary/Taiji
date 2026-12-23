@@ -102,7 +102,8 @@ message_composer:
         speech_mic_button:
           test_id: composer.speech-mic
           optional: true
-          states: [idle, recording, disabled]
+          states: [idle, recording, transcribing, disabled]
+          transcribing: "disabled while POST /api/v1/stt/transcribe is in flight"
 
         submit_button:
           test_id: composer.submit

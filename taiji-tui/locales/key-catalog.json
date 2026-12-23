@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 492,
+  "key_count": 500,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -248,8 +248,16 @@
       "rows.skill_toggle.label",
       "rows.sticky_user_message.hint",
       "rows.sticky_user_message.label",
+      "rows.stt_api_key_env.hint",
+      "rows.stt_api_key_env.label",
+      "rows.stt_backend.hint",
+      "rows.stt_backend.label",
+      "rows.stt_base_url.hint",
+      "rows.stt_base_url.label",
       "rows.stt_capture_device.hint",
       "rows.stt_capture_device.label",
+      "rows.stt_command.hint",
+      "rows.stt_command.label",
       "rows.stt_driver.hint",
       "rows.stt_driver.label",
       "rows.stt_enabled.hint",
@@ -1625,6 +1633,36 @@
     },
     {
       "module": "settings",
+      "key": "rows.stt_api_key_env.hint",
+      "en": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_api_key_env.label",
+      "en": "API key env var"
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_backend.hint",
+      "en": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_backend.label",
+      "en": "STT backend"
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_base_url.hint",
+      "en": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_base_url.label",
+      "en": "STT base URL"
+    },
+    {
+      "module": "settings",
       "key": "rows.stt_capture_device.hint",
       "en": "Audio input device name or path (empty = system default)."
     },
@@ -1635,8 +1673,18 @@
     },
     {
       "module": "settings",
+      "key": "rows.stt_command.hint",
+      "en": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
+    },
+    {
+      "module": "settings",
+      "key": "rows.stt_command.label",
+      "en": "STT command"
+    },
+    {
+      "module": "settings",
       "key": "rows.stt_driver.hint",
-      "en": "Wuji driver for wuji text --audio (e.g. llama). Saves capability_drivers.text on apply."
+      "en": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     {
       "module": "settings",
@@ -2061,7 +2109,7 @@
     {
       "module": "settings",
       "key": "sections.speech_to_text",
-      "en": "Speech-to-text (Wuji)"
+      "en": "Speech-to-text"
     },
     {
       "module": "settings",

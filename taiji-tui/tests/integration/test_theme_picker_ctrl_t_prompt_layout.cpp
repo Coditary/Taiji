@@ -88,6 +88,14 @@ class ThemePickerSystemShell : public tuinator::Widget {
         Widget::for_each_descendant(visitor);
     }
 
+    void for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const override {
+        if (child_ != nullptr) {
+            visitor(child_.get());
+            child_->for_each_descendant(visitor);
+        }
+        Widget::for_each_descendant(visitor);
+    }
+
   private:
     std::unique_ptr<tuinator::Widget> child_;
     std::function<bool(const tuinator::Event&)> preprocess_;

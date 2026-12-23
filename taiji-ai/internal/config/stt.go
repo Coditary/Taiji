@@ -2,9 +2,10 @@ package config
 
 import "strings"
 
-// STTConfig configures speech-to-text via Wuji (wuji text --audio).
+// STTConfig configures speech-to-text backends (Wuji, OpenAI-compatible HTTP, local command, browser).
 type STTConfig struct {
 	Enabled       *bool   `yaml:"enabled,omitempty"`
+	Backend       string  `yaml:"backend,omitempty"` // "auto" | "wuji" | "openai_compat" | "command" | "browser"
 	Driver        string  `yaml:"driver,omitempty"`
 	Model         string  `yaml:"model,omitempty"`
 	Language      string  `yaml:"language,omitempty"`
@@ -13,6 +14,9 @@ type STTConfig struct {
 	SilenceLevel  float32 `yaml:"silence_level,omitempty"`
 	CaptureDevice string  `yaml:"capture_device,omitempty"`
 	SampleRate    int     `yaml:"sample_rate,omitempty"`
+	BaseURL       string  `yaml:"base_url,omitempty"`
+	APIKeyEnv     string  `yaml:"api_key_env,omitempty"`
+	Command       string  `yaml:"command,omitempty"`
 }
 
 // DefaultSTTConfig returns built-in STT defaults.
@@ -20,6 +24,7 @@ func DefaultSTTConfig() STTConfig {
 	enabled := true
 	return STTConfig{
 		Enabled:       &enabled,
+		Backend:       "auto",
 		Language:      "auto",
 		CaptureDevice: "default",
 		SampleRate:    16000,
@@ -39,6 +44,9 @@ func (c *Config) ResolvedSTT() STTConfig {
 func mergeSTT(dst *STTConfig, src STTConfig) {
 	if src.Enabled != nil {
 		dst.Enabled = src.Enabled
+	}
+	if strings.TrimSpace(src.Backend) != "" {
+		dst.Backend = strings.TrimSpace(src.Backend)
 	}
 	if strings.TrimSpace(src.Driver) != "" {
 		dst.Driver = strings.TrimSpace(src.Driver)
@@ -64,6 +72,23 @@ func mergeSTT(dst *STTConfig, src STTConfig) {
 	if src.SampleRate > 0 {
 		dst.SampleRate = src.SampleRate
 	}
+	if strings.TrimSpace(src.BaseURL) != "" {
+		dst.BaseURL = strings.TrimSpace(src.BaseURL)
+	}
+	if strings.TrimSpace(src.APIKeyEnv) != "" {
+		dst.APIKeyEnv = strings.TrimSpace(src.APIKeyEnv)
+	}
+	if strings.TrimSpace(src.Command) != "" {
+		dst.Command = strings.TrimSpace(src.Command)
+	}
+}
+
+// BackendOrDefault returns the configured STT backend, defaulting to auto.
+func (s STTConfig) BackendOrDefault() string {
+	if b := strings.TrimSpace(s.Backend); b != "" {
+		return b
+	}
+	return "auto"
 }
 
 func (s STTConfig) EnabledOrDefault() bool {

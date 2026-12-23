@@ -3,18 +3,20 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
-	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/stt"
-	"github.com/coditary/wuji-core/pkg/capability"
 	"github.com/coditary/wuji-core/pkg/driver/dummy"
-	wujicfg "github.com/coditary/wuji-core/pkg/config"
 )
 
-const sttChunkInterval = 2 * time.Second
+const sttMaxStreamDuration = 5 * time.Minute
+
+func newSTTStreamContext(_ context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), sttMaxStreamDuration)
+}
 
 type sttToggleResult struct {
 	Recording bool   `json:"recording"`
@@ -22,34 +24,115 @@ type sttToggleResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+func sttCaptureStopResult(text, lastErr string) sttToggleResult {
+	text = strings.TrimSpace(text)
+	if text != "" {
+		return sttToggleResult{Text: text}
+	}
+	if errText := strings.TrimSpace(lastErr); errText != "" {
+		return sttToggleResult{Error: errText}
+	}
+	return sttToggleResult{Error: "no speech detected"}
+}
+
+func sttStreamErrorFatal(err error) bool {
+	if err == nil {
+		return false
+	}
+	return !strings.Contains(strings.ToLower(err.Error()), "empty transcription")
+}
+
+func sttTerminalStartError(configured, active, statusErr string) string {
+	configured = strings.TrimSpace(configured)
+	active = strings.TrimSpace(active)
+	statusErr = strings.TrimSpace(statusErr)
+	if configured == "browser" || active == "browser" {
+		if statusErr != "" {
+			return statusErr
+		}
+		return "browser STT is not available in the terminal"
+	}
+	if active == "" || active == "none" {
+		if statusErr != "" {
+			return statusErr
+		}
+		return "no STT backend available"
+	}
+	return ""
+}
+
+func sttTerminalActiveBackend(configured, active string) string {
+	if strings.TrimSpace(active) == "browser" {
+		return "none"
+	}
+	return active
+}
+
+func (h *runtimeHandle) rememberSTTError(err error) {
+	if h == nil || err == nil {
+		return
+	}
+	h.sttMu.Lock()
+	h.sttLastErr = err.Error()
+	h.sttMu.Unlock()
+}
+
 func (h *runtimeHandle) runSTTStream(ctx context.Context) {
 	cfg := h.cfg.ResolvedSTT()
-	accum := ""
-	for {
-		if ctx.Err() != nil {
-			break
+	pcmStream, err := stt.StartPCMStream(cfg)
+	if err != nil {
+		h.rememberSTTError(err)
+		return
+	}
+
+	// Interrupt ffmpeg when Stop is pressed so any buffered audio drains cleanly
+	// and RunLiveStream flushes the final utterance before returning.
+	streamExited := make(chan struct{})
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		select {
+		case <-ctx.Done():
+			pcmStream.Stop()
+		case <-streamExited:
 		}
-		chunkCtx, cancel := context.WithTimeout(ctx, sttChunkInterval+3*time.Second)
-		path, err := stt.RecordFixedDuration(chunkCtx, cfg, sttChunkInterval)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				break
+	}()
+
+	tmpDir, err := os.MkdirTemp("", "taiji-stt-live-*")
+	if err != nil {
+		close(streamExited)
+		pcmStream.Stop()
+		<-stopDone
+		h.rememberSTTError(err)
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+	wavPath := filepath.Join(tmpDir, "utterance.wav")
+
+	streamCfg := stt.DefaultLiveStreamConfig(cfg)
+	accum, runErr := stt.RunLiveStream(
+		ctx,
+		pcmStream.Chunks(),
+		pcmStream.SampleRate(),
+		streamCfg,
+		func(callCtx context.Context, pcm []byte) (string, error) {
+			if err := stt.WriteWAVFile(wavPath, pcm, pcmStream.SampleRate()); err != nil {
+				return "", err
 			}
-			continue
-		}
-		text, err := stt.TranscribeFile(ctx, h.cfg, path)
-		_ = os.Remove(path)
-		if err != nil {
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-		accum = stt.AppendTranscript(accum, text)
-		if accum != "" {
-			h.emitSTTPartial(accum)
-		}
+			return stt.TranscribeFile(callCtx, h.cfg, wavPath)
+		},
+		func(partial string) {
+			h.emitSTTPartial(partial)
+		},
+	)
+	close(streamExited)
+	pcmStream.Stop()
+	<-stopDone
+
+	if runErr != nil && sttStreamErrorFatal(runErr) {
+		h.rememberSTTError(runErr)
+	} else if capErr := pcmStream.Err(); capErr != nil {
+		h.rememberSTTError(capErr)
 	}
 	h.sttMu.Lock()
 	h.sttAccum = accum
@@ -78,21 +161,38 @@ func (h *runtimeHandle) sttToggle(ctx context.Context) sttToggleResult {
 		}
 		h.sttMu.Lock()
 		text := strings.TrimSpace(h.sttAccum)
+		lastErr := h.sttLastErr
 		h.sttAccum = ""
+		h.sttLastErr = ""
 		h.sttMu.Unlock()
-		if text == "" {
-			return sttToggleResult{Recording: false, Error: "no speech detected"}
-		}
-		return sttToggleResult{Recording: false, Text: text}
+		out := sttCaptureStopResult(text, lastErr)
+		out.Recording = false
+		return out
 	}
 
-	streamCtx, cancel := context.WithCancel(ctx)
+	h.sttMu.Unlock()
+	statusCtx, statusCancel := context.WithTimeout(ctx, 8*time.Second)
+	status, _ := stt.Status(statusCtx, h.cfg)
+	statusCancel()
+	configured := h.cfg.ResolvedSTT().BackendOrDefault()
+	if msg := sttTerminalStartError(configured, status.ActiveBackend, status.Error); msg != "" {
+		return sttToggleResult{Error: msg}
+	}
+
+	h.sttMu.Lock()
+	if h.sttStreamCancel != nil {
+		h.sttMu.Unlock()
+		return sttToggleResult{Recording: true}
+	}
+	streamCtx, cancel := newSTTStreamContext(ctx)
 	h.sttStreamCancel = cancel
 	h.sttStreamDone = make(chan struct{})
 	h.sttAccum = ""
+	h.sttLastErr = ""
 	h.sttMu.Unlock()
 
 	go func() {
+		defer cancel()
 		h.runSTTStream(streamCtx)
 		close(h.sttStreamDone)
 	}()
@@ -115,6 +215,10 @@ func fillSTTSettings(h *runtimeHandle, out *settingsPayload) {
 	}
 	sttCfg := h.cfg.ResolvedSTT()
 	out.STTEnabled = sttCfg.EnabledOrDefault()
+	out.STTBackend = sttCfg.BackendOrDefault()
+	out.STTBaseURL = strings.TrimSpace(sttCfg.BaseURL)
+	out.STTAPIKeyEnv = strings.TrimSpace(sttCfg.APIKeyEnv)
+	out.STTCommand = strings.TrimSpace(sttCfg.Command)
 	out.STTDriver = strings.TrimSpace(sttCfg.Driver)
 	if out.STTDriver == "" || strings.EqualFold(out.STTDriver, "dummy") {
 		out.STTDriver = stt.ResolveDriver(h.cfg)
@@ -138,15 +242,29 @@ func fillSTTSettings(h *runtimeHandle, out *settingsPayload) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	drivers, err := stt.ListDrivers(ctx, h.cfg)
-	if err != nil {
-		out.STTDriversError = err.Error()
+	status, _ := stt.Status(ctx, h.cfg)
+	out.STTActiveBackend = sttTerminalActiveBackend(sttCfg.BackendOrDefault(), status.ActiveBackend)
+	if status.DriversError != "" {
+		out.STTDriversError = status.DriversError
+	} else if status.Error != "" {
+		out.STTDriversError = status.Error
 	}
-	for _, d := range drivers {
+	if out.STTActiveBackend == "none" && out.STTDriversError == "" {
+		if msg := sttTerminalStartError(sttCfg.BackendOrDefault(), status.ActiveBackend, status.Error); msg != "" {
+			out.STTDriversError = msg
+		}
+	}
+	for _, d := range status.Drivers {
 		out.STTDriverOptions = append(out.STTDriverOptions, d.ID)
 		out.STTDriverLabels = append(out.STTDriverLabels, d.Name)
 	}
-	if len(out.STTDriverOptions) == 0 && out.STTDriversError == "" {
+	if len(status.Models) > 0 {
+		out.STTModelOptions = append([]string{""}, status.Models...)
+	} else {
+		out.STTModelOptions = []string{}
+	}
+	backend := sttCfg.BackendOrDefault()
+	if (backend == "auto" || backend == "wuji") && len(out.STTDriverOptions) == 0 && out.STTDriversError == "" {
 		out.STTDriversError = "no speech driver found — configure llama in ~/.wuji/config.yaml and set capability_drivers.text: llama"
 	}
 	if out.STTDriver == "" || strings.EqualFold(out.STTDriver, "dummy") {
@@ -163,11 +281,17 @@ func applySTTSettings(cfg *taijicfg.Config, payload settingsPayload) {
 	sttCfg := cfg.ResolvedSTT()
 	enabled := payload.STTEnabled
 	sttCfg.Enabled = &enabled
+	if backend := strings.TrimSpace(payload.STTBackend); backend != "" {
+		sttCfg.Backend = backend
+	}
 	sttCfg.Driver = strings.TrimSpace(payload.STTDriver)
 	if isUndesiredSTTDriver(sttCfg.Driver) {
 		sttCfg.Driver = stt.ResolveDriver(cfg)
 	}
 	sttCfg.Model = strings.TrimSpace(payload.STTModel)
+	sttCfg.BaseURL = strings.TrimSpace(payload.STTBaseURL)
+	sttCfg.APIKeyEnv = strings.TrimSpace(payload.STTAPIKeyEnv)
+	sttCfg.Command = strings.TrimSpace(payload.STTCommand)
 	sttCfg.Language = strings.TrimSpace(payload.STTLanguage)
 	sttCfg.Quality = strings.TrimSpace(payload.STTQuality)
 	trim := payload.STTTrimSilence
@@ -178,21 +302,9 @@ func applySTTSettings(cfg *taijicfg.Config, payload settingsPayload) {
 		sttCfg.SampleRate = payload.STTSampleRate
 	}
 	cfg.STT = sttCfg
-	syncWujiTextDriverForSTT(cfg, sttCfg.Driver)
 }
 
 func isUndesiredSTTDriver(id string) bool {
 	id = strings.TrimSpace(id)
 	return id == "" || strings.EqualFold(id, dummy.DriverID)
-}
-
-func syncWujiTextDriverForSTT(cfg *taijicfg.Config, driverID string) {
-	if cfg == nil || isUndesiredSTTDriver(driverID) {
-		return
-	}
-	root := provider.ResolveWujiRoot(cfg)
-	if root == "" {
-		return
-	}
-	_ = wujicfg.SetCapabilityDriver(root, string(capability.TextGeneration), driverID)
 }

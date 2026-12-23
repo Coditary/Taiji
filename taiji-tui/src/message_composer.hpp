@@ -107,6 +107,7 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Widget* hit_test_focusable(tuinator::Point point) override;
     void collect_focusable(std::vector<tuinator::Widget*>& out) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
+    void for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const override;
     tuinator::Rect plus_bounds() const;
     tuinator::Rect model_trigger_bounds() const;
     tuinator::Rect submit_bounds() const;

@@ -1139,61 +1139,119 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
         case Category::Audio: {
             Row sec;
             sec.kind = Row::Kind::Section;
-            sec.label = settings_section_label("speech_to_text", "Speech-to-text (Wuji)");
+            sec.label = settings_section_label("speech_to_text", "Speech-to-text");
             rows.push_back(sec);
             Row enabled;
             enabled.label = "Voice input enabled";
             enabled.kind = Row::Kind::BoolToggle;
             enabled.enum_key = "stt_enabled";
             rows.push_back(enabled);
-            Row driver;
-            driver.label = "STT driver";
-            driver.kind = Row::Kind::EnumCycle;
-            driver.enum_key = "stt_driver";
-            driver.enum_values = draft_.stt_driver_options;
-            if (driver.enum_values.empty() && !draft_.stt_driver.empty()) {
-                driver.enum_values.push_back(draft_.stt_driver);
+            Row backend;
+            backend.label = "STT backend";
+            backend.kind = Row::Kind::EnumCycle;
+            backend.enum_key = "stt_backend";
+            backend.enum_values = {"auto", "wuji", "openai_compat", "command", "browser"};
+            rows.push_back(backend);
+            const std::string stt_backend = draft_.stt_backend.empty() ? "auto" : draft_.stt_backend;
+            const bool is_auto_or_wuji = (stt_backend == "auto" || stt_backend == "wuji");
+            const bool auto_needs_manual = (stt_backend == "auto" && draft_.stt_active_backend != "wuji");
+            if (is_auto_or_wuji) {
+                Row driver;
+                driver.label = "STT driver";
+                driver.kind = Row::Kind::EnumCycle;
+                driver.enum_key = "stt_driver";
+                driver.enum_values = draft_.stt_driver_options;
+                if (driver.enum_values.empty() && !draft_.stt_driver.empty()) {
+                    driver.enum_values.push_back(draft_.stt_driver);
+                }
+                rows.push_back(driver);
             }
-            rows.push_back(driver);
-            Row model;
-            model.label = "STT model";
-            model.kind = Row::Kind::Text;
-            model.enum_key = "stt_model";
-            rows.push_back(model);
+            if (stt_backend != "browser") {
+                Row model;
+                model.label = "STT model";
+                model.enum_key = "stt_model";
+                if (draft_.stt_model_options.size() > 1) {
+                    model.kind = Row::Kind::EnumCycle;
+                    model.enum_values = draft_.stt_model_options;
+                    bool has_cur = false;
+                    for (const auto& opt : model.enum_values) {
+                        if (opt == draft_.stt_model) {
+                            has_cur = true;
+                            break;
+                        }
+                    }
+                    if (!has_cur) {
+                        model.enum_values.push_back(draft_.stt_model);
+                    }
+                } else {
+                    model.kind = Row::Kind::Text;
+                }
+                rows.push_back(model);
+            }
+            if (stt_backend == "openai_compat" || auto_needs_manual) {
+                Row base;
+                base.label = "STT base URL";
+                base.kind = Row::Kind::Text;
+                base.enum_key = "stt_base_url";
+                rows.push_back(base);
+                Row key_env;
+                key_env.label = "API key env var";
+                key_env.kind = Row::Kind::Text;
+                key_env.enum_key = "stt_api_key_env";
+                rows.push_back(key_env);
+            }
+            if (stt_backend == "command" || auto_needs_manual) {
+                Row command;
+                command.label = "STT command";
+                command.kind = Row::Kind::Text;
+                command.enum_key = "stt_command";
+                rows.push_back(command);
+            }
             Row lang;
             lang.label = "Language";
             lang.kind = Row::Kind::EnumCycle;
             lang.enum_key = "stt_language";
             lang.enum_values = {"auto", "de", "en", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh"};
             rows.push_back(lang);
-            Row quality;
-            quality.label = "Transcription quality";
-            quality.kind = Row::Kind::EnumCycle;
-            quality.enum_key = "stt_quality";
-            quality.enum_values = {"", "fast", "balanced", "careful"};
-            rows.push_back(quality);
-            Row trim;
-            trim.label = "Trim silence";
-            trim.kind = Row::Kind::BoolToggle;
-            trim.enum_key = "stt_trim_silence";
-            rows.push_back(trim);
-            Row silence;
-            silence.label = "Silence level";
-            silence.kind = Row::Kind::FloatValue;
-            silence.enum_key = "stt_silence_level";
-            rows.push_back(silence);
-            Row device;
-            device.label = "Capture device";
-            device.kind = Row::Kind::Text;
-            device.enum_key = "stt_capture_device";
-            rows.push_back(device);
-            Row rate;
-            rate.label = "Sample rate (Hz)";
-            rate.kind = Row::Kind::IntValue;
-            rate.enum_key = "stt_sample_rate";
-            rate.int_min = 8000;
-            rate.int_max = 48000;
-            rows.push_back(rate);
+            if (is_auto_or_wuji) {
+                Row quality;
+                quality.label = "Transcription quality";
+                quality.kind = Row::Kind::EnumCycle;
+                quality.enum_key = "stt_quality";
+                quality.enum_values = {"", "fast", "balanced", "careful"};
+                rows.push_back(quality);
+                Row trim;
+                trim.label = "Trim silence";
+                trim.kind = Row::Kind::BoolToggle;
+                trim.enum_key = "stt_trim_silence";
+                rows.push_back(trim);
+                Row silence;
+                silence.label = "Silence level";
+                silence.kind = Row::Kind::FloatValue;
+                silence.enum_key = "stt_silence_level";
+                rows.push_back(silence);
+            }
+            if (stt_backend != "browser") {
+                Row device;
+                device.label = "Capture device";
+                device.kind = Row::Kind::Text;
+                device.enum_key = "stt_capture_device";
+                rows.push_back(device);
+                Row rate;
+                rate.label = "Sample rate (Hz)";
+                rate.kind = Row::Kind::IntValue;
+                rate.enum_key = "stt_sample_rate";
+                rate.int_min = 8000;
+                rate.int_max = 48000;
+                rows.push_back(rate);
+            }
+            if (!draft_.stt_active_backend.empty()) {
+                Row active;
+                active.label = "Active STT backend: " + draft_.stt_active_backend;
+                active.kind = Row::Kind::Text;
+                active.enum_key = "none";
+                rows.push_back(active);
+            }
             if (!draft_.stt_drivers_error.empty()) {
                 Row err;
                 err.label = draft_.stt_drivers_error;
@@ -1713,6 +1771,15 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 return draft_.stt_model.empty() ? settings_value_label("driver_default", "(driver default)")
                                                  : draft_.stt_model;
             }
+            if (row.enum_key == "stt_base_url") {
+                return draft_.stt_base_url.empty() ? settings_value_label("empty", "(empty)") : draft_.stt_base_url;
+            }
+            if (row.enum_key == "stt_api_key_env") {
+                return draft_.stt_api_key_env.empty() ? settings_value_label("empty", "(empty)") : draft_.stt_api_key_env;
+            }
+            if (row.enum_key == "stt_command") {
+                return draft_.stt_command.empty() ? settings_value_label("empty", "(empty)") : draft_.stt_command;
+            }
             if (row.enum_key == "stt_capture_device") {
                 return draft_.stt_capture_device.empty()
                            ? settings_value_label("capture_device_default", "default")
@@ -1941,8 +2008,15 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 const std::string clock = draft_.message_time_clock == "12h" ? "12h" : "24h";
                 return ui_settings_option("message_time_clock", clock, clock);
             }
+            if (row.enum_key == "stt_backend") {
+                return draft_.stt_backend.empty() ? "auto" : draft_.stt_backend;
+            }
             if (row.enum_key == "stt_driver") {
                 return stt_driver_display();
+            }
+            if (row.enum_key == "stt_model") {
+                return draft_.stt_model.empty() ? settings_value_label("driver_default", "(driver default)")
+                                                 : draft_.stt_model;
             }
             if (row.enum_key == "stt_language") {
                 return settings_stt_language_label(draft_.stt_language);
@@ -2163,6 +2237,12 @@ std::string SettingsModal::enum_option_display_label(const Row& row, const std::
         }
         return raw;
     }
+    if (row.enum_key == "stt_model") {
+        if (raw.empty()) {
+            return settings_value_label("driver_default", "(driver default)");
+        }
+        return raw;
+    }
     if (row.enum_key == "stt_language") {
         return settings_stt_language_label(raw);
     }
@@ -2349,6 +2429,21 @@ void SettingsModal::commit_text_edit() {
     }
     if (target == "stt_model") {
         draft_.stt_model = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "stt_base_url") {
+        draft_.stt_base_url = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "stt_api_key_env") {
+        draft_.stt_api_key_env = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "stt_command") {
+        draft_.stt_command = buf;
         note_dirty();
         return;
     }
@@ -2651,6 +2746,12 @@ void SettingsModal::activate_row(int row, int direction) {
                 text_edit_buffer_ = draft_.system_prompt_extra;
             } else if (text_edit_target_ == "stt_model") {
                 text_edit_buffer_ = draft_.stt_model;
+            } else if (text_edit_target_ == "stt_base_url") {
+                text_edit_buffer_ = draft_.stt_base_url;
+            } else if (text_edit_target_ == "stt_api_key_env") {
+                text_edit_buffer_ = draft_.stt_api_key_env;
+            } else if (text_edit_target_ == "stt_command") {
+                text_edit_buffer_ = draft_.stt_command;
             } else if (text_edit_target_ == "stt_capture_device") {
                 text_edit_buffer_ = draft_.stt_capture_device;
             } else if (text_edit_target_ == "key_open_theme_picker") {
@@ -2808,9 +2909,15 @@ void SettingsModal::activate_row(int row, int direction) {
             } else if (r.enum_key == "message_time_clock") {
                 field = &draft_.message_time_clock;
                 current = draft_.message_time_clock == "12h" ? "12h" : "24h";
+            } else if (r.enum_key == "stt_backend") {
+                field = &draft_.stt_backend;
+                current = draft_.stt_backend.empty() ? "auto" : draft_.stt_backend;
             } else if (r.enum_key == "stt_driver") {
                 field = &draft_.stt_driver;
                 current = draft_.stt_driver;
+            } else if (r.enum_key == "stt_model") {
+                field = &draft_.stt_model;
+                current = draft_.stt_model;
             } else if (r.enum_key == "stt_language") {
                 field = &draft_.stt_language;
                 current = draft_.stt_language;
@@ -2837,6 +2944,9 @@ void SettingsModal::activate_row(int row, int direction) {
                 const int n = static_cast<int>(r.enum_values.size());
                 const int next = (static_cast<int>(idx) + dir + n) % n;
                 *field = r.enum_values[static_cast<std::size_t>(next)];
+                if (r.enum_key == "stt_backend") {
+                    rebuild_rows();
+                }
                 if ((r.enum_key == "user_message_style" || r.enum_key == "assistant_message_style") && *field == "chat") {
                     *field = "messenger";
                 }

@@ -14,6 +14,14 @@
 ChatTextInput::ChatTextInput(tuinator::TextInputOptions options, tuinator::Style style, tuinator::Style focused_style)
     : tuinator::TextInput(options, style, focused_style), options_(std::move(options)) {}
 
+void ChatTextInput::set_value(std::string value) {
+    const int prev_h = preferred_size().height;
+    tuinator::TextInput::set_value(std::move(value));
+    if (preferred_size().height != prev_h) {
+        mark_layout_dirty();
+    }
+}
+
 void ChatTextInput::sync_field_styles(tuinator::Style normal, tuinator::Style focused) {
     set_field_styles(std::move(normal), std::move(focused));
 }

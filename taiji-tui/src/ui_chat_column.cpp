@@ -196,3 +196,11 @@ void CenteredChatColumn::for_each_descendant(const std::function<void(tuinator::
     }
     Widget::for_each_descendant(visitor);
 }
+
+void CenteredChatColumn::for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const {
+    if (content_ != nullptr) {
+        visitor(content_.get());
+        content_->for_each_descendant(visitor);
+    }
+    Widget::for_each_descendant(visitor);
+}

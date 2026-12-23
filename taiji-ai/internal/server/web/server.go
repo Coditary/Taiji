@@ -17,9 +17,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/coditary/taiji/internal/config"
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/question"
-	"github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
 )
@@ -151,6 +151,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sessions/{sessionId}/agents/{agentId}/transcript", s.handleAgentTranscript)
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleSettingsGet)
 	s.mux.HandleFunc("POST /api/v1/settings", s.handleSettingsPost)
+	s.mux.HandleFunc("GET /api/v1/stt/status", s.handleSTTStatus)
+	s.mux.HandleFunc("POST /api/v1/stt/transcribe", s.handleSTTTranscribe)
 	s.mux.HandleFunc("GET /api/v1/settings/personal", s.handlePersonalSettingsGet)
 	s.mux.HandleFunc("PATCH /api/v1/settings/personal", s.handlePersonalSettingsPatch)
 	s.mux.HandleFunc("GET /api/v1/providers/{providerId}/models", s.handleProviderModels)

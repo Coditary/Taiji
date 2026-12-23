@@ -44,7 +44,7 @@
     "packs": "Context-Packs",
     "builtin_tools": "Integrierte Tools",
     "council": "Council",
-    "speech_to_text": "Sprache-zu-Text (Wuji)",
+    "speech_to_text": "Sprache-zu-Text",
     "theme": "Thema",
     "agent_chat": "Agent & Gespräch",
     "your_messages": "Deine Nachrichten",
@@ -157,13 +157,29 @@
       "label": "Spracheingabe aktiv",
       "hint": "Mikrofon-Schaltfläche in der Chat-Eingabe (|O|)."
     },
+    "stt_backend": {
+      "label": "STT-Backend",
+      "hint": "auto versucht Wuji, dann OpenAI-kompatibles HTTP, dann einen lokalen Befehl, dann den Browser."
+    },
     "stt_driver": {
       "label": "STT-Treiber",
-      "hint": "Wuji-Treiber für wuji text --audio (z. B. llama). Speichert capability_drivers.text beim Übernehmen."
+      "hint": "Wuji-Treiber für die Transkription (z. B. llama). Ändert nicht den LLM-Text-Standard."
     },
     "stt_model": {
       "label": "STT-Modell",
       "hint": "Modell-ID für den STT-Treiber (leer = Treiber-Standard)."
+    },
+    "stt_base_url": {
+      "label": "STT-Basis-URL",
+      "hint": "OpenAI-kompatible API-Wurzel, z. B. https://api.openai.com/v1 oder ein lokaler Whisper-Server."
+    },
+    "stt_api_key_env": {
+      "label": "API-Schlüssel-Umgebungsvariable",
+      "hint": "Umgebungsvariable mit dem API-Schlüssel (wird nie im Klartext in Antworten ausgegeben)."
+    },
+    "stt_command": {
+      "label": "STT-Befehl",
+      "hint": "Lokaler Befehl mit Platzhaltern {audio}, {language}, {model}. Keine Shell-Interpolation."
     },
     "stt_language": {
       "label": "Transkriptionssprache",

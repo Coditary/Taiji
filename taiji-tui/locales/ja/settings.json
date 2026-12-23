@@ -39,7 +39,7 @@
     "mcp_servers": "MCP サーバー",
     "permissions": "Permissions",
     "skills": "スキル",
-    "speech_to_text": "音声認識 (Wuji)",
+    "speech_to_text": "音声認識",
     "theme": "テーマ",
     "agent_chat": "エージェントとチャット",
     "your_messages": "自分のメッセージ",
@@ -128,7 +128,7 @@
     },
     "stt_driver": {
       "label": "STT ドライバー",
-      "hint": "wuji text --audio 用の Wuji ドライバー（例: llama）。適用時に capability_drivers.text を保存。"
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "STT モデル",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "スキルを許可リストに制限するか、すべて許可します。"
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

@@ -1,7 +1,9 @@
 package dev.coditary.taiji
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +28,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -51,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private var disconnectFallbackRunnable: Runnable? = null
     private var autoPollRunnable: Runnable? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingAudioPermissionRequest: PermissionRequest? = null
     private var loadedServerUrl: String = ""
     private var loadedUiBuild: String = ""
     private var screenState: ConnectionScreenState = ConnectionScreenState.CONNECTING
@@ -90,6 +94,21 @@ class MainActivity : AppCompatActivity() {
     ) { uris ->
         fileChooserCallback?.onReceiveValue(uris.toTypedArray())
         fileChooserCallback = null
+    }
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingAudioPermissionRequest
+        pendingAudioPermissionRequest = null
+        if (pending == null) {
+            return@registerForActivityResult
+        }
+        if (AudioCapturePermissionPolicy.shouldGrantWebPermission(granted, audioCaptureRequested = true)) {
+            pending.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else {
+            pending.deny()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,6 +206,8 @@ class MainActivity : AppCompatActivity() {
         cancelDisconnectTimer()
         ioExecutor.shutdownNow()
         updateExecutor.shutdownNow()
+        pendingAudioPermissionRequest?.deny()
+        pendingAudioPermissionRequest = null
         webView.destroy()
         super.onDestroy()
     }
@@ -232,11 +253,31 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
-                if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                val audioCaptureRequested =
+                    request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                val recordAudioGranted = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (AudioCapturePermissionPolicy.shouldGrantWebPermission(
+                        recordAudioGranted,
+                        audioCaptureRequested,
+                    )
+                ) {
                     request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                } else {
-                    request.deny()
+                    return
                 }
+                if (AudioCapturePermissionPolicy.shouldRequestRuntimePermission(
+                        recordAudioGranted,
+                        audioCaptureRequested,
+                    )
+                ) {
+                    pendingAudioPermissionRequest?.deny()
+                    pendingAudioPermissionRequest = request
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    return
+                }
+                request.deny()
             }
         }
     }

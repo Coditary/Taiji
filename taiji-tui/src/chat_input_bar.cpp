@@ -196,3 +196,15 @@ void ChatInputBar::for_each_descendant(const std::function<void(tuinator::Widget
     }
     Widget::for_each_descendant(visitor);
 }
+
+void ChatInputBar::for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const {
+    if (column_ != nullptr) {
+        visitor(column_.get());
+        column_->for_each_descendant(visitor);
+    }
+    if (mic_ != nullptr) {
+        visitor(mic_.get());
+        mic_->for_each_descendant(visitor);
+    }
+    Widget::for_each_descendant(visitor);
+}

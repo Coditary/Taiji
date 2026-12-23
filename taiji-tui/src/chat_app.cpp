@@ -5683,6 +5683,7 @@ bool ChatApp::apply_pending_updates() {
             }
             merged += stt_update.text;
             input_->set_value(merged);
+            request_chat_layout_refresh();
             stt_input_base_.clear();
             focus_input();
             set_footer_status(ui_shell("status.transcription_inserted"));

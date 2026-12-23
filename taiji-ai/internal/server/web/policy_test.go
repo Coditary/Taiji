@@ -177,6 +177,10 @@ func TestPersonalPreferencesIsolationAndTierEnforcement(t *testing.T) {
 		{"stt_capture_device": "/dev/dsp"},
 		{"stt_driver": "llama"},
 		{"stt_model": "huge-whisper"},
+		{"stt_backend": "openai_compat"},
+		{"stt_base_url": "https://api.openai.com/v1"},
+		{"stt_api_key_env": "OPENAI_API_KEY"},
+		{"stt_command": "whisper-cli -f {audio}"},
 		{"permissions": []PermissionRule{{Action: "shell", Resource: "*", Effect: "allow"}}},
 		{"max_steps": 50},
 		{"auto_compact_context_pct": 80},
@@ -370,9 +374,9 @@ func TestChainOfThoughtAndAutoCompactValidationAndPersistence(t *testing.T) {
 
 type fakeTool struct{ name string }
 
-func (f fakeTool) Name() string                                             { return f.name }
-func (f fakeTool) Description() string                                      { return "fake" }
-func (f fakeTool) Parameters() map[string]any                               { return map[string]any{} }
+func (f fakeTool) Name() string                                            { return f.name }
+func (f fakeTool) Description() string                                     { return "fake" }
+func (f fakeTool) Parameters() map[string]any                              { return map[string]any{} }
 func (f fakeTool) Run(_ context.Context, _ map[string]any) (string, error) { return "ok", nil }
 
 func TestBuildPolicyFilteredRegistryHardBlocksShellAndGuardsFolders(t *testing.T) {

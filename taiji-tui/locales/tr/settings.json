@@ -39,7 +39,7 @@
     "mcp_servers": "MCP Sunucuları",
     "permissions": "Permissions",
     "skills": "Beceriler",
-    "speech_to_text": "Konuşmadan metne (Wuji)",
+    "speech_to_text": "Konuşmadan metne",
     "theme": "Tema",
     "agent_chat": "Ajan ve Sohbet",
     "your_messages": "Mesajlarınız",
@@ -120,7 +120,7 @@
     },
     "stt_driver": {
       "label": "STT sürücüsü",
-      "hint": "wuji text --audio için Wuji sürücüsü (ör. llama). Uygularken capability_drivers.text kaydedilir."
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "STT modeli",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "Becerileri izin listesine kısıtla veya tümüne izin ver."
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

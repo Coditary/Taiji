@@ -39,7 +39,7 @@
     "mcp_servers": "MCP 服务器",
     "permissions": "Permissions",
     "skills": "技能",
-    "speech_to_text": "语音转文字 (Wuji)",
+    "speech_to_text": "语音转文字",
     "theme": "主题",
     "agent_chat": "智能体与聊天",
     "your_messages": "你的消息",
@@ -128,7 +128,7 @@
     },
     "stt_driver": {
       "label": "STT 驱动",
-      "hint": "wuji text --audio 的 Wuji 驱动（如 llama）。应用时保存 capability_drivers.text。"
+      "hint": "Wuji driver for transcription (e.g. llama). Does not change the LLM text default."
     },
     "stt_model": {
       "label": "STT 模型",
@@ -265,6 +265,22 @@
     "skill_toggle": {
       "label": "",
       "hint": "将技能限制为允许列表，或允许全部。"
+    },
+    "stt_backend": {
+      "label": "STT backend",
+      "hint": "auto tries Wuji, then OpenAI-compatible HTTP, then a local command, then the browser."
+    },
+    "stt_base_url": {
+      "label": "STT base URL",
+      "hint": "OpenAI-compatible API root, e.g. https://api.openai.com/v1 or a local whisper server."
+    },
+    "stt_api_key_env": {
+      "label": "API key env var",
+      "hint": "Environment variable that holds the API key (never stored as plaintext in responses)."
+    },
+    "stt_command": {
+      "label": "STT command",
+      "hint": "Local command with placeholders {audio}, {language}, {model}. No shell interpolation."
     }
   },
   "options": {

@@ -78,23 +78,23 @@ type GroupResources struct {
 
 // GroupSettingsPolicy defines which Tier 2 settings a group may edit and within what bounds.
 type GroupSettingsPolicy struct {
-	ProviderAllow          []string `json:"provider_allow"`
-	ModelAllow             []string `json:"model_allow"`
-	TemplateAllow          []string `json:"template_allow"`
-	TemperatureMin         *float64 `json:"temperature_min,omitempty"`
-	TemperatureMax         *float64 `json:"temperature_max,omitempty"`
-	MaxSteps               int      `json:"max_steps"`
-	MaxTokens              int      `json:"max_tokens"`
+	ProviderAllow           []string `json:"provider_allow"`
+	ModelAllow              []string `json:"model_allow"`
+	TemplateAllow           []string `json:"template_allow"`
+	TemperatureMin          *float64 `json:"temperature_min,omitempty"`
+	TemperatureMax          *float64 `json:"temperature_max,omitempty"`
+	MaxSteps                int      `json:"max_steps"`
+	MaxTokens               int      `json:"max_tokens"`
 	MaxContextWindow        int      `json:"max_context_window"`
 	MaxAutoCompactPct       int      `json:"max_auto_compact_pct"`
 	AllowDisableAutoCompact bool     `json:"allow_disable_auto_compact"`
 	MaxSTTSampleRate        int      `json:"max_stt_sample_rate"`
-	AllowThinkingLevel     bool     `json:"allow_thinking_level"`
-	AllowSystemPromptExtra bool     `json:"allow_system_prompt_extra"`
-	AllowMemoryToggle      bool     `json:"allow_memory_toggle"`
-	AllowDecisionsToggle   bool     `json:"allow_decisions_toggle"`
-	AllowCouncilToggle     bool     `json:"allow_council_toggle"`
-	AllowSTTQuality        bool     `json:"allow_stt_quality"`
+	AllowThinkingLevel      bool     `json:"allow_thinking_level"`
+	AllowSystemPromptExtra  bool     `json:"allow_system_prompt_extra"`
+	AllowMemoryToggle       bool     `json:"allow_memory_toggle"`
+	AllowDecisionsToggle    bool     `json:"allow_decisions_toggle"`
+	AllowCouncilToggle      bool     `json:"allow_council_toggle"`
+	AllowSTTQuality         bool     `json:"allow_stt_quality"`
 }
 
 // GroupRecord is a persisted permission group in web_groups.json.
@@ -307,9 +307,9 @@ func ResolveEffectivePolicy(isAdmin bool, groups []GroupRecord) EffectivePolicy 
 				PacksAllow:   []string{},
 			},
 			SettingsPolicy: GroupSettingsPolicy{
-				ProviderAllow:          []string{},
-				ModelAllow:             []string{},
-				TemplateAllow:          []string{},
+				ProviderAllow:           []string{},
+				ModelAllow:              []string{},
+				TemplateAllow:           []string{},
 				AllowThinkingLevel:      true,
 				AllowSystemPromptExtra:  true,
 				AllowMemoryToggle:       true,
@@ -814,15 +814,15 @@ type AppearancePatch struct {
 // UserPrefsPatch accepts either flat top-level Tier-1 fields or a nested "appearance" object.
 type UserPrefsPatch struct {
 	AppearancePatch
-	Appearance         *AppearancePatch `json:"appearance,omitempty"`
-	KeybindingStyle    *string          `json:"keybinding_style,omitempty"`
-	VimEscapeSequence  *string          `json:"vim_escape_sequence,omitempty"`
-	LeaderKey          *string          `json:"leader_key,omitempty"`
-	KeyOpenThemePicker *string          `json:"key_open_theme_picker,omitempty"`
-	STTEnabled         *bool            `json:"stt_enabled,omitempty"`
-	STTLanguage        *string          `json:"stt_language,omitempty"`
-	STTTrimSilence     *bool            `json:"stt_trim_silence,omitempty"`
-	STTSilenceLevel    *float32         `json:"stt_silence_level,omitempty"`
+	Appearance                *AppearancePatch `json:"appearance,omitempty"`
+	KeybindingStyle           *string          `json:"keybinding_style,omitempty"`
+	VimEscapeSequence         *string          `json:"vim_escape_sequence,omitempty"`
+	LeaderKey                 *string          `json:"leader_key,omitempty"`
+	KeyOpenThemePicker        *string          `json:"key_open_theme_picker,omitempty"`
+	STTEnabled                *bool            `json:"stt_enabled,omitempty"`
+	STTLanguage               *string          `json:"stt_language,omitempty"`
+	STTTrimSilence            *bool            `json:"stt_trim_silence,omitempty"`
+	STTSilenceLevel           *float32         `json:"stt_silence_level,omitempty"`
 	StreamPacing              *string          `json:"stream_pacing,omitempty"`
 	ThoughtMaxChars           *int             `json:"thought_max_chars,omitempty"`
 	AllowProjectThemeOverride *bool            `json:"allow_project_theme_override,omitempty"`
@@ -1247,14 +1247,26 @@ func validateNonAdminSettingsUpdate(req ApplyWebSettingsRequest, rawKeys map[str
 	}
 
 	// Tier 3: Admin-only keys are ALWAYS forbidden for non-admins when populated.
-	if hasKey("stt_driver") && strings.TrimSpace(req.STTDriver) != "" {
+	if hasKey("stt_driver") {
 		return forbiddenErr("setting %q is admin-only", "stt_driver")
 	}
-	if hasKey("stt_model") && strings.TrimSpace(req.STTModel) != "" {
+	if hasKey("stt_model") {
 		return forbiddenErr("setting %q is admin-only", "stt_model")
 	}
-	if hasKey("stt_capture_device") && strings.TrimSpace(req.STTCaptureDevice) != "" {
+	if hasKey("stt_capture_device") {
 		return forbiddenErr("setting %q is admin-only", "stt_capture_device")
+	}
+	if hasKey("stt_backend") {
+		return forbiddenErr("setting %q is admin-only", "stt_backend")
+	}
+	if hasKey("stt_base_url") {
+		return forbiddenErr("setting %q is admin-only", "stt_base_url")
+	}
+	if hasKey("stt_api_key_env") {
+		return forbiddenErr("setting %q is admin-only", "stt_api_key_env")
+	}
+	if hasKey("stt_command") {
+		return forbiddenErr("setting %q is admin-only", "stt_command")
 	}
 	if hasKey("permissions") && len(req.Permissions) > 0 {
 		return forbiddenErr("setting %q is admin-only", "permissions")

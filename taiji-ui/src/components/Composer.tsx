@@ -62,6 +62,7 @@ interface ComposerProps {
   onRemoveChip: (id: string) => void;
   sttEnabled: boolean;
   recording: boolean;
+  transcribing?: boolean;
   onToggleMic: () => void;
 }
 
@@ -107,6 +108,7 @@ export function Composer({
   onRemoveChip,
   sttEnabled,
   recording,
+  transcribing = false,
   onToggleMic,
 }: ComposerProps) {
   const isModelPicker = overlay === 'model' && modelPicker != null;
@@ -322,12 +324,13 @@ export function Composer({
             {sttEnabled && !isModelPicker ? (
               <button
                 type="button"
-                className={`composer-mic-btn${recording ? ' is-recording' : ''}`}
+                className={`composer-mic-btn${recording ? ' is-recording' : ''}${transcribing ? ' is-transcribing' : ''}`}
                 data-testid="composer.speech-mic"
-                title={recording ? 'Stop recording' : 'Voice input'}
+                title={transcribing ? 'Transcribing' : recording ? 'Stop recording' : 'Voice input'}
+                disabled={transcribing}
                 onClick={onToggleMic}
               >
-                {recording ? '■' : '🎤'}
+                {transcribing ? '…' : recording ? '■' : '🎤'}
               </button>
             ) : null}
             {isModelPicker ? (

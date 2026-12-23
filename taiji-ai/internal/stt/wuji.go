@@ -23,7 +23,7 @@ type DriverOption struct {
 	Name string `json:"name"`
 }
 
-// ListDrivers returns Wuji drivers that advertise text generation.
+// ListDrivers returns Wuji drivers that can transcribe audio.
 func ListDrivers(ctx context.Context, cfg *taijicfg.Config) ([]DriverOption, error) {
 	client, err := dialWuji(ctx, cfg)
 	if err != nil {
@@ -37,7 +37,7 @@ func ListDrivers(ctx context.Context, cfg *taijicfg.Config) ([]DriverOption, err
 	var out []DriverOption
 	seen := map[string]struct{}{}
 	for _, info := range infos {
-		if !driverSupportsText(info) {
+		if !driverUsableForSTT(info) {
 			continue
 		}
 		id := strings.TrimSpace(info.ID)
@@ -63,6 +63,21 @@ func ListDrivers(ctx context.Context, cfg *taijicfg.Config) ([]DriverOption, err
 	return out, nil
 }
 
+func driverUsableForSTT(info wujidriver.Info) bool {
+	if !driverSupportsText(info) || isUndesiredSTTDriver(info.ID) {
+		return false
+	}
+	if len(info.TextInputModes) == 0 {
+		return true
+	}
+	for _, mode := range info.TextInputModes {
+		if mode == wujidriver.TextInputAudio {
+			return true
+		}
+	}
+	return false
+}
+
 func driverSupportsText(info wujidriver.Info) bool {
 	for _, cap := range info.Capabilities {
 		if cap == capability.TextGeneration {
@@ -77,51 +92,78 @@ func ResolveDriver(cfg *taijicfg.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	stt := cfg.ResolvedSTT()
-	if id := strings.TrimSpace(stt.Driver); id != "" && !isUndesiredSTTDriver(id) {
+	if id := resolveDriverFromList(cfg, nil); id != "" {
 		return id
-	}
-	wujiCfg, err := loadWujiConfig(cfg)
-	if err == nil && wujiCfg != nil {
-		if cap := strings.TrimSpace(wujiCfg.DriverForCapability(capability.TextGeneration)); cap != "" && !isUndesiredSTTDriver(cap) {
-			return cap
-		}
-		defaultDriver := strings.TrimSpace(wujiCfg.DefaultDriver)
-		resolved := core.ResolveDriverID(wujiCfg, defaultDriver, "", capability.TextGeneration)
-		if !isUndesiredSTTDriver(resolved) {
-			return resolved
-		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	drivers, listErr := ListDrivers(ctx, cfg)
 	if listErr == nil {
-		if pick := pickPreferredDriver(drivers); pick != "" {
-			return pick
+		if id := resolveDriverFromList(cfg, drivers); id != "" {
+			return id
 		}
 	}
-	if id := strings.TrimSpace(stt.Driver); id != "" {
+	if id := strings.TrimSpace(cfg.ResolvedSTT().Driver); id != "" {
 		return id
+	}
+	return fallbackTextCapabilityDriver(cfg)
+}
+
+// resolveDriverFromList picks a usable STT driver from config and an already fetched list.
+// It does not dial Wuji again.
+func resolveDriverFromList(cfg *taijicfg.Config, drivers []DriverOption) string {
+	if cfg != nil {
+		stt := cfg.ResolvedSTT()
+		if id := strings.TrimSpace(stt.Driver); id != "" && !isUndesiredSTTDriver(id) {
+			return id
+		}
+		if id := capabilitySTTDriver(cfg); id != "" {
+			return id
+		}
+	}
+	if drivers != nil {
+		if pick := pickPreferredDriver(drivers); pick != "" && !isUndesiredSTTDriver(pick) {
+			return pick
+		}
+		return fallbackTextCapabilityDriver(cfg)
 	}
 	return ""
 }
 
-// TranscribeFile sends audio to Wuji GenerateText (same path as `wuji text --audio`).
-func TranscribeFile(ctx context.Context, cfg *taijicfg.Config, audioPath string) (string, error) {
+func capabilitySTTDriver(cfg *taijicfg.Config) string {
+	wujiCfg, err := loadWujiConfig(cfg)
+	if err != nil || wujiCfg == nil || wujiCfg.CapabilityDrivers == nil {
+		return ""
+	}
+	id := strings.TrimSpace(wujiCfg.CapabilityDrivers["stt"])
+	if id == "" || isUndesiredSTTDriver(id) {
+		return ""
+	}
+	return id
+}
+
+func fallbackTextCapabilityDriver(cfg *taijicfg.Config) string {
+	wujiCfg, err := loadWujiConfig(cfg)
+	if err != nil || wujiCfg == nil {
+		return ""
+	}
+	if cap := strings.TrimSpace(wujiCfg.DriverForCapability(capability.TextGeneration)); cap != "" && !isUndesiredSTTDriver(cap) {
+		return cap
+	}
+	defaultDriver := strings.TrimSpace(wujiCfg.DefaultDriver)
+	resolved := core.ResolveDriverID(wujiCfg, defaultDriver, "", capability.TextGeneration)
+	if !isUndesiredSTTDriver(resolved) {
+		return resolved
+	}
+	return ""
+}
+
+// transcribeWujiFile sends audio to Wuji GenerateText (same path as `wuji text --audio`).
+func transcribeWujiFile(ctx context.Context, cfg *taijicfg.Config, audioPath string) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("config not loaded")
 	}
-	audioPath = strings.TrimSpace(audioPath)
-	if audioPath == "" {
-		return "", fmt.Errorf("empty audio path")
-	}
-	if _, err := os.Stat(audioPath); err != nil {
-		return "", fmt.Errorf("audio file: %w", err)
-	}
 	sttCfg := cfg.ResolvedSTT()
-	if !sttCfg.EnabledOrDefault() {
-		return "", fmt.Errorf("speech input is disabled in settings")
-	}
 	driverID := ResolveDriver(cfg)
 	if driverID == "" {
 		return "", fmt.Errorf("no STT driver configured (set stt.driver in .taiji/config.yaml or Wuji capability_drivers.text)")
@@ -135,7 +177,7 @@ func TranscribeFile(ctx context.Context, cfg *taijicfg.Config, audioPath string)
 	req := wujidriver.TextRequest{
 		InputMode:    wujidriver.TextInputAudio,
 		MediaPath:    audioPath,
-		Language:     strings.TrimSpace(sttCfg.Language),
+		Language:     TranscriptionLanguage(sttCfg.Language),
 		Model:        strings.TrimSpace(sttCfg.Model),
 		BeamSize:     beam,
 		VADEnabled:   trim,

@@ -338,11 +338,21 @@ categories:
     label: "Audio & Speech"
     sections:
       - id: stt
-        title: "Speech-to-text (Wuji)"
+        title: "Speech-to-text"
         fields:
           - { id: stt_enabled, label: "Voice input enabled", control: toggle, scope: user, tier: personal }
-          - { id: stt_driver, label: "STT driver", control: select, options_source: "stt_driver_options", scope: system, tier: admin_only }
-          - { id: stt_model, label: "STT model", control: text, empty_meaning: "driver default", scope: system, tier: admin_only }
+          - { id: stt_host_settings_hint, label: "Host speech-to-text is configured in Admin Console", control: info, scope: user, tier: personal, visible_when: "personal audio tab" }
+          - id: stt_backend
+            label: "STT backend"
+            control: select
+            values: ["auto", "wuji", "openai_compat", "command", "browser"]
+            scope: system
+            tier: admin_only
+          - { id: stt_driver, label: "STT driver", control: select, options_source: "stt_driver_options", scope: system, tier: admin_only, visible_when: "stt_backend in ['auto', 'wuji', '']" }
+          - { id: stt_model, label: "STT model", control: fuzzy_picker_or_select, options_source: "stt_model_options", allow_manual_fallback: true, empty_meaning: "driver default", scope: system, tier: admin_only, visible_when: "stt_backend != 'browser'" }
+          - { id: stt_base_url, label: "STT base URL", control: text, empty_meaning: "not configured", scope: system, tier: admin_only, visible_when: "stt_backend == 'openai_compat' or (stt_backend == 'auto' and stt_active_backend != 'wuji')" }
+          - { id: stt_api_key_env, label: "API key env var", control: text, empty_meaning: "no API key", scope: system, tier: admin_only, visible_when: "stt_backend == 'openai_compat' or (stt_backend == 'auto' and stt_active_backend != 'wuji')" }
+          - { id: stt_command, label: "STT command", control: text, empty_meaning: "not configured", scope: system, tier: admin_only, visible_when: "stt_backend == 'command' or (stt_backend == 'auto' and stt_active_backend != 'wuji')" }
           - id: stt_language
             label: "Transcription language"
             control: select
@@ -354,10 +364,12 @@ categories:
             control: select
             values: ["", "fast", "balanced", "careful"]
             tier: group_delegatable
-          - { id: stt_trim_silence, label: "Trim silence", control: toggle, scope: user, tier: personal }
-          - { id: stt_silence_level, label: "Silence level", control: number, range: { min: 0.0, max: 1.0, step: 0.05 }, zero_meaning: "off", scope: user, tier: personal }
-          - { id: stt_capture_device, label: "Capture device", control: text, default: "default", scope: system, tier: admin_only }
-          - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 }, tier: group_delegatable, constraint: max_number }
+            visible_when: "stt_backend in ['auto', 'wuji', '']"
+          - { id: stt_trim_silence, label: "Trim silence", control: toggle, scope: user, tier: personal, visible_when: "stt_backend in ['auto', 'wuji', '']" }
+          - { id: stt_silence_level, label: "Silence level", control: number, range: { min: 0.0, max: 1.0, step: 0.05 }, zero_meaning: "off", scope: user, tier: personal, visible_when: "stt_backend in ['auto', 'wuji', '']" }
+          - { id: stt_capture_device, label: "Capture device", control: text, default: "default", scope: system, tier: admin_only, visible_when: "stt_backend != 'browser'" }
+          - { id: stt_sample_rate, label: "Sample rate", control: number, range: { min: 8000, max: 48000, step: 1000 }, tier: group_delegatable, constraint: max_number, visible_when: "stt_backend != 'browser'" }
+          - { id: stt_active_backend, label: "Active STT backend", control: info, scope: system, tier: admin_only, personal_audio_readonly: true }
           - { id: stt_drivers_error, label: "Driver status", control: info, visible_when: "stt_drivers_error != ''", scope: system, tier: admin_only }
 
   - id: appearance

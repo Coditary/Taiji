@@ -255,6 +255,7 @@ void MessageComposer::layout(tuinator::Rect bounds) {
     const int image_h = image_attachment_bar_height();
     const int chips_h = chips_.empty() ? 0 : 1;
     const int input_h = input_ != nullptr ? std::max(3, input_->preferred_size().height) : 3;
+    layout_input_height_ = input_h;
 
     int overlay_h = 0;
     if (theme_picker_.is_open()) {
@@ -959,6 +960,16 @@ void MessageComposer::collect_focusable(std::vector<tuinator::Widget*>& out) {
 }
 
 void MessageComposer::for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) {
+    if (input_ != nullptr) {
+        visitor(input_.get());
+        input_->for_each_descendant(visitor);
+    }
+    visitor(&palette_);
+    palette_.for_each_descendant(visitor);
+    Widget::for_each_descendant(visitor);
+}
+
+void MessageComposer::for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const {
     if (input_ != nullptr) {
         visitor(input_.get());
         input_->for_each_descendant(visitor);

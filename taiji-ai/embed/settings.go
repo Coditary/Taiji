@@ -136,8 +136,12 @@ type settingsPayload struct {
 	ModelCatalogOutput      int  `json:"model_catalog_output"`
 
 	STTEnabled       bool     `json:"stt_enabled"`
+	STTBackend       string   `json:"stt_backend"`
 	STTDriver        string   `json:"stt_driver"`
 	STTModel         string   `json:"stt_model"`
+	STTBaseURL       string   `json:"stt_base_url"`
+	STTAPIKeyEnv     string   `json:"stt_api_key_env"`
+	STTCommand       string   `json:"stt_command"`
 	STTLanguage      string   `json:"stt_language"`
 	STTQuality       string   `json:"stt_quality"`
 	STTTrimSilence   bool     `json:"stt_trim_silence"`
@@ -146,7 +150,9 @@ type settingsPayload struct {
 	STTSampleRate    int      `json:"stt_sample_rate"`
 	STTDriverOptions []string `json:"stt_driver_options"`
 	STTDriverLabels  []string `json:"stt_driver_labels"`
+	STTModelOptions  []string `json:"stt_model_options"`
 	STTDriversError  string   `json:"stt_drivers_error,omitempty"`
+	STTActiveBackend string   `json:"stt_active_backend"`
 	STTRecording     bool     `json:"stt_recording"`
 }
 

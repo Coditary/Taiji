@@ -276,7 +276,10 @@ export function SettingsModal({
     setError(null);
     try {
       if (scope === 'user' || !hasSession) {
-        await api.patchPersonalSettings(buildPersonalPayload(draft));
+        const payload = buildPersonalPayload(draft);
+        if (isAdmin || sp?.allow_stt_quality) payload.stt_quality = draft.stt_quality;
+        if (isAdmin || (sp?.max_stt_sample_rate ?? 0) > 0) payload.stt_sample_rate = draft.stt_sample_rate;
+        await api.patchPersonalSettings(payload);
       } else if (!isAdmin) {
         // Only send Tier 1 personal keys + explicitly group-delegated keys
         const payload: ApplyWebSettingsRequest = {
@@ -718,23 +721,10 @@ export function SettingsModal({
                   <input type="checkbox" checked={!!draft.stt_enabled} onChange={(e) => patch({ stt_enabled: e.target.checked })} />
                   Voice input enabled
                 </label>
-                {isAdmin && (
-                  <>
-                    <label className="settings-field">
-                      STT driver
-                      <select value={draft.stt_driver ?? ''} onChange={(e) => patch({ stt_driver: e.target.value })}>
-                        <option value="">driver default</option>
-                        {(settings?.stt_driver_options ?? ['llama']).filter(Boolean).map((id) => (
-                          <option key={id} value={id}>{id}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="settings-field">
-                      STT model
-                      <input value={draft.stt_model ?? ''} onChange={(e) => patch({ stt_model: e.target.value })} />
-                    </label>
-                  </>
-                )}
+                <p className="settings-hint">
+                  Host speech-to-text is configured in Admin Console.
+                  {settings?.stt_active_backend ? ` Active STT backend: ${settings.stt_active_backend}` : ''}
+                </p>
                 <label className="settings-field">
                   Transcription language
                   <select value={draft.stt_language ?? 'auto'} onChange={(e) => patch({ stt_language: e.target.value })}>
@@ -761,12 +751,6 @@ export function SettingsModal({
                   Silence level
                   <input type="number" min={0} max={1} step={0.05} value={draft.stt_silence_level ?? 0} onChange={(e) => patch({ stt_silence_level: Number(e.target.value) })} />
                 </label>
-                {isAdmin && (
-                  <label className="settings-field">
-                    Capture device
-                    <input value={draft.stt_capture_device ?? 'default'} onChange={(e) => patch({ stt_capture_device: e.target.value })} />
-                  </label>
-                )}
                 {(isAdmin || (sp?.max_stt_sample_rate ?? 0) > 0) && (
                   <label className="settings-field">
                     Sample rate

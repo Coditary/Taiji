@@ -32,6 +32,7 @@ class LeftAnchoredSplit : public tuinator::Widget {
     void collect_focusable(std::vector<tuinator::Widget*>& out) override;
     void for_each_child(const std::function<void(tuinator::Widget*)>& visitor) override;
     void for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) override;
+    void for_each_descendant(const std::function<void(const tuinator::Widget*)>& visitor) const override;
 
   private:
     static constexpr int kDividerCols = 1;
