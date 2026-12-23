@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { ChatTurn, InFlightTurn } from '../types/protocol';
+import type { ChatTurn, InFlightTurn, TurnMetrics } from '../types/protocol';
 import { visibleActivityEvents } from '../lib/activityVisibility';
 import { isNearBottom, shouldAutoScroll } from '../lib/autoScroll';
 import { renderMarkdown } from '../lib/markdown';
@@ -69,6 +69,30 @@ function splitAgentAndModel(author?: string, modelLabel?: string): { agent: stri
     agent: raw || 'Taiji',
     model: (modelLabel || '').trim(),
   };
+}
+
+function recordedTurnModelLabel(
+  metrics?: TurnMetrics,
+  fallbackAuthor?: string,
+): { agent: string; model: string } {
+  // Never fall back to the currently selected live model on finished historical turns.
+  const parsed = splitAgentAndModel(fallbackAuthor, '');
+  const recordedModel = metrics?.model?.trim() || metrics?.provider?.trim() || '';
+  const thinking = metrics?.thinking_level?.trim() || '';
+  const hasThinking = Boolean(thinking && thinking.toLowerCase() !== 'off');
+  if (recordedModel) {
+    return {
+      agent: parsed.agent,
+      model: hasThinking ? `${recordedModel} · ${thinking}` : recordedModel,
+    };
+  }
+  if (hasThinking && parsed.model) {
+    return {
+      agent: parsed.agent,
+      model: `${parsed.model} · ${thinking}`,
+    };
+  }
+  return parsed;
 }
 
 function MarkdownView({ text }: { text: string }) {
@@ -172,8 +196,8 @@ export function ChatFeed({
         {turns.map((turn, idx) => {
           const activity = visibleActivityEvents(turn.activity);
           const hasAssistantBody = Boolean(turn.assistant?.trim());
-          const title = assistantTitle(turn.assistant_author_label, modelLabel);
-          const identity = splitAgentAndModel(turn.assistant_author_label, modelLabel);
+          const title = assistantTitle(turn.assistant_author_label, turn.metrics?.model);
+          const identity = recordedTurnModelLabel(turn.metrics, turn.assistant_author_label);
           const segments = hasAssistantBody ? parsePersonaSegments(turn.assistant) : [];
           const turnKey = `turn:${idx}`;
           const metricsNode = (

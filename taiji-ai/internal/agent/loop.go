@@ -345,6 +345,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 		runMetrics := metrics.Finalize(answer)
 		runMetrics.Steps = 1
+		runMetrics.Provider = providerID
+		runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+		runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
 		emit(events.Event{Type: events.TypeTurnMetrics, Data: turnMetricsEventData(runMetrics)})
 		return &RunResult{Answer: answer, Steps: 1, Messages: messages, Metrics: runMetrics}, nil
 	}
@@ -759,6 +762,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), stuckAbortErr)
 			runMetrics := metrics.Finalize("")
 			runMetrics.Steps = step
+			runMetrics.Provider = providerID
+			runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+			runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
 			emit(events.Event{Type: events.TypeTurnMetrics, Data: turnMetricsEventData(runMetrics)})
 			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, stuckAbortErr
 		}
@@ -803,6 +809,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 	runMetrics := metrics.Finalize(finalAnswer)
 	runMetrics.Steps = lastStep
+	runMetrics.Provider = providerID
+	runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+	runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
 	if req.Session != nil {
 		snap := req.Session.ContextSnapshot(req.Config, providerID)
 		runMetrics.ContextTokens = snap.ContextTokens

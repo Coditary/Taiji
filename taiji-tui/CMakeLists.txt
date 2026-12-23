@@ -263,6 +263,7 @@ set(TAIJI_TUI_SOURCES
     src/sidebar_footer.cpp
     src/sidebar_divider.cpp
     src/settings_modal.cpp
+    src/search_modal.cpp
     src/settings_modal_ui.cpp
     src/settings_modal_extras.cpp
     src/settings_look_preview.cpp
@@ -330,6 +331,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_thinking_picker.cpp
         tests/components/test_settings_cycle_arrows.cpp
         tests/components/test_settings_redesign.cpp
+        tests/components/test_search_modal.cpp
         tests/components/test_settings_stt_backend.cpp
         tests/components/test_settings_call.cpp
         tests/components/test_turn_metrics_speak.cpp

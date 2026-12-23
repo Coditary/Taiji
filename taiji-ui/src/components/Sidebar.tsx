@@ -17,6 +17,7 @@ interface SidebarProps {
   onDeleteSession: (projectRoot: string, sessionId: string) => void;
   onOpenWorkspace: (path: string) => Promise<void>;
   onOpenSettings: () => void;
+  onOpenSearch?: () => void;
   onOpenProjectSettings?: (projectRoot: string) => void;
   onReorderSections?: (sections: string[]) => void;
   onReorderGroups?: (kind: 'folders' | 'projects', roots: string[]) => void;
@@ -90,6 +91,7 @@ export function Sidebar({
   onDeleteSession,
   onOpenWorkspace,
   onOpenSettings,
+  onOpenSearch,
   onOpenProjectSettings,
   onReorderSections,
   onReorderGroups,
@@ -101,6 +103,7 @@ export function Sidebar({
   onProjectMenu,
 }: SidebarProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsedSections, setCollapsedSections] = useState<Partial<Record<SectionId, boolean>>>({});
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const [workspacePath, setWorkspacePath] = useState('');
   const [workspaceErr, setWorkspaceErr] = useState<string | null>(null);
@@ -185,6 +188,10 @@ export function Sidebar({
     setCollapsed((prev) => ({ ...prev, [root]: !prev[root] }));
   };
 
+  const toggleSection = (id: SectionId) => {
+    setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const handleOpenWorkspaceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = workspacePath.trim();
@@ -201,7 +208,7 @@ export function Sidebar({
 
   const renderSessionRow = (
     projRoot: string,
-    sess: { id: string; name: string; created_at: string },
+    sess: { id: string; name: string; created_at: string; updated_at?: string },
     index: number,
   ) => {
     const isActive = sess.id === activeSession && projRoot === activeProject;
@@ -254,7 +261,7 @@ export function Sidebar({
             {sess.name || sess.id.slice(0, 8)}
           </span>
           <span className="sb-session-time">
-            {formatRelativeTime(sess.created_at)}
+            {formatRelativeTime(sess.updated_at || sess.created_at)}
           </span>
         </button>
         <button
@@ -282,10 +289,12 @@ export function Sidebar({
     if (items.length === 0 && !trailing) return null;
     const sectionKey = `section:${groupKind}`;
     const isSectionDragging = drag?.kind === 'section' && drag.id === groupKind;
+    const isSectionCollapsed = !!collapsedSections[groupKind];
     return (
       <div className="sb-section" key={groupKind} data-testid={`session.sidebar.section.${groupKind}`}>
         <div
-          className={`sb-section-title ${isSectionDragging ? 'is-dragging' : ''} ${dropClass(sectionKey)}`}
+          className={`sb-section-title ${isSectionCollapsed ? 'is-collapsed' : ''} ${isSectionDragging ? 'is-dragging' : ''} ${dropClass(sectionKey)}`}
+          onClick={() => toggleSection(groupKind)}
           draggable={!chatOnly}
           onDragStart={(e) => {
             if (chatOnly) return;
@@ -307,7 +316,17 @@ export function Sidebar({
           }}
           onDragEnd={clearDrag}
         >
-          <span>{title}</span>
+          <button
+            type="button"
+            className="sb-section-toggle"
+            aria-expanded={!isSectionCollapsed}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleSection(groupKind);
+            }}
+          >
+            <span>{title}</span>
+          </button>
           {trailing ? (
             <button
               type="button"
@@ -315,13 +334,17 @@ export function Sidebar({
               data-testid={trailing.testId}
               title={trailing.label}
               aria-label={trailing.label}
-              onClick={trailing.onClick}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCollapsedSections((prev) => ({ ...prev, [groupKind]: false }));
+                trailing.onClick();
+              }}
             >
               +
             </button>
           ) : null}
         </div>
-        {items.map((proj) => {
+        {!isSectionCollapsed && items.map((proj) => {
           const isCollapsed = !!collapsed[proj.root];
           const groupKey = `group:${groupKind}:${proj.root}`;
           const isGroupDragging =
@@ -376,6 +399,9 @@ export function Sidebar({
                   onClick={() => toggleProject(proj.root)}
                   title={proj.root}
                 >
+                  <span className="sb-hover-chevron" aria-hidden="true">
+                    {isCollapsed ? '▸' : '▾'}
+                  </span>
                   {groupKind === 'projects' ? (
                     <svg
                       className="sb-group-icon sb-project-icon"
@@ -485,11 +511,13 @@ export function Sidebar({
   const renderChatsSection = () => {
     const sectionKey = 'section:chats';
     const isSectionDragging = drag?.kind === 'section' && drag.id === 'chats';
+    const isSectionCollapsed = !!collapsedSections.chats;
     const emptyKey = `empty:${userRoot}`;
     return (
       <div className="sb-section" key="chats" data-testid="session.sidebar.section.chats">
         <div
-          className={`sb-section-title ${isSectionDragging ? 'is-dragging' : ''} ${dropClass(sectionKey)}`}
+          className={`sb-section-title ${isSectionCollapsed ? 'is-collapsed' : ''} ${isSectionDragging ? 'is-dragging' : ''} ${dropClass(sectionKey)}`}
+          onClick={() => toggleSection('chats')}
           draggable={!chatOnly}
           onDragStart={(e) => {
             if (chatOnly) return;
@@ -523,14 +551,26 @@ export function Sidebar({
           }}
           onDragEnd={clearDrag}
         >
-          <span>CHATS</span>
+          <button
+            type="button"
+            className="sb-section-toggle"
+            aria-expanded={!isSectionCollapsed}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleSection('chats');
+            }}
+          >
+            <span>CHATS</span>
+          </button>
           <button
             type="button"
             className="sb-icon-btn sb-hover-plus"
             data-testid="session.sidebar.new-chat"
             title="New chat"
             aria-label="New chat"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
+              setCollapsedSections((prev) => ({ ...prev, chats: false }));
               onNewSession(userRoot);
               onClose();
             }}
@@ -538,6 +578,7 @@ export function Sidebar({
             +
           </button>
         </div>
+        {!isSectionCollapsed && (
         <div className="sb-sessions">
           {userSessions.length === 0 ? (
             <div
@@ -560,6 +601,7 @@ export function Sidebar({
             userSessions.map((sess, idx) => renderSessionRow(userRoot, sess, idx))
           )}
         </div>
+        )}
       </div>
     );
   };
@@ -629,6 +671,46 @@ export function Sidebar({
         )}
 
         <div className="sb-scroll">
+          <div className="sb-primary-action">
+            <button
+              type="button"
+              className="sb-primary-new-chat"
+              data-testid="session.sidebar.primary-new-chat"
+              onClick={() => {
+                onNewSession(userRoot);
+                onClose();
+              }}
+            >
+              + New Chat
+            </button>
+            <button
+              type="button"
+              className="sb-primary-search"
+              data-testid="session.sidebar.search"
+              onClick={() => {
+                onOpenSearch?.();
+                onClose();
+              }}
+            >
+              <span className="sb-primary-search-left">
+                <svg
+                  className="sb-group-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="7" cy="7" r="4.5" />
+                  <path d="M10.5 10.5 14 14" />
+                </svg>
+                <span>Search</span>
+              </span>
+              <kbd className="search-kbd">Ctrl+F</kbd>
+            </button>
+          </div>
           {chatOnly ? (
             renderChatsSection()
           ) : (

@@ -17,6 +17,7 @@ class SessionSidebar : public tuinator::Widget {
         std::string session_id;
         std::string name;
         std::string created_at;
+        std::string updated_at;
         bool active = false;
     };
 
@@ -49,6 +50,9 @@ class SessionSidebar : public tuinator::Widget {
     void set_move_session_handler(MoveSessionHandler handler) {
         on_move_session_ = std::move(handler);
     }
+    void set_open_search_handler(std::function<void()> handler) {
+        on_open_search_ = std::move(handler);
+    }
 
     void refresh(uint64_t taiji_handle);
     /// Load sidebar rows from the same JSON shape as `taiji_projects_list` (for tests and fixtures).
@@ -74,7 +78,15 @@ class SessionSidebar : public tuinator::Widget {
 
   private:
     struct Row {
-        enum class Kind { SectionHeader, ProjectHeader, Session, EmptyHint } kind = Kind::Session;
+        enum class Kind {
+            PrimaryNewChat,
+            PrimarySearch,
+            Spacer,
+            SectionHeader,
+            ProjectHeader,
+            Session,
+            EmptyHint
+        } kind = Kind::Session;
         std::string section_key;
         std::string project_root;
         std::string session_id;
@@ -86,6 +98,8 @@ class SessionSidebar : public tuinator::Widget {
     };
 
     void rebuild_rows();
+    bool is_section_collapsed(const std::string& section_key) const;
+    void toggle_section_collapsed(const std::string& section_key);
     bool is_project_collapsed(const std::string& project_root) const;
     void toggle_project_collapsed(const std::string& project_root);
     std::string format_relative_time(const std::string& iso_time) const;
@@ -115,6 +129,7 @@ class SessionSidebar : public tuinator::Widget {
     ReorderSectionsHandler on_reorder_sections_;
     ReorderGroupsHandler on_reorder_groups_;
     MoveSessionHandler on_move_session_;
+    std::function<void()> on_open_search_;
     std::vector<std::string> section_order_{"chats", "folders", "projects"};
     std::vector<ProjectGroup> folders_;
     std::vector<ProjectGroup> projects_;
@@ -123,6 +138,7 @@ class SessionSidebar : public tuinator::Widget {
     std::string current_session_;
     std::string draft_title_;
     std::vector<Row> rows_;
+    std::unordered_set<std::string> collapsed_sections_;
     std::unordered_set<std::string> collapsed_projects_;
     int width_hint_ = 26;
     int scroll_offset_ = 0;

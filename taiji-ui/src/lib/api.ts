@@ -3,6 +3,7 @@ import type {
   ApplyWebSettingsRequest,
   AuthMeResponse,
   ContextPanelSnapshot,
+  GlobalSearchResponse,
   GroupRecord,
   GroupsListResponse,
   HealthResponse,
@@ -448,4 +449,12 @@ export const api = {
     request<ProviderModelsResponse>(
       `/api/v1/providers/${encodeURIComponent(providerId)}/models`,
     ),
+
+  search: (query: string, currentSession = '', limit = 40) => {
+    const params = new URLSearchParams();
+    params.set('q', query);
+    if (currentSession) params.set('current_session', currentSession);
+    if (limit > 0) params.set('limit', String(limit));
+    return request<GlobalSearchResponse>(`/api/v1/search?${params.toString()}`);
+  },
 };

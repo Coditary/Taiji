@@ -9,27 +9,45 @@ targets:
   web: taiji-ui/src/components/Sidebar.tsx
 
 vertical_slots:
+  - id: primary_action
+    test_id: session.sidebar.primary-new-chat
+    label: "+ New Chat"
+    action: create_user_chat
+
+  - id: search_action
+    test_id: session.sidebar.search
+    label: "Search"
+    shortcut_hint: "Ctrl+F"
+    action: open_search_modal
+
   - id: scrollable_list
     flex: 1
     scrollable: true
     keys: ["ArrowUp", "ArrowDown", "k", "j"]
+    section_spacing: 1_blank_line_with_inline_rule
     sections:
       - id: user_chats
+        test_id: session.sidebar.section.chats
         title: "CHATS"
+        collapsible: true
         visible_when: "role == 'admin' || role == 'user'"
         trailing_action:
           test_id: session.sidebar.new-chat
           glyph: "+"
           action: create_user_chat
       - id: folders
+        test_id: session.sidebar.section.folders
         title: "FOLDERS"
+        collapsible: true
         visible_when: "role == 'admin'"
         trailing_action:
           test_id: session.sidebar.add-folder
           glyph: "+"
           action: open_workspace_folder
       - id: projects
+        test_id: session.sidebar.section.projects
         title: "PROJECTS"
+        collapsible: true
         visible_when: "role == 'admin'"
         trailing_action: null
 
@@ -79,3 +97,5 @@ invariants:
   - "Hover background must span the entire session row uniformly across name and timestamp."
   - "Clicking or activating a chat must never reorder folders, projects, or sections; newly added folders/projects appear at the top once and keep their position thereafter."
   - "Sections (chats, folders, projects), folder/project groups, and chats (within and across groups) support persistent drag-and-drop reordering."
+  - "Collapse chevron and trailing '+' action on groups appear only on hover (or focus-within on Web); section headers show no leading rule, spaces, or chevron."
+  - "Sections (chats, folders, projects) are collapsible by clicking the section header outside its trailing '+' button."

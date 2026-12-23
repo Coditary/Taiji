@@ -19,6 +19,7 @@ type State struct {
 	Name       string             `json:"name,omitempty"`
 	NameManual bool               `json:"name_manual,omitempty"`
 	CreatedAt  time.Time          `json:"created_at"`
+	UpdatedAt  time.Time          `json:"updated_at,omitempty"`
 	Provider   string             `json:"provider"`
 	Goal       string             `json:"goal"`
 	Messages   []provider.Message `json:"messages"`

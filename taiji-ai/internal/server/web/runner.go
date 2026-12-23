@@ -149,6 +149,9 @@ func (r *Runner) StartChatForOwnerWithPolicy(ctx context.Context, ownerKey, proj
 				ContextTokens:        m.ContextTokens,
 				ContextWindow:        m.ContextWindow,
 				ContextUsedPct:       m.ContextUsedPct,
+				Provider:             m.Provider,
+				Model:                m.Model,
+				ThinkingLevel:        m.ThinkingLevel,
 			}
 		}
 		if saveErr := sess.Save(); saveErr != nil && runErr == nil {

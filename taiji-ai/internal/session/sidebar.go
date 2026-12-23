@@ -31,6 +31,9 @@ type TurnMetrics struct {
 	ContextTokens        int     `json:"context_tokens,omitempty"`
 	ContextWindow        int     `json:"context_window,omitempty"`
 	ContextUsedPct       float64 `json:"context_used_pct,omitempty"`
+	Provider             string  `json:"provider,omitempty"`
+	Model                string  `json:"model,omitempty"`
+	ThinkingLevel        string  `json:"thinking_level,omitempty"`
 }
 
 // ChatTurn is a user/assistant pair for TUI history replay.
@@ -209,6 +212,7 @@ func listSessionsForRootWithKey(root, orderKey string) ([]config.SessionEntry, e
 			ID:        summary.ID,
 			Name:      displaySessionName(summary),
 			CreatedAt: summary.CreatedAt,
+			UpdatedAt: summary.UpdatedAt,
 			Messages:  summary.Messages,
 		})
 	}

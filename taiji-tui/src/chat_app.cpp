@@ -7,6 +7,7 @@
 #include "session_sidebar.hpp"
 #include "model_display.hpp"
 #include "settings_modal.hpp"
+#include "search_modal.hpp"
 #include "composer_image_modal.hpp"
 #include "new_project_modal.hpp"
 #include "agent_transcript_view.hpp"
@@ -60,6 +61,7 @@ class AppShell : public tuinator::Widget {
     explicit AppShell(tuinator::Theme theme) {
         context_menu_ = std::make_unique<SessionContextMenu>(theme);
         settings_modal_ = std::make_unique<SettingsModal>(theme);
+        search_modal_ = std::make_unique<SearchModal>(theme);
         image_modal_ = std::make_unique<ComposerImageModal>(theme);
         new_project_modal_ = std::make_unique<NewProjectModal>(theme);
         agent_transcript_owned_ = std::make_unique<AgentTranscriptView>(theme);
@@ -68,6 +70,7 @@ class AppShell : public tuinator::Widget {
 
     SessionContextMenu* context_menu() { return context_menu_.get(); }
     SettingsModal* settings_modal() { return settings_modal_.get(); }
+    SearchModal* search_modal() { return search_modal_.get(); }
     ComposerImageModal* image_modal() { return image_modal_.get(); }
     NewProjectModal* new_project_modal() { return new_project_modal_.get(); }
     AgentTranscriptView* agent_transcript() { return agent_transcript_; }
@@ -105,6 +108,9 @@ class AppShell : public tuinator::Widget {
         if (settings_modal_ != nullptr) {
             settings_modal_->layout(bounds_);
         }
+        if (search_modal_ != nullptr) {
+            search_modal_->layout(bounds_);
+        }
         if (image_modal_ != nullptr) {
             image_modal_->layout(bounds_);
         }
@@ -123,6 +129,9 @@ class AppShell : public tuinator::Widget {
         }
         if (settings_modal_ != nullptr) {
             settings_modal_->set_on_dirty(on_dirty_);
+        }
+        if (search_modal_ != nullptr) {
+            search_modal_->set_on_dirty(on_dirty_);
         }
         if (image_modal_ != nullptr) {
             image_modal_->set_on_dirty(on_dirty_);
@@ -154,6 +163,11 @@ class AppShell : public tuinator::Widget {
                 return hit;
             }
         }
+        if (search_modal_ != nullptr && search_modal_->is_open()) {
+            if (tuinator::Widget* hit = search_modal_->hit_test(point)) {
+                return hit;
+            }
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             if (tuinator::Widget* hit = settings_modal_->hit_test(point)) {
                 return hit;
@@ -180,6 +194,9 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return true;
         }
+        if (search_modal_ != nullptr && search_modal_->is_open()) {
+            return true;
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             return true;
         }
@@ -196,6 +213,13 @@ class AppShell : public tuinator::Widget {
                                                exclude_abs.height};
             ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
             settings_modal_->paint(ctx);
+        }
+        if (search_modal_ != nullptr && search_modal_->is_open()) {
+            const tuinator::Rect exclude_abs = search_modal_->panel_bounds();
+            const tuinator::Rect exclude_local{exclude_abs.x - bounds_.x, exclude_abs.y - bounds_.y, exclude_abs.width,
+                                               exclude_abs.height};
+            ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
+            search_modal_->paint(ctx);
         }
         if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
             agent_transcript_->paint(ctx);
@@ -229,6 +253,12 @@ class AppShell : public tuinator::Widget {
         }
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             if (image_modal_->handle_event(event)) {
+                mark_dirty();
+                return true;
+            }
+        }
+        if (search_modal_ != nullptr && search_modal_->is_open()) {
+            if (search_modal_->handle_event(event)) {
                 mark_dirty();
                 return true;
             }
@@ -271,6 +301,9 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             return image_modal_->hit_test_focusable(point);
         }
+        if (search_modal_ != nullptr && search_modal_->is_open()) {
+            return search_modal_->hit_test_focusable(point);
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             return settings_modal_->hit_test_focusable(point);
         }
@@ -288,6 +321,7 @@ class AppShell : public tuinator::Widget {
   private:
     std::unique_ptr<SessionContextMenu> context_menu_;
     std::unique_ptr<SettingsModal> settings_modal_;
+    std::unique_ptr<SearchModal> search_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
     std::unique_ptr<NewProjectModal> new_project_modal_;
     AgentTranscriptView* agent_transcript_ = nullptr;
@@ -977,6 +1011,16 @@ void ChatApp::set_root() {
     shell->set_test_id(taiji::ui::test_id::kAppShell);
     session_context_menu_ = shell->context_menu();
     settings_modal_ = shell->settings_modal();
+    search_modal_ = shell->search_modal();
+    if (search_modal_ != nullptr) {
+        search_modal_->set_handle(taiji_handle_);
+        search_modal_->set_on_select([this](const std::string& project_root, const std::string& session_id) {
+            switch_to_session(project_root, session_id);
+        });
+        search_modal_->set_on_close([this]() {
+            app_.repaint_all();
+        });
+    }
     image_preview_modal_ = shell->image_modal();
     new_project_modal_ = shell->new_project_modal();
     agent_transcript_ = shell->agent_transcript();
@@ -1286,10 +1330,20 @@ void ChatApp::set_root() {
             return false;
         }
         const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
+        const bool search_open = search_modal_ != nullptr && search_modal_->is_open();
         const bool transcript_open = agent_transcript_ != nullptr && agent_transcript_->is_open();
         const bool new_project_open = new_project_modal_ != nullptr && new_project_modal_->is_open();
-        if (settings_open || transcript_open || new_project_open) {
+        if (settings_open || search_open || transcript_open || new_project_open) {
             return false;
+        }
+        if (ui_key_ctrl_char(*key, 'f')) {
+            open_search_modal();
+            return true;
+        }
+        if (ui_key_plain_char(*key, '/') &&
+            (focus_pane_ != UiFocusPane::Prompt || (vim_modal_enabled_ && input_mode_ == UiInputMode::Normal))) {
+            open_search_modal();
+            return true;
         }
         if (ui_key_ctrl_char(*key, 's')) {
             toggle_settings_modal();
@@ -1535,6 +1589,7 @@ void ChatApp::set_root() {
         out += "]";
         return out;
     };
+    session_nav->set_open_search_handler([this]() { open_search_modal(); });
     session_nav->set_reorder_sections_handler([this, encode_json_string_array](const std::vector<std::string>& sections) {
         if (taiji_handle_ == 0) {
             return;
@@ -2126,14 +2181,6 @@ std::string ChatApp::assistant_author_label_for_turn(const ChatTurn& turn) const
 void ChatApp::note_chat_model_label(const std::string& next) {
     if (next == chat_model_label_) {
         return;
-    }
-    if (!chat_model_label_.empty()) {
-        const std::string previous = assistant_author_label();
-        std::lock_guard<std::mutex> lock(state_mu_);
-        for (ChatTurn& turn : turns_) {
-            const bool finished = turn.status == TurnStatus::Done || turn.status == TurnStatus::Cancelled;
-            keep_finished_turn_author(turn.assistant_author_label, finished, previous);
-        }
     }
     chat_model_label_ = next;
 }
@@ -2967,6 +3014,17 @@ void ChatApp::run_job(std::size_t turn_index, const std::string& goal) {
             if (turns_[turn_index].assistant_author_label.empty()) {
                 turns_[turn_index].assistant_author_label = assistant_author_label();
             }
+            if (taiji_handle_ != 0) {
+                if (char* m = taiji_model_name(taiji_handle_)) {
+                    turns_[turn_index].metrics.model = m;
+                    std::free(m);
+                }
+                if (char* p = taiji_provider_label(taiji_handle_)) {
+                    turns_[turn_index].metrics.provider = p;
+                    std::free(p);
+                }
+            }
+            turns_[turn_index].metrics.thinking_level = chat_thinking_mode_;
             running_turn = turns_[turn_index];
         }
     }
@@ -3335,6 +3393,15 @@ void ChatApp::refresh_mcp_sidebar() {
 
 void ChatApp::open_settings_modal() {
     open_settings_surface(SettingsModal::Surface::Personal);
+}
+
+void ChatApp::open_search_modal() {
+    if (search_modal_ == nullptr || taiji_handle_ == 0) {
+        return;
+    }
+    search_modal_->set_handle(taiji_handle_);
+    search_modal_->open();
+    app_.repaint_all();
 }
 
 void ChatApp::open_settings_surface(SettingsModal::Surface surface) {
@@ -4426,7 +4493,7 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         std::string agent_label;
         std::string model_label;
         if (turn.status == TurnStatus::Done && !note.empty()) {
-            const std::string raw_author = assistant_author_label_for_turn(turn);
+            const std::string& raw_author = turn.assistant_author_label;
             const std::size_t lp = raw_author.find(" (");
             const std::size_t rp = raw_author.rfind(')');
             if (lp != std::string::npos && rp != std::string::npos && rp > lp + 2) {
@@ -4434,7 +4501,18 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
                 model_label = raw_author.substr(lp + 2, rp - (lp + 2));
             } else {
                 agent_label = !raw_author.empty() ? raw_author : (!template_display_name_.empty() ? template_display_name_ : "Taiji");
-                model_label = chat_model_label_;
+                // Never fall back to the currently selected live model on a finished turn.
+                model_label.clear();
+            }
+            if (!turn.metrics.model.empty()) {
+                model_label = turn.metrics.model;
+            } else if (!turn.metrics.provider.empty()) {
+                model_label = turn.metrics.provider;
+            }
+            if (!turn.metrics.thinking_level.empty() && turn.metrics.thinking_level != "off") {
+                model_label = model_label.empty()
+                                  ? turn.metrics.thinking_level
+                                  : (model_label + " · " + turn.metrics.thinking_level);
             }
             // Strip leading nerd-font icon glyph if present so agent name reads cleanly in metrics.
             const std::string icon_prefix = std::string(kNfModel) + " ";
@@ -5060,9 +5138,15 @@ void ChatApp::reload_turns_from_backend() {
         const std::string metrics_json = json_extract_value(object, "metrics");
         if (!metrics_json.empty()) {
             const int64_t total_ms = json_extract_int(metrics_json, "total_duration_ms", 0);
-            if (total_ms > 0) {
-                turn.metrics.valid = true;
+            const std::string m_provider = json_extract_string(metrics_json, "provider");
+            const std::string m_model = json_extract_string(metrics_json, "model");
+            const std::string m_thinking = json_extract_string(metrics_json, "thinking_level");
+            if (total_ms > 0 || !m_provider.empty() || !m_model.empty() || !m_thinking.empty()) {
+                turn.metrics.valid = total_ms > 0;
                 turn.metrics.total_duration_ms = total_ms;
+                turn.metrics.provider = m_provider;
+                turn.metrics.model = m_model;
+                turn.metrics.thinking_level = m_thinking;
                 turn.metrics.wait_duration_ms = json_extract_int(metrics_json, "wait_duration_ms", 0);
                 turn.metrics.thinking_duration_ms = json_extract_int(metrics_json, "thinking_duration_ms", 0);
                 turn.metrics.generation_duration_ms =
@@ -5729,7 +5813,13 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
                 turn.versions.push_back(combined_assistant_text(turn.assistant_preamble, turn.assistant));
                 turn.active_version = turn.versions.size() - 1;
                 turn.status = TurnStatus::Done;
+                const std::string prev_provider = turn.metrics.provider;
+                const std::string prev_model = turn.metrics.model;
+                const std::string prev_thinking = turn.metrics.thinking_level;
                 turn.metrics = {};
+                turn.metrics.provider = prev_provider;
+                turn.metrics.model = prev_model;
+                turn.metrics.thinking_level = prev_thinking;
                 if (taiji_handle_ != 0) {
                     taiji_turn_metrics_t raw{};
                     if (taiji_last_turn_metrics(taiji_handle_, &raw) != 0) {

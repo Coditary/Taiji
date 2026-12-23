@@ -27,6 +27,7 @@ export interface SessionEntry {
   id: string;
   name: string;
   created_at: string;
+  updated_at?: string;
   messages: number;
 }
 
@@ -44,6 +45,27 @@ export interface ProjectsSidebar {
   folders: ProjectSessions[];
   projects: ProjectSessions[];
   chats?: SessionEntry[];
+}
+
+export interface GlobalSearchHit {
+  project_root: string;
+  group_name: string;
+  domain: 'chats' | 'folders' | 'projects';
+  session_id: string;
+  session_name: string;
+  provider?: string;
+  model?: string;
+  role?: string;
+  snippet?: string;
+  match_kind: 'recent' | 'title' | 'group' | 'content';
+  updated_at?: string;
+  active?: boolean;
+  score: number;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  hits: GlobalSearchHit[];
 }
 
 // --- Events (internal/events/events.go) ---
@@ -106,6 +128,9 @@ export interface TurnMetrics {
   context_tokens?: number;
   context_window?: number;
   context_used_pct?: number;
+  provider?: string;
+  model?: string;
+  thinking_level?: string;
 }
 
 export interface ChatTurn {

@@ -126,6 +126,7 @@ std::vector<std::string> json_split_objects(const std::string& array_json) {
 }
 
 constexpr const char* kProjectNewGlyph = u8"󰐕";
+constexpr int kSidebarPadX = 2;
 
 std::string normalize_draft_title(const std::string& raw) {
     std::string out;
@@ -258,6 +259,7 @@ void SessionSidebar::parse_project_groups(const std::string& json, const std::st
             item.session_id = json_extract_string(session_json, "id");
             item.name = json_extract_string(session_json, "name");
             item.created_at = json_extract_string(session_json, "created_at");
+            item.updated_at = json_extract_string(session_json, "updated_at");
             item.active = !current_session.empty() && item.session_id == current_session;
             if (item.name.empty()) {
                 const std::string fallback = ui_shell("sidebar.new_session");
@@ -308,6 +310,7 @@ void SessionSidebar::parse_chats(const std::string& json, std::vector<SessionIte
         item.session_id = json_extract_string(session_json, "id");
         item.name = json_extract_string(session_json, "name");
         item.created_at = json_extract_string(session_json, "created_at");
+        item.updated_at = json_extract_string(session_json, "updated_at");
         item.active = !current_session.empty() && item.session_id == current_session;
         if (item.name.empty()) {
             const std::string fallback = ui_shell("sidebar.new_session");
@@ -481,6 +484,23 @@ void SessionSidebar::expand_project(const std::string& project_root) {
     mark_dirty();
 }
 
+bool SessionSidebar::is_section_collapsed(const std::string& section_key) const {
+    return collapsed_sections_.find(section_key) != collapsed_sections_.end();
+}
+
+void SessionSidebar::toggle_section_collapsed(const std::string& section_key) {
+    if (section_key.empty()) {
+        return;
+    }
+    if (is_section_collapsed(section_key)) {
+        collapsed_sections_.erase(section_key);
+    } else {
+        collapsed_sections_.insert(section_key);
+    }
+    rebuild_rows();
+    mark_dirty();
+}
+
 bool SessionSidebar::is_project_collapsed(const std::string& project_root) const {
     return collapsed_projects_.find(project_root) != collapsed_projects_.end();
 }
@@ -500,6 +520,19 @@ void SessionSidebar::toggle_project_collapsed(const std::string& project_root) {
 
 void SessionSidebar::rebuild_rows() {
     rows_.clear();
+
+    const std::string new_chat_label = ui_shell("sidebar.new_chat");
+    rows_.push_back(Row{
+        .kind = Row::Kind::PrimaryNewChat,
+        .project_root = kUserChatsAlias,
+        .label = new_chat_label.empty() ? "New Chat" : new_chat_label,
+    });
+    const std::string search_label = ui_shell("sidebar.search");
+    rows_.push_back(Row{
+        .kind = Row::Kind::PrimarySearch,
+        .label = search_label.empty() ? "Search" : search_label,
+    });
+    rows_.push_back(Row{.kind = Row::Kind::Spacer});
 
     bool current_session_listed = false;
     if (!current_session_.empty()) {
@@ -535,6 +568,9 @@ void SessionSidebar::rebuild_rows() {
         section.label = title;
         section.section_add = section_add;
         rows_.push_back(std::move(section));
+        if (is_section_collapsed(section_key)) {
+            return;
+        }
 
         for (const ProjectGroup& project : groups) {
             rows_.push_back(Row{.kind = Row::Kind::ProjectHeader,
@@ -566,7 +602,7 @@ void SessionSidebar::rebuild_rows() {
                     .project_root = project.root,
                     .session_id = session.session_id,
                     .label = std::move(label),
-                    .suffix = format_relative_time(session.created_at),
+                    .suffix = format_relative_time(session.updated_at.empty() ? session.created_at : session.updated_at),
                     .active = session.active,
                 });
             }
@@ -587,6 +623,9 @@ void SessionSidebar::rebuild_rows() {
         section.label = chats_title.empty() ? "CHATS" : chats_title;
         section.section_add = true;
         rows_.push_back(std::move(section));
+        if (is_section_collapsed("chats")) {
+            return;
+        }
 
         const bool insert_draft_row =
             !current_session_listed && !current_session_.empty() && current_project_ == kUserChatsAlias;
@@ -610,7 +649,7 @@ void SessionSidebar::rebuild_rows() {
                 .project_root = kUserChatsAlias,
                 .session_id = session.session_id,
                 .label = std::move(label),
-                .suffix = format_relative_time(session.created_at),
+                .suffix = format_relative_time(session.updated_at.empty() ? session.created_at : session.updated_at),
                 .active = session.active,
             });
         }
@@ -622,7 +661,11 @@ void SessionSidebar::rebuild_rows() {
         }
     };
 
-    for (const std::string& key : section_order_) {
+    for (std::size_t sec_i = 0; sec_i < section_order_.size(); ++sec_i) {
+        if (sec_i > 0) {
+            rows_.push_back(Row{.kind = Row::Kind::Spacer});
+        }
+        const std::string& key = section_order_[sec_i];
         if (key == "chats") {
             append_chats_section();
         } else if (key == "folders") {
@@ -724,7 +767,7 @@ void SessionSidebar::sync_hit_regions() {
     if (on_settings_) {
         auto settings = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::kSessionSidebarSettings);
         const int fy = footer_y();
-        settings->layout({kUiPadX, fy, std::max(1, bounds_.width - kUiPadX * 2), 1});
+        settings->layout({kSidebarPadX, fy, std::max(1, bounds_.width - kSidebarPadX * 2), 1});
         hit_regions_.push_back(std::move(settings));
     }
 
@@ -737,6 +780,22 @@ void SessionSidebar::sync_hit_regions() {
         }
         const Row& row = rows_[static_cast<std::size_t>(row_index)];
         const int paint_y = y + 1;
+
+        if (row.kind == Row::Kind::PrimaryNewChat) {
+            auto btn = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::kSessionSidebarPrimaryNewChat);
+            btn->layout({kSidebarPadX, paint_y, std::max(1, bounds_.width - kSidebarPadX * 2), 1});
+            hit_regions_.push_back(std::move(btn));
+            continue;
+        }
+        if (row.kind == Row::Kind::PrimarySearch) {
+            auto btn = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::kSessionSidebarSearch);
+            btn->layout({kSidebarPadX, paint_y, std::max(1, bounds_.width - kSidebarPadX * 2), 1});
+            hit_regions_.push_back(std::move(btn));
+            continue;
+        }
+        if (row.kind == Row::Kind::Spacer) {
+            continue;
+        }
 
         if (row.kind == Row::Kind::Session && !row.session_id.empty()) {
             auto region = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::session_row(row.session_id));
@@ -754,11 +813,14 @@ void SessionSidebar::sync_hit_regions() {
             hit_regions_.push_back(std::move(btn));
             continue;
         }
-        if (row.kind == Row::Kind::SectionHeader && row.section_add) {
-            const int btn_w = tuinator::text_display_width(kProjectNewGlyph) + 1;
-            const char* btn_id = row.section_key == "chats" ? taiji::ui::test_id::kSessionSidebarNewChat
-                                                             : taiji::ui::test_id::kSessionSidebarAddFolder;
-            if (row.section_key == "chats" || row.section_key == "folders") {
+        if (row.kind == Row::Kind::SectionHeader) {
+            auto header = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::section_header(row.section_key));
+            header->layout({0, paint_y, bounds_.width, 1});
+            hit_regions_.push_back(std::move(header));
+            if (row.section_add && (row.section_key == "chats" || row.section_key == "folders")) {
+                const int btn_w = tuinator::text_display_width(kProjectNewGlyph) + 1;
+                const char* btn_id = row.section_key == "chats" ? taiji::ui::test_id::kSessionSidebarNewChat
+                                                                 : taiji::ui::test_id::kSessionSidebarAddFolder;
                 auto btn = std::make_unique<SidebarHitRegion>(btn_id);
                 btn->layout({trailing_action_button_x(), paint_y, btn_w, 1});
                 hit_regions_.push_back(std::move(btn));
@@ -793,7 +855,7 @@ int SessionSidebar::row_at_y(int local_y) const {
 }
 
 int SessionSidebar::trailing_action_button_x() const {
-    return std::max(kUiPadX, bounds_.width - kUiPadX - tuinator::text_display_width(kProjectNewGlyph));
+    return std::max(kSidebarPadX, bounds_.width - kSidebarPadX - tuinator::text_display_width(kProjectNewGlyph));
 }
 
 std::string SessionSidebar::settings_label() const {
@@ -805,7 +867,7 @@ bool SessionSidebar::is_settings_click(int local_x, int local_y) const {
     if (!on_settings_ || local_y != footer_y()) {
         return false;
     }
-    const int pad = kUiPadX;
+    const int pad = kSidebarPadX;
     const int settings_w = tuinator::text_display_width(settings_label());
     return local_x >= pad && local_x < pad + settings_w;
 }
@@ -833,7 +895,7 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
     paint_bounds_background(ctx, ui_sidebar_panel_style());
     ui_paint_vim_focus_accent(ctx, UiFocusPane::Projects, bounds_.height);
 
-    const int pad = kUiPadX;
+    const int pad = kSidebarPadX;
 
     const int content_height = std::max(0, bounds_.height - 2);
     const int visible_rows = std::min(content_height, static_cast<int>(rows_.size()) - scroll_offset_);
@@ -844,6 +906,109 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             break;
         }
         const Row& row = rows_[static_cast<std::size_t>(row_index)];
+
+        if (row.kind == Row::Kind::Spacer) {
+            ctx.canvas.fill_rect({0, paint_y, bounds_.width, 1}, ' ', ui_sidebar_panel_style());
+            continue;
+        }
+
+        if (row.kind == Row::Kind::PrimaryNewChat) {
+            ctx.canvas.fill_rect({0, paint_y, bounds_.width, 1}, ' ', ui_sidebar_panel_style());
+            const int pill_w = std::max(1, bounds_.width - pad * 2);
+            const bool hovered = row_index == hovered_row_;
+            const tuinator::Rgb pill_bg = hovered ? ui_list_active_bg() : ui_badge_bg();
+            tuinator::Style pill_fill = ui_sidebar_panel_style();
+            pill_fill.background_rgb = pill_bg;
+            ctx.canvas.fill_rect({pad, paint_y, pill_w, 1}, ' ', pill_fill);
+
+            const std::string btn_label = "+ " + row.label;
+            const int text_w = tuinator::text_display_width(btn_label);
+            const int text_x = pad + std::max(0, (pill_w - text_w) / 2);
+            tuinator::Style btn_style = ui_accent_on_sidebar();
+            btn_style.bold = true;
+            btn_style.background_rgb = pill_bg;
+            ctx.canvas.draw_text({text_x, paint_y}, truncate_label(btn_label, pill_w),
+                                 ui_resolve_panel_text(btn_style, pill_bg));
+            continue;
+        }
+
+        if (row.kind == Row::Kind::PrimarySearch) {
+            ctx.canvas.fill_rect({0, paint_y, bounds_.width, 1}, ' ', ui_sidebar_panel_style());
+            const int pill_w = std::max(1, bounds_.width - pad * 2);
+            const bool hovered = row_index == hovered_row_;
+            const tuinator::Rgb pill_bg = hovered ? ui_badge_bg() : ui_sidebar_bg();
+            tuinator::Style pill_fill = ui_sidebar_panel_style();
+            pill_fill.background_rgb = pill_bg;
+            ctx.canvas.fill_rect({pad, paint_y, pill_w, 1}, ' ', pill_fill);
+
+            tuinator::Style lbl_style = hovered ? theme_.label : ui_secondary_style(theme_);
+            lbl_style.background_rgb = pill_bg;
+            const std::string text = truncate_label(row.label, pill_w);
+            ctx.canvas.draw_text({pad + 1, paint_y}, text, ui_resolve_panel_text(lbl_style, pill_bg));
+
+            const std::string hint = "Ctrl+F";
+            const int hw = tuinator::text_display_width(hint);
+            if (pill_w > tuinator::text_display_width(text) + hw + 3) {
+                tuinator::Style hint_style = ui_secondary_style(theme_);
+                hint_style.dim = true;
+                hint_style.background_rgb = pill_bg;
+                ctx.canvas.draw_text({pad + pill_w - hw - 1, paint_y}, hint,
+                                     ui_resolve_panel_text(hint_style, pill_bg));
+            }
+            continue;
+        }
+
+        if (row.kind == Row::Kind::SectionHeader) {
+            tuinator::Style row_fill = ui_sidebar_panel_style();
+            tuinator::Style heading_style = theme_.label;
+            heading_style.bold = true;
+            heading_style.foreground_rgb = ui_section_heading();
+            heading_style.background_rgb = ui_sidebar_bg();
+            if (drag_active_ && row_index == drag_source_row_) {
+                heading_style.dim = true;
+            }
+            if (drag_active_ && row_index == drag_target_row_) {
+                heading_style.background_rgb = ui_badge_bg();
+                row_fill.background_rgb = ui_badge_bg();
+                heading_style.underline = true;
+            }
+            ctx.canvas.fill_rect({0, paint_y, bounds_.width, 1}, ' ', row_fill);
+
+            const bool show_plus = row.section_add && row_index == hovered_row_;
+            const int plus_w = show_plus ? tuinator::text_display_width(kProjectNewGlyph) + 1 : 0;
+            const int right_edge = bounds_.width - pad - plus_w;
+
+            tuinator::Style rule_style = ui_secondary_style(theme_);
+            rule_style.background_rgb = row_fill.background_rgb.value_or(ui_sidebar_bg());
+            rule_style.dim = true;
+            const std::string dash = u8"─";
+            const int dash_w = std::max(1, tuinator::text_display_width(dash));
+
+            const int title_x = pad;
+            const int max_title = std::max(1, right_edge - title_x);
+            const std::string title = truncate_label(row.label, max_title);
+            ctx.canvas.draw_text({title_x, paint_y}, title, ui_resolve_sidebar_text(ctx, *this, heading_style));
+
+            int trail_x = title_x + tuinator::text_display_width(title) + 1;
+            if (trail_x < right_edge) {
+                std::string trail;
+                while (trail_x + tuinator::text_display_width(trail) + dash_w <= right_edge) {
+                    trail += dash;
+                }
+                if (!trail.empty()) {
+                    ctx.canvas.draw_text({trail_x, paint_y}, trail,
+                                         ui_resolve_sidebar_text(ctx, *this, rule_style));
+                }
+            }
+            if (show_plus) {
+                tuinator::Style plus_style = ui_accent_on_sidebar();
+                plus_style.bold = true;
+                plus_style.background_rgb = row_fill.background_rgb.value_or(ui_sidebar_bg());
+                ctx.canvas.draw_text({trailing_action_button_x(), paint_y}, kProjectNewGlyph,
+                                     ui_resolve_sidebar_text(ctx, *this, plus_style));
+            }
+            continue;
+        }
 
         bool session_generating = false;
         int session_complete_ms = 0;
@@ -904,7 +1069,12 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             const char* icon = row.is_project
                                    ? kNfProject
                                    : (is_project_collapsed(row.project_root) ? kNfFolder : kNfFolderOpen);
-            text = std::string(icon) + " " + row.label;
+            if (row_index == hovered_row_) {
+                const char* chevron = is_project_collapsed(row.project_root) ? "▸" : "▾";
+                text = std::string(chevron) + " " + std::string(icon) + " " + row.label;
+            } else {
+                text = std::string(icon) + " " + row.label;
+            }
         } else if (row.kind == Row::Kind::EmptyHint) {
             style.dim = true;
             style.foreground_rgb = ui_secondary_text();
@@ -1280,8 +1450,28 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
             }
             const Row& row = rows_[static_cast<std::size_t>(row_index)];
 
+            if (row.kind == Row::Kind::PrimaryNewChat) {
+                if (on_new_) {
+                    on_new_(kUserChatsAlias);
+                }
+                return true;
+            }
+            if (row.kind == Row::Kind::PrimarySearch) {
+                if (on_open_search_) {
+                    on_open_search_();
+                }
+                return true;
+            }
+            if (row.kind == Row::Kind::Spacer) {
+                return true;
+            }
             if (row.kind == Row::Kind::SectionHeader) {
                 if (is_trailing_action_click(local.x, local.y)) {
+                    if (is_section_collapsed(row.section_key)) {
+                        collapsed_sections_.erase(row.section_key);
+                        rebuild_rows();
+                        mark_dirty();
+                    }
                     if (row.section_key == "chats" && on_new_) {
                         on_new_(kUserChatsAlias);
                     } else if (row.section_key == "projects" && on_add_project_) {
@@ -1289,6 +1479,8 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
                     } else if (on_add_folder_) {
                         on_add_folder_();
                     }
+                } else {
+                    toggle_section_collapsed(row.section_key);
                 }
                 return true;
             }
@@ -1324,6 +1516,12 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
             const int max_offset = std::max(0, static_cast<int>(rows_.size()) - viewport);
             scroll_offset_ = std::min(max_offset, scroll_offset_ + 1);
             mark_dirty();
+            return true;
+        }
+        if (ui_key_plain_char(*key, '/')) {
+            if (on_open_search_) {
+                on_open_search_();
+            }
             return true;
         }
     }

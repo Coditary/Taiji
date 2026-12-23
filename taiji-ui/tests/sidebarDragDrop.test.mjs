@@ -76,8 +76,84 @@ test('Sidebar respects section_order and marks sections, groups, and sessions dr
   const foldersPos = html.indexOf('FOLDERS');
   assert.ok(projectsPos >= 0 && chatsPos > projectsPos && foldersPos > chatsPos, 'expected PROJECTS < CHATS < FOLDERS');
   assert.match(html, /draggable="true"/);
+  assert.match(html, /session\.sidebar\.primary-new-chat/);
   assert.match(html, /sb-folder-icon/);
   assert.match(html, /sb-project-icon/);
   assert.match(html, /sb-hover-plus/);
-  assert.doesNotMatch(html, /sb-chevron|▸|▾/);
+  assert.match(html, /sb-hover-chevron/);
+  assert.doesNotMatch(html, /class="sb-chevron"/);
+});
+
+test('Sidebar prefers updated_at over created_at for relative session age', async () => {
+  const { Sidebar } = await loadTsModule('src/components/Sidebar.tsx');
+  const oldIso = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+  const nowIso = new Date().toISOString();
+  const html = renderToStaticMarkup(
+    React.createElement(Sidebar, {
+      sidebar: {
+        current_project: 'user:chats',
+        current_session: 'c1',
+        folders: [],
+        projects: [],
+        chats: [{ id: 'c1', name: 'Revived Chat', created_at: oldIso, updated_at: nowIso, messages: 4 }],
+      },
+      auth: { authenticated: true, role: 'admin', local: true, auth_method: 'local', username: 'local-admin', lan: false, has_users: false },
+      activeProject: 'user:chats',
+      activeSession: 'c1',
+      connection: 'connected',
+      providerLabel: 'dummy',
+      open: true,
+      onClose: () => {},
+      onSelectSession: () => {},
+      onNewSession: () => {},
+      onDeleteSession: () => {},
+      onOpenWorkspace: async () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+
+  assert.match(html, /Revived Chat/);
+  assert.match(html, />now</);
+  assert.doesNotMatch(html, />30d</);
+});
+
+test('Sidebar renders collapsible section toggles without leading chevron', async () => {
+  const { Sidebar } = await loadTsModule('src/components/Sidebar.tsx');
+  const now = new Date().toISOString();
+  const html = renderToStaticMarkup(
+    React.createElement(Sidebar, {
+      sidebar: {
+        current_project: 'user:chats',
+        current_session: 'c1',
+        folders: [{ root: '/repo/a', name: 'Alpha', sessions: [] }],
+        projects: [{ root: '/repo/b', name: 'Beta', sessions: [] }],
+        chats: [{ id: 'c1', name: 'Quick Note', created_at: now, messages: 1 }],
+      },
+      auth: { authenticated: true, role: 'admin', local: true, auth_method: 'local', username: 'local-admin', lan: false, has_users: false },
+      activeProject: 'user:chats',
+      activeSession: 'c1',
+      connection: 'connected',
+      providerLabel: 'dummy',
+      open: true,
+      onClose: () => {},
+      onSelectSession: () => {},
+      onNewSession: () => {},
+      onDeleteSession: () => {},
+      onOpenWorkspace: async () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+
+  const toggleMatches = html.match(/class="sb-section-toggle"/g) ?? [];
+  assert.equal(toggleMatches.length, 3, 'expected 3 collapsible section toggle buttons');
+  const expandedMatches = html.match(/aria-expanded="true"/g) ?? [];
+  assert.equal(expandedMatches.length, 3, 'expected 3 expanded section toggles by default');
+  assert.doesNotMatch(html, /sb-section-chevron/);
+});
+
+test('index.css omits leading rule before section titles', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(path.join(uiRoot, 'src/index.css'), 'utf8');
+  assert.doesNotMatch(css, /\.sb-section-title::before\s*\{/);
+  assert.match(css, /\.sb-section-title::after\s*\{/);
 });

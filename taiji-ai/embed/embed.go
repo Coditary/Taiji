@@ -671,6 +671,7 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	C.call_done(onDone, 1, nil, cAnswer, userData)
 	C.free(unsafe.Pointer(cAnswer))
 
+	h.session.State.UpdatedAt = time.Now().UTC()
 	if err := h.session.Save(); err != nil {
 		return 1
 	}
@@ -1588,6 +1589,67 @@ func taiji_projects_list(handle C.uint64_t) *C.char {
 		return C.CString("{}")
 	}
 	return C.CString(raw)
+}
+
+//export taiji_search_sessions
+func taiji_search_sessions(handle C.uint64_t, query *C.char, limit C.int32_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.cfg == nil {
+		return C.CString("[]")
+	}
+	providerModels := map[string]string{}
+	for id, pc := range h.cfg.Providers {
+		if m := strings.TrimSpace(pc.Model); m != "" {
+			providerModels[id] = m
+		}
+	}
+	var roots []session.SearchRoot
+	if chatsRoot := taijicfg.AdminChatsRoot(); chatsRoot != "" {
+		roots = append(roots, session.SearchRoot{
+			DiskRoot:       chatsRoot,
+			DisplayRoot:    taijicfg.UserWorkspaceAlias,
+			GroupName:      "CHATS",
+			Domain:         "chats",
+			ProviderModels: providerModels,
+		})
+	}
+	curRoot := strings.TrimSpace(h.cfg.Root)
+	if folders, err := taijicfg.VisibleFolders(curRoot); err == nil {
+		for _, f := range folders {
+			roots = append(roots, session.SearchRoot{
+				DiskRoot:       f.Root,
+				DisplayRoot:    f.Root,
+				GroupName:      f.Name,
+				Domain:         "folders",
+				ProviderModels: providerModels,
+			})
+		}
+	}
+	if projects, err := taijicfg.VisibleProjects(curRoot); err == nil {
+		for _, proj := range projects {
+			roots = append(roots, session.SearchRoot{
+				DiskRoot:       proj.Root,
+				DisplayRoot:    proj.Root,
+				GroupName:      proj.Name,
+				Domain:         "projects",
+				ProviderModels: providerModels,
+			})
+		}
+	}
+	hits, err := session.SearchAll(roots, C.GoString(query), h.currentSessionID(), nil, int(limit))
+	if err != nil {
+		return C.CString("[]")
+	}
+	if hits == nil {
+		hits = []session.GlobalSearchHit{}
+	}
+	raw, err := json.Marshal(hits)
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(raw))
 }
 
 //export taiji_sidebar_reorder_sections

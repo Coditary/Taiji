@@ -41,14 +41,14 @@ TAIJI_TUI_TEST(session_sidebar_shows_active_new_chat_for_draft_and_live_title) {
     })";
     sidebar.apply_list_json(json);
 
-    const std::string initial = render_sidebar(sidebar);
-    TAIJI_TUI_CHECK(initial.find("New Chat") != std::string::npos);
+    const std::string initial = render_sidebar(sidebar, 32, 22);
+    TAIJI_TUI_CHECK(initial.find("▎ New Chat") != std::string::npos);
     TAIJI_TUI_CHECK(initial.find("Old Chat") != std::string::npos);
 
     sidebar.set_draft_title("Mein erster Gedanke");
-    const std::string typing = render_sidebar(sidebar);
+    const std::string typing = render_sidebar(sidebar, 32, 22);
     TAIJI_TUI_CHECK(typing.find("Mein erster Gedanke") != std::string::npos);
-    TAIJI_TUI_CHECK(typing.find("New Chat") == std::string::npos);
+    TAIJI_TUI_CHECK(typing.find("▎ New Chat") == std::string::npos);
 
     // Backend still has placeholder name before AI picks a title -> keep typed title.
     const std::string json_placeholder = R"({
@@ -118,7 +118,7 @@ TAIJI_TUI_TEST(session_sidebar_complete_pulse_background_is_uniform) {
     sidebar.tick_animations(700);
 
     const int w = 36;
-    const int h = 10;
+    const int h = 16;
     sidebar.layout({0, 0, w, h});
     tuinator::MemoryTerminalBackend backend({w, h});
     backend.init();
@@ -143,6 +143,9 @@ TAIJI_TUI_TEST(session_sidebar_complete_pulse_background_is_uniform) {
         }
     }
     TAIJI_TUI_CHECK(target_y >= 0);
+    if (target_y < 0) {
+        return;
+    }
 
     // Every cell in the completed-pulse row must share the exact same background RGB.
     const auto& target_row = rows[static_cast<std::size_t>(target_y)];

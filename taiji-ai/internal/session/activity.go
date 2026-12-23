@@ -15,7 +15,7 @@ func TurnsWithActivity(messages []provider.Message, all []events.Event) []ChatTu
 		return turns
 	}
 
-	groups := groupEventsByTurn(all)
+	groups := alignEventGroupsToTurns(turns, groupEventsByTurn(all))
 	for i := range turns {
 		if i >= len(groups) {
 			break
@@ -156,7 +156,22 @@ func metricsFromData(data map[string]any) *TurnMetrics {
 	if v, ok := data["context_used_pct"]; ok {
 		m.ContextUsedPct = toFloat64(v)
 	}
-	if m.TotalDurationMs <= 0 {
+	if v, ok := data["provider"]; ok {
+		if s, ok := v.(string); ok {
+			m.Provider = strings.TrimSpace(s)
+		}
+	}
+	if v, ok := data["model"]; ok {
+		if s, ok := v.(string); ok {
+			m.Model = strings.TrimSpace(s)
+		}
+	}
+	if v, ok := data["thinking_level"]; ok {
+		if s, ok := v.(string); ok {
+			m.ThinkingLevel = strings.TrimSpace(s)
+		}
+	}
+	if m.TotalDurationMs <= 0 && m.Model == "" && m.Provider == "" && m.ThinkingLevel == "" {
 		return nil
 	}
 	return m
@@ -197,10 +212,42 @@ func toBool(v any) bool {
 	}
 }
 
+func groupHasCompletion(evts []events.Event) bool {
+	for _, ev := range evts {
+		if ev.Type == events.TypeDone || ev.Type == events.TypeTurnMetrics {
+			return true
+		}
+	}
+	return false
+}
+
+// alignEventGroupsToTurns skips orphan canceled/errored event groups (no done/turn_metrics)
+// when events.jsonl contains more turn groups than persisted ChatTurns.
+func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]events.Event {
+	if len(groups) <= len(turns) {
+		return groups
+	}
+	extra := len(groups) - len(turns)
+	out := make([][]events.Event, 0, len(turns))
+	gi := 0
+	for _, turn := range turns {
+		for extra > 0 && gi < len(groups) && strings.TrimSpace(turn.Assistant) != "" && !groupHasCompletion(groups[gi]) {
+			gi++
+			extra--
+		}
+		if gi >= len(groups) {
+			break
+		}
+		out = append(out, groups[gi])
+		gi++
+	}
+	return out
+}
+
 func groupEventsByTurn(all []events.Event) [][]events.Event {
 	var groups [][]events.Event
 	var current []events.Event
-	seenDone := false
+	seenEnd := false
 
 	flush := func() {
 		if len(current) == 0 {
@@ -208,16 +255,16 @@ func groupEventsByTurn(all []events.Event) [][]events.Event {
 		}
 		groups = append(groups, current)
 		current = nil
-		seenDone = false
+		seenEnd = false
 	}
 
 	for _, ev := range all {
-		if seenDone && ev.Type == events.TypeStep {
+		if seenEnd && ev.Type == events.TypeStep {
 			flush()
 		}
 		current = append(current, ev)
-		if ev.Type == events.TypeDone {
-			seenDone = true
+		if ev.Type == events.TypeDone || (ev.Type == events.TypeError && ev.Step > 0) {
+			seenEnd = true
 		}
 	}
 	flush()

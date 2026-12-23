@@ -35,6 +35,9 @@ type RunMetrics struct {
 	ContextWindow        int
 	ContextUsedPct       float64
 	ModelProfile         string
+	Provider             string
+	Model                string
+	ThinkingLevel        string
 	FormatViolations     int
 	StuckLoops           int
 	Timeouts             int
@@ -345,7 +348,7 @@ func (c *runMetricsCollector) Finalize(finalAnswer string) RunMetrics {
 }
 
 func turnMetricsEventData(m RunMetrics) map[string]any {
-	return map[string]any{
+	data := map[string]any{
 		"total_duration_ms":       m.TotalDurationMs,
 		"wait_duration_ms":        m.WaitDurationMs,
 		"thinking_duration_ms":    m.ThinkingDurationMs,
@@ -376,6 +379,16 @@ func turnMetricsEventData(m RunMetrics) map[string]any {
 		"timeouts":                m.Timeouts,
 		"compactions":             m.Compactions,
 	}
+	if v := strings.TrimSpace(m.Provider); v != "" {
+		data["provider"] = v
+	}
+	if v := strings.TrimSpace(m.Model); v != "" {
+		data["model"] = v
+	}
+	if v := strings.TrimSpace(m.ThinkingLevel); v != "" {
+		data["thinking_level"] = v
+	}
+	return data
 }
 
 func estimateTokens(text string) int {

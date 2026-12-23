@@ -124,6 +124,9 @@ overlays:
   - id: settings_modal
     component: components/modals.yaml#settings_modal
     test_id: settings.modal
+  - id: search_modal
+    component: components/modals.yaml#search_modal
+    test_id: search.modal
   - id: composer_image_modal
     component: components/modals.yaml#composer_image_modal
     test_id: composer.image-modal

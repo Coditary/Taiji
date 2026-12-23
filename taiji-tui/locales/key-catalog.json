@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 515,
+  "key_count": 517,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -431,10 +431,12 @@
       "sidebar.mcp_not_connected",
       "sidebar.mcp_title",
       "sidebar.mcp_title_count",
+      "sidebar.new_chat",
       "sidebar.new_session",
       "sidebar.no_sessions",
       "sidebar.projects",
       "sidebar.projects_menu_hint",
+      "sidebar.search",
       "sidebar.skills",
       "sidebar.skills_section",
       "sidebar.skills_section_count",
@@ -2553,6 +2555,11 @@
     },
     {
       "module": "shell",
+      "key": "sidebar.new_chat",
+      "en": "New Chat"
+    },
+    {
+      "module": "shell",
       "key": "sidebar.new_session",
       "en": "New Session"
     },
@@ -2570,6 +2577,11 @@
       "module": "shell",
       "key": "sidebar.projects_menu_hint",
       "en": "R-Click: menu"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.search",
+      "en": "Search"
     },
     {
       "module": "shell",

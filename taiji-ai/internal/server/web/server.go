@@ -130,6 +130,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/mobile/taiji.apk", s.handleDownloadAPK)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/sidebar", s.handleSidebar)
+	s.mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	s.mux.HandleFunc("POST /api/v1/sidebar/order", s.handleSidebarOrder)
 	s.mux.HandleFunc("POST /api/v1/sidebar/sessions/move", s.handleMoveSession)
 	s.mux.HandleFunc("POST /api/v1/workspaces/open", s.handleWorkspaceOpen)

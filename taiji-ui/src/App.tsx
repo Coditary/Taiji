@@ -30,6 +30,7 @@ import { ContextPanel } from './components/ContextPanel';
 import { StatusFooter } from './components/StatusFooter';
 import { AccountModal } from './components/AccountModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SearchModal } from './components/SearchModal';
 import { ChatInspectorDrawer } from './components/ChatInspectorDrawer';
 import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { AgentTranscriptModal } from './components/AgentTranscriptModal';
@@ -94,6 +95,7 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [projectSettingsRoot, setProjectSettingsRoot] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -982,6 +984,10 @@ export function App() {
           setSettingsOpen(false);
           return;
         }
+        if (searchOpen) {
+          setSearchOpen(false);
+          return;
+        }
         if (transcriptAgent) {
           setTranscriptAgent(null);
           return;
@@ -1007,6 +1013,29 @@ export function App() {
         if (running) void handleCancel();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen((cur) => !cur);
+        return;
+      }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key === '/' &&
+        !settingsOpen &&
+        !searchOpen &&
+        !overlay
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toUpperCase() ?? '';
+        const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target?.isContentEditable;
+        if (!editable) {
+          e.preventDefault();
+          setSearchOpen(true);
+          return;
+        }
+      }
       if ((e.key === ',' || e.key.toLowerCase() === 's') && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         if (!settingsOpen) setSettingsOpen(true);
@@ -1031,7 +1060,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [running, handleCancel, handleRejectQuestion, settingsOpen, transcriptAgent, pendingQuestions, openImageId, menu, overlay, appearance, themeKey]);
+  }, [running, handleCancel, handleRejectQuestion, settingsOpen, searchOpen, transcriptAgent, pendingQuestions, openImageId, menu, overlay, appearance, themeKey]);
 
   const openAgentTranscript = useCallback(
     async (agentId: string) => {
@@ -1092,6 +1121,7 @@ export function App() {
         onDeleteSession={handleDeleteSession}
         onOpenWorkspace={handleOpenWorkspace}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
         onOpenProjectSettings={
           isAdmin ? (root) => setProjectSettingsRoot(root) : undefined
         }
@@ -1612,6 +1642,14 @@ export function App() {
           onUpdated={(nextUsername) => {
             setAuth((prev) => (prev ? { ...prev, username: nextUsername } : prev));
           }}
+        />
+      )}
+
+      {searchOpen && (
+        <SearchModal
+          activeSession={activeSession}
+          onSelect={handleSelectSession}
+          onClose={() => setSearchOpen(false)}
         />
       )}
 

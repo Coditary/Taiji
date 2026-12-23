@@ -18,6 +18,16 @@ settings_modal:
   test_id: settings.modal
   scrim: true
 
+search_modal:
+  test_id: search.modal
+  scrim: true
+  trigger: ["sidebar_search_button", "Ctrl+F", "/ (outside text input)"]
+  filter_prefixes: ["p:", "f:", "c:", "is:chat", "is:active", "m:", "t:today", "t:7d"]
+  sub_ids:
+    input: search.modal.input
+    results: search.modal.results
+  close_keys: ["Escape", "click_outside"]
+
 agent_transcript_modal:
   test_id: agent.transcript-modal
   read_only: true

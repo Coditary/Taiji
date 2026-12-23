@@ -89,6 +89,7 @@ TAIJI_TUI_TEST(session_sidebar_renders_chats_section_and_creates_user_chat) {
         [&](const std::string& root) { created_root = root; },
         nullptr, []() {}, []() {}, []() {});
     SessionSidebar* sidebar = nav.get();
+    sidebar->set_width_hint(32);
     sidebar->apply_list_json(json);
     tuinator::testing::AppDriver driver({36, 18}, std::move(nav));
     driver.present();
@@ -143,16 +144,28 @@ TAIJI_TUI_TEST(session_sidebar_shows_folder_icon_and_hover_only_plus) {
     TAIJI_TUI_CHECK(idle.find(std::string(kNfFolderOpen) + " Alpha") != std::string::npos);
     TAIJI_TUI_CHECK(idle.find(std::string(kNfProject) + " ProjOne") != std::string::npos);
     TAIJI_TUI_CHECK(idle.find(u8"󰐕") == std::string::npos);
+    TAIJI_TUI_CHECK(idle.find("New Chat") != std::string::npos);
+    TAIJI_TUI_CHECK(idle.find(u8"── CHATS") == std::string::npos);
+    TAIJI_TUI_CHECK(idle.find(u8"── FOLDERS") == std::string::npos);
+    TAIJI_TUI_CHECK(idle.find(u8"── PROJECTS") == std::string::npos);
+    TAIJI_TUI_CHECK(idle.find(u8"CHATS ──") != std::string::npos);
+    TAIJI_TUI_CHECK(tuinator::testing::find_by_selector(
+                        driver.root(), taiji::ui::test_id::kSessionSidebarPrimaryNewChat) != nullptr);
 
     driver.hover(taiji::ui::test_id::project_header("/home/demo/f1"));
     driver.present();
     const std::string hovered_folder = driver.snapshot_text();
     TAIJI_TUI_CHECK(hovered_folder.find(u8"󰐕") != std::string::npos);
+    TAIJI_TUI_CHECK(hovered_folder.find("▾") != std::string::npos);
 
     driver.hover(taiji::ui::test_id::kSessionSidebarNewChat);
     driver.present();
     const std::string hovered_chats = driver.snapshot_text();
     TAIJI_TUI_CHECK(hovered_chats.find(u8"󰐕") != std::string::npos);
+    TAIJI_TUI_CHECK(hovered_chats.find("▾") == std::string::npos);
+    TAIJI_TUI_CHECK(hovered_chats.find("▸") == std::string::npos);
+    TAIJI_TUI_CHECK(hovered_chats.find("  CHATS ──") != std::string::npos);
+    TAIJI_TUI_CHECK(hovered_chats.find("   CHATS") == std::string::npos);
 
     // Moving the pointer outside the sidebar bounds must clear hover and hide '+'.
     tuinator::MouseEvent leave_ev;
@@ -207,6 +220,7 @@ TAIJI_TUI_TEST(session_sidebar_respects_section_order_and_drag_drop_callbacks) {
         moved_index = to_index;
     });
     SessionSidebar* sidebar = nav.get();
+    sidebar->set_width_hint(32);
     sidebar->apply_list_json(json);
     tuinator::testing::AppDriver driver({36, 20}, std::move(nav));
     driver.present();
@@ -236,23 +250,153 @@ TAIJI_TUI_TEST(session_sidebar_respects_section_order_and_drag_drop_callbacks) {
         sidebar->handle_event(release);
     };
 
-    // Row layout (paint_y = row_index + 1):
-    // 1: PROJECTS, 2: CHATS, 3: Loose Chat, 4: FOLDERS, 5: Alpha, 6: Chat One, 7: Beta, 8: Chat Two
-    // Drag CHATS (2) above PROJECTS (1).
-    drag(2, 1);
+    auto find_row_y = [&](const std::string& needle) -> int {
+        const std::string snap = driver.snapshot_text();
+        int line_idx = 0;
+        std::size_t start = 0;
+        while (start <= snap.size()) {
+            const std::size_t nl = snap.find('\n', start);
+            const std::string line =
+                (nl == std::string::npos) ? snap.substr(start) : snap.substr(start, nl - start);
+            if (line.find(needle) != std::string::npos) {
+                return line_idx;
+            }
+            if (nl == std::string::npos) {
+                break;
+            }
+            start = nl + 1;
+            ++line_idx;
+        }
+        return -1;
+    };
+
+    // Drag CHATS above PROJECTS.
+    drag(find_row_y("CHATS"), find_row_y("PROJECTS"));
+    driver.present();
     TAIJI_TUI_CHECK(moved_sections.size() == 3 && moved_sections[0] == "chats" && moved_sections[1] == "projects");
 
-    // Drag Beta (7) above Alpha (5).
-    drag(7, 5);
+    // Drag Beta above Alpha.
+    drag(find_row_y("Beta"), find_row_y("Alpha"));
+    driver.present();
     TAIJI_TUI_CHECK(moved_group_kind == "folders");
     TAIJI_TUI_CHECK(moved_groups.size() == 2 && moved_groups[0] == "/home/demo/f2" && moved_groups[1] == "/home/demo/f1");
 
-    // After moving CHATS above PROJECTS and Beta above Alpha:
-    // 1: CHATS, 2: Loose Chat, 3: PROJECTS, 4: FOLDERS, 5: Beta, 6: Chat Two, 7: Alpha, 8: Chat One
-    // Drag Chat One (8) into CHATS (onto Loose Chat at 2).
-    drag(8, 2);
+    // Drag Chat One into CHATS (onto Loose Chat).
+    drag(find_row_y("Chat One"), find_row_y("Loose Chat"));
     TAIJI_TUI_CHECK(moved_from == "/home/demo/f1");
     TAIJI_TUI_CHECK(moved_to == "user:chats");
     TAIJI_TUI_CHECK(moved_session == "s1");
     TAIJI_TUI_CHECK(moved_index >= 0);
+}
+
+TAIJI_TUI_TEST(session_sidebar_prefers_updated_at_over_created_at) {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&now, &utc);
+    char now_buf[32];
+    std::snprintf(now_buf, sizeof(now_buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                  utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec);
+
+    const std::string json = std::string(R"json({
+  "current_project": "user:chats",
+  "current_session": "c1",
+  "folders": [],
+  "projects": [],
+  "chats": [{
+    "id": "c1",
+    "name": "Revived",
+    "created_at": "2020-01-01T00:00:00Z",
+    "updated_at": ")json") + now_buf + R"json("
+  }]
+})json";
+    auto nav = std::make_unique<SessionSidebar>(
+        tuinator::dark_theme(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        nullptr, []() {}, []() {}, []() {});
+    nav->set_width_hint(32);
+    nav->apply_list_json(json);
+    tuinator::testing::AppDriver driver({36, 14}, std::move(nav));
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("Revived") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("now") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("2000d") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(session_sidebar_collapses_and_expands_sections) {
+    const char* json = R"json({
+  "current_project": "user:chats",
+  "current_session": "c1",
+  "folders": [{
+    "root": "/home/demo/f1",
+    "name": "AlphaFolder",
+    "sessions": [{ "id": "s1", "name": "Folder Chat", "created_at": "2026-12-23T12:00:00Z" }]
+  }],
+  "projects": [{
+    "root": "/home/demo/p1",
+    "name": "BetaProj",
+    "sessions": [{ "id": "p1", "name": "Project Chat", "created_at": "2026-12-23T12:00:00Z" }]
+  }],
+  "chats": [{
+    "id": "c1",
+    "name": "Loose Chat",
+    "created_at": "2026-12-23T12:00:00Z"
+  }]
+})json";
+    auto nav = std::make_unique<SessionSidebar>(
+        tuinator::dark_theme(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        nullptr, []() {}, []() {}, []() {});
+    nav->set_width_hint(32);
+    nav->apply_list_json(json);
+    tuinator::testing::AppDriver driver({36, 22}, std::move(nav));
+    driver.present();
+
+    TAIJI_TUI_CHECK(tuinator::testing::find_by_selector(
+                        driver.root(), taiji::ui::test_id::section_header("chats")) != nullptr);
+    TAIJI_TUI_CHECK(tuinator::testing::find_by_selector(
+                        driver.root(), taiji::ui::test_id::section_header("folders")) != nullptr);
+    TAIJI_TUI_CHECK(tuinator::testing::find_by_selector(
+                        driver.root(), taiji::ui::test_id::section_header("projects")) != nullptr);
+
+    const std::string initial = driver.snapshot_text();
+    TAIJI_TUI_CHECK(initial.find("Loose Chat") != std::string::npos);
+    TAIJI_TUI_CHECK(initial.find("AlphaFolder") != std::string::npos);
+    TAIJI_TUI_CHECK(initial.find("BetaProj") != std::string::npos);
+
+    // Collapse CHATS
+    driver.click(taiji::ui::test_id::section_header("chats"));
+    driver.present();
+    const std::string chats_collapsed = driver.snapshot_text();
+    TAIJI_TUI_CHECK(chats_collapsed.find("Loose Chat") == std::string::npos);
+    TAIJI_TUI_CHECK(chats_collapsed.find("▸") == std::string::npos);
+    TAIJI_TUI_CHECK(chats_collapsed.find("▾") == std::string::npos);
+    TAIJI_TUI_CHECK(chats_collapsed.find("AlphaFolder") != std::string::npos);
+    TAIJI_TUI_CHECK(chats_collapsed.find("BetaProj") != std::string::npos);
+
+    // Collapse FOLDERS
+    driver.click(taiji::ui::test_id::section_header("folders"));
+    driver.present();
+    const std::string folders_collapsed = driver.snapshot_text();
+    TAIJI_TUI_CHECK(folders_collapsed.find("AlphaFolder") == std::string::npos);
+    TAIJI_TUI_CHECK(folders_collapsed.find("Folder Chat") == std::string::npos);
+    TAIJI_TUI_CHECK(folders_collapsed.find("BetaProj") != std::string::npos);
+
+    // Collapse PROJECTS
+    driver.click(taiji::ui::test_id::section_header("projects"));
+    driver.present();
+    const std::string all_collapsed = driver.snapshot_text();
+    TAIJI_TUI_CHECK(all_collapsed.find("BetaProj") == std::string::npos);
+    TAIJI_TUI_CHECK(all_collapsed.find("Project Chat") == std::string::npos);
+
+    // Re-expand CHATS
+    driver.click(taiji::ui::test_id::section_header("chats"));
+    driver.present();
+    const std::string chats_reopened = driver.snapshot_text();
+    TAIJI_TUI_CHECK(chats_reopened.find("Loose Chat") != std::string::npos);
+    TAIJI_TUI_CHECK(chats_reopened.find("AlphaFolder") == std::string::npos);
+    TAIJI_TUI_CHECK(chats_reopened.find("BetaProj") == std::string::npos);
 }

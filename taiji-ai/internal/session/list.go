@@ -19,6 +19,7 @@ type Summary struct {
 	Goal      string
 	Provider  string
 	CreatedAt time.Time
+	UpdatedAt time.Time
 	Requests  int
 	Messages  int
 }
@@ -64,12 +65,20 @@ func loadSummary(dir string) (Summary, error) {
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return Summary{}, fmt.Errorf("parse session state: %w", err)
 	}
+	updated := state.UpdatedAt
+	if state.Stats.UpdatedAt.After(updated) {
+		updated = state.Stats.UpdatedAt
+	}
+	if updated.IsZero() {
+		updated = state.CreatedAt
+	}
 	return Summary{
 		ID:        state.ID,
 		Name:      strings.TrimSpace(state.Name),
 		Goal:      state.Goal,
 		Provider:  state.Provider,
 		CreatedAt: state.CreatedAt,
+		UpdatedAt: updated,
 		Requests:  state.Stats.Requests,
 		Messages:  VisibleTurnCount(state.Messages),
 	}, nil

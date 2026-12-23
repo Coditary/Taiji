@@ -13,6 +13,7 @@
 #include "right_anchored_split.hpp"
 #include "session_context_menu.hpp"
 #include "session_sidebar.hpp"
+#include "search_modal.hpp"
 #include "chat_empty_state.hpp"
 #include "chat_middle_pane.hpp"
 #include "chat_session_header.hpp"
@@ -84,6 +85,9 @@ class ChatApp {
         int context_tokens = 0;
         int context_window = 0;
         double context_used_pct = 0.0;
+        std::string provider;
+        std::string model;
+        std::string thinking_level;
     };
 
     struct ChatTurn {
@@ -246,6 +250,7 @@ class ChatApp {
     void sync_activity_handles();
     void open_settings_modal();
     void open_settings_surface(SettingsModal::Surface surface);
+    void open_search_modal();
     void refresh_appearance_prefs();
     void apply_chat_spacing_prefs();
     void apply_navigation_prefs(const std::string& keybinding_style, const std::string& vim_escape_sequence,
@@ -333,6 +338,7 @@ class ChatApp {
     SessionSidebar* session_nav_ = nullptr;
     SessionContextMenu* session_context_menu_ = nullptr;
     SettingsModal* settings_modal_ = nullptr;
+    SearchModal* search_modal_ = nullptr;
     std::optional<SettingsModal::Draft> preview_layout_baseline_;
     ComposerImageModal* image_preview_modal_ = nullptr;
     NewProjectModal* new_project_modal_ = nullptr;

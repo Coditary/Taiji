@@ -174,3 +174,95 @@ func TestFilterActivityEventsIncludesMemoryStored(t *testing.T) {
 		t.Fatalf("filtered = %#v", filtered)
 	}
 }
+
+func TestTurnsWithActivityKeepsMetricsAfterPreStepRoutingEvents(t *testing.T) {
+	messages := []provider.Message{
+		{Role: provider.RoleUser, Content: "hello"},
+		{Role: provider.RoleAssistant, Content: "hi there"},
+		{Role: provider.RoleUser, Content: "second"},
+		{Role: provider.RoleAssistant, Content: "ok"},
+	}
+	all := []events.Event{
+		{Type: events.TypeToolCall, Step: 1, ToolName: "skill_search"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "skill_search", Text: "none"},
+		{Type: events.TypeToolCall, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "turn_route", Text: "unknown"},
+		{Type: events.TypeStep, Step: 1, Text: "step 1"},
+		{Type: events.TypeDone, Step: 1, Text: "hi there"},
+		{Type: events.TypeTurnMetrics, Data: map[string]any{
+			"total_duration_ms": int64(1200),
+			"provider":          "llama",
+			"model":             "gemma4_26b",
+		}},
+		{Type: events.TypeToolCall, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "turn_route", Text: "unknown"},
+		{Type: events.TypeStep, Step: 1, Text: "step 1"},
+		{Type: events.TypeDone, Step: 1, Text: "ok"},
+		{Type: events.TypeTurnMetrics, Data: map[string]any{
+			"total_duration_ms": int64(900),
+			"provider":          "llama",
+			"model":             "gemma4_26b-128k",
+		}},
+	}
+
+	groups := groupEventsByTurn(all)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %d, want 2", len(groups))
+	}
+	turns := TurnsWithActivity(messages, all)
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2", len(turns))
+	}
+	if turns[0].Metrics == nil || turns[0].Metrics.Model != "gemma4_26b" || turns[0].Metrics.Provider != "llama" {
+		t.Fatalf("turn 0 metrics = %+v, want gemma4_26b/llama", turns[0].Metrics)
+	}
+	if turns[1].Metrics == nil || turns[1].Metrics.Model != "gemma4_26b-128k" || turns[1].Metrics.Provider != "llama" {
+		t.Fatalf("turn 1 metrics = %+v, want gemma4_26b-128k/llama", turns[1].Metrics)
+	}
+}
+
+func TestTurnsWithActivitySkipsOrphanErrorGroupsWhenAligningMetrics(t *testing.T) {
+	messages := []provider.Message{
+		{Role: provider.RoleUser, Content: "first"},
+		{Role: provider.RoleAssistant, Content: "first reply"},
+		{Role: provider.RoleUser, Content: "second"},
+		{Role: provider.RoleAssistant, Content: "second reply"},
+	}
+	all := []events.Event{
+		{Type: events.TypeToolCall, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeStep, Step: 1},
+		{Type: events.TypeDone, Step: 1, Text: "first reply"},
+		{Type: events.TypeTurnMetrics, Data: map[string]any{
+			"total_duration_ms": int64(1000),
+			"provider":          "llama",
+			"model":             "gemma4_26b",
+		}},
+		// Canceled / errored turn with no message persisted in state.json.
+		{Type: events.TypeToolCall, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeStep, Step: 1},
+		{Type: events.TypeError, Step: 1, Text: "rpc error: code = Canceled"},
+		// Next real turn.
+		{Type: events.TypeToolCall, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeObservation, Step: 1, ToolName: "turn_route"},
+		{Type: events.TypeStep, Step: 1},
+		{Type: events.TypeDone, Step: 1, Text: "second reply"},
+		{Type: events.TypeTurnMetrics, Data: map[string]any{
+			"total_duration_ms": int64(1500),
+			"provider":          "llama",
+			"model":             "gemma4_26b-128k",
+		}},
+	}
+
+	turns := TurnsWithActivity(messages, all)
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2", len(turns))
+	}
+	if turns[0].Metrics == nil || turns[0].Metrics.Model != "gemma4_26b" {
+		t.Fatalf("turn 0 metrics = %+v, want gemma4_26b", turns[0].Metrics)
+	}
+	if turns[1].Metrics == nil || turns[1].Metrics.Model != "gemma4_26b-128k" || turns[1].Metrics.TotalDurationMs != 1500 {
+		t.Fatalf("turn 1 metrics = %+v, want gemma4_26b-128k/1500ms", turns[1].Metrics)
+	}
+}

@@ -19,16 +19,21 @@ escape_priority:
       - discard_and_close_settings_modal
 
   - rank: 2
+    scope: search_modal
+    when: "search_modal.open"
+    action: close_search_modal
+
+  - rank: 3
     scope: agent_transcript_modal
     when: "agent_transcript_modal.open"
     action: close_agent_transcript_modal
 
-  - rank: 3
+  - rank: 4
     scope: lightweight_modals
     when: "composer_image_modal.open || session_context_menu.open"
     action: close_active_popup
 
-  - rank: 4
+  - rank: 5
     scope: composer_overlays
     sub_order:
       - { when: "model_picker.open", action: close_model_picker }
@@ -37,34 +42,34 @@ escape_priority:
       - { when: "actor_picker.open", action: close_actor_picker }
       - { when: "composer_palette.open", action: close_composer_palette }
 
-  - rank: 5
+  - rank: 6
     scope: question_composer
     when: "question_active && !running"
     sub_order:
       - { when: "editing_custom_answer", action: exit_custom_answer_edit }
       - { when: "otherwise", action: reject_question }
 
-  - rank: 6
+  - rank: 7
     scope: active_call
     when: "call.active"
     action: stop_call_mode
 
-  - rank: 7
+  - rank: 8
     scope: active_run
     when: "running"
     action: cancel_active_run
 
-  - rank: 8
+  - rank: 9
     scope: edit_turn
     when: "pending_edit_turn != null"
     action: cancel_edit_turn
 
-  - rank: 9
+  - rank: 10
     scope: vim_modal
     when: "vim_modal_enabled && vim_mode == insert"
     action: switch_to_vim_normal
 
-  - rank: 10
+  - rank: 11
     scope: fallback
     action: swallow_no_exit
 
@@ -73,6 +78,13 @@ global_shortcuts:
     web_note: "Web also supports Ctrl+, / Cmd+, to avoid browser Save-Page conflict."
     action: toggle_settings_modal
     inside_settings_modal: apply_and_close
+
+  - keys: ["Ctrl+F"]
+    action: open_search_modal
+
+  - keys: ["/"]
+    when: "!text_input_focused && !settings_modal.open && !picker_open"
+    action: open_search_modal
 
   - keys: ["Ctrl+M"]
     action: toggle_model_picker

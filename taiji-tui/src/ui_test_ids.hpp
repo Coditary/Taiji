@@ -31,6 +31,11 @@ inline constexpr const char* kSessionSidebar = "session.sidebar";
 inline constexpr const char* kSessionSidebarSettings = "session.sidebar.settings";
 inline constexpr const char* kSessionSidebarAddFolder = "session.sidebar.add-folder";
 inline constexpr const char* kSessionSidebarNewChat = "session.sidebar.new-chat";
+inline constexpr const char* kSessionSidebarPrimaryNewChat = "session.sidebar.primary-new-chat";
+inline constexpr const char* kSessionSidebarSearch = "session.sidebar.search";
+inline constexpr const char* kSearchModal = "search.modal";
+inline constexpr const char* kSearchModalInput = "search.modal.input";
+inline constexpr const char* kSearchModalResults = "search.modal.results";
 
 inline constexpr const char* kContextPanel = "context.panel";
 inline constexpr const char* kSidebarActorState = "sidebar.actor-state";
@@ -77,6 +82,14 @@ inline std::string project_new_button(std::string_view project_root) {
 
 inline std::string project_header(std::string_view project_root) {
     return std::string("session.sidebar.project.") + selector_token(project_root);
+}
+
+inline std::string section_header(std::string_view section_key) {
+    return std::string("session.sidebar.section.") + selector_token(section_key);
+}
+
+inline std::string search_result(int index) {
+    return std::string("search.modal.result.") + std::to_string(index);
 }
 
 } // namespace taiji::ui::test_id

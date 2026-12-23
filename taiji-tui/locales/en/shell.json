@@ -3,6 +3,8 @@
     "folders": "FOLDERS",
     "projects": "PROJECTS",
     "chats": "CHATS",
+    "new_chat": "New Chat",
+    "search": "Search",
     "projects_menu_hint": "R-Click: menu",
     "new_session": "New Session",
     "agent_laya": "AGENT & LAYA",
