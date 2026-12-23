@@ -1,4 +1,5 @@
 import type { ProjectsSidebar } from '../types/protocol';
+import { USER_WORKSPACE_ALIAS } from './auth';
 
 function normRoot(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -25,6 +26,13 @@ function findSession(
       };
     }
   }
+  const chatMatch = (sidebar?.chats ?? []).find((s) => s.id === sessionId);
+  if (chatMatch) {
+    return {
+      name: chatMatch.name?.trim() || sessionId.slice(0, 8),
+      projectRoot: USER_WORKSPACE_ALIAS,
+    };
+  }
   return null;
 }
 
@@ -35,6 +43,10 @@ export function sessionDisplayName(
 ): string {
   if (!sessionId) return '';
   const root = normRoot(projectRoot);
+  if (root === USER_WORKSPACE_ALIAS) {
+    const match = (sidebar?.chats ?? []).find((s) => s.id === sessionId);
+    if (match) return match.name?.trim() || sessionId.slice(0, 8);
+  }
   const groups = [...(sidebar?.folders ?? []), ...(sidebar?.projects ?? [])];
   for (const g of groups) {
     if (normRoot(g.root) !== root) continue;
@@ -51,6 +63,9 @@ export function projectDisplayName(
 ): string {
   if (!projectRoot) return 'Taiji';
   const root = normRoot(projectRoot);
+  if (root === USER_WORKSPACE_ALIAS) {
+    return 'Chats';
+  }
   const groups = [...(sidebar?.folders ?? []), ...(sidebar?.projects ?? [])];
   for (const g of groups) {
     if (normRoot(g.root) === root) {

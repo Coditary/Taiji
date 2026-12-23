@@ -81,6 +81,9 @@ int taiji_ui_set_display_locales(uint64_t handle, char* ui_locale, char* tool_la
 char* taiji_tool_display_title(uint64_t handle, char* tool_name);
 char* taiji_tool_scope_label(uint64_t handle, char* scope);
 char* taiji_projects_list(uint64_t handle);
+int taiji_sidebar_reorder_sections(uint64_t handle, char* sections_json, char** error_out);
+int taiji_sidebar_reorder_groups(uint64_t handle, char* kind, char* roots_json, char** error_out);
+int taiji_sidebar_move_session(uint64_t handle, char* from_root, char* to_root, char* session_id, int32_t to_index, char** error_out);
 int taiji_workspace_open(uint64_t handle, char* folder_path, char** error_out);
 char* taiji_session_turns(uint64_t handle);
 char* taiji_session_graph_view(uint64_t handle);

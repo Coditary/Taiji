@@ -106,6 +106,64 @@ test('Sidebar hides folders and projects for chat-only users while exposing pers
   assert.doesNotMatch(html, /session\.sidebar\.add-folder/);
 });
 
+test('Sidebar shows CHATS above FOLDERS and PROJECTS for admin accounts', async () => {
+  const { Sidebar } = await loadTsModule('src/components/Sidebar.tsx');
+  const now = new Date().toISOString();
+  const html = renderToStaticMarkup(
+    React.createElement(Sidebar, {
+      sidebar: {
+        current_project: '/repo/taiji',
+        current_session: 'p1',
+        folders: [
+          {
+            root: '/repo/taiji',
+            name: 'Taiji',
+            sessions: [{ id: 'p1', name: 'Folder Chat', created_at: now, messages: 1 }],
+          },
+        ],
+        projects: [
+          {
+            root: '/repo/other',
+            name: 'Other',
+            sessions: [{ id: 'p2', name: 'Project Chat', created_at: now, messages: 1 }],
+          },
+        ],
+        chats: [
+          { id: 'c1', name: 'Quick Note', created_at: now, messages: 2 },
+        ],
+      },
+      workspaceProjects: [
+        { id: 'wp1', owner_id: 'admin', name: 'Legacy', folders: ['/repo/legacy'], created_at: now, updated_at: now },
+      ],
+      auth: { authenticated: true, role: 'admin', local: false, auth_method: 'user', username: 'leo', lan: true, has_users: true },
+      activeProject: 'user:chats',
+      activeSession: 'c1',
+      connection: 'connected',
+      providerLabel: 'dummy',
+      open: true,
+      onClose: () => {},
+      onSelectSession: () => {},
+      onNewSession: () => {},
+      onDeleteSession: () => {},
+      onOpenWorkspace: async () => {},
+      onOpenSettings: () => {},
+      onCreateProject: async () => {},
+      onLogout: () => {},
+    }),
+  );
+
+  const chatsPos = html.indexOf('CHATS');
+  const foldersPos = html.indexOf('FOLDERS');
+  const projectsPos = html.indexOf('PROJECTS');
+  assert.ok(chatsPos >= 0 && foldersPos > chatsPos && projectsPos > foldersPos, 'expected CHATS < FOLDERS < PROJECTS');
+  assert.match(html, /Quick Note/);
+  assert.match(html, /session\.sidebar\.new-chat/);
+  assert.match(html, /session\.sidebar\.add-folder/);
+  assert.doesNotMatch(html, /MY PROJECTS/);
+  assert.doesNotMatch(html, /session\.sidebar\.standalone-projects/);
+  assert.doesNotMatch(html, /session\.sidebar\.projects\.add/);
+});
+
 test('LoginScreen renders username/password form by default even before users exist', async () => {
   const { LoginScreen } = await loadTsModule('src/components/LoginScreen.tsx');
   const html = renderToStaticMarkup(

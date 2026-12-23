@@ -14,6 +14,13 @@ vertical_slots:
     scrollable: true
     keys: ["ArrowUp", "ArrowDown", "k", "j"]
     sections:
+      - id: user_chats
+        title: "CHATS"
+        visible_when: "role == 'admin' || role == 'user'"
+        trailing_action:
+          test_id: session.sidebar.new-chat
+          glyph: "+"
+          action: create_user_chat
       - id: folders
         title: "FOLDERS"
         visible_when: "role == 'admin'"
@@ -25,14 +32,6 @@ vertical_slots:
         title: "PROJECTS"
         visible_when: "role == 'admin'"
         trailing_action: null
-      - id: user_chats
-        title: "CHATS"
-        web_only: true
-        visible_when: "role == 'user'"
-        trailing_action:
-          test_id: session.sidebar.new-chat
-          glyph: "+"
-          action: create_user_chat
 
     group_row:
       test_id_pattern: "session.sidebar.project.<token(root)>"
@@ -78,3 +77,5 @@ vertical_slots:
 invariants:
   - "No TAIJI brand logo inside session.sidebar (logo belongs in chat.empty-state)."
   - "Hover background must span the entire session row uniformly across name and timestamp."
+  - "Clicking or activating a chat must never reorder folders, projects, or sections; newly added folders/projects appear at the top once and keep their position thereafter."
+  - "Sections (chats, folders, projects), folder/project groups, and chats (within and across groups) support persistent drag-and-drop reordering."

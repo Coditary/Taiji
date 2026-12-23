@@ -26,10 +26,8 @@ test('API client exposes standalone per-user project CRUD and folder endpoints',
   assert.match(api, /\/api\/v1\/projects/);
 });
 
-test('Sidebar renders standalone projects with create and multi-folder controls', () => {
+test('Sidebar does not render MY PROJECTS standalone projects section', () => {
   const sidebar = readUi('src/components/Sidebar.tsx');
-  assert.match(sidebar, /session\.sidebar\.projects\.create|onCreateProject/);
-  assert.match(sidebar, /onAddProjectFolder|Add folder/);
-  assert.match(sidebar, /onRemoveProjectFolder/);
-  assert.match(sidebar, /onDeleteProject/);
+  assert.doesNotMatch(sidebar, /MY PROJECTS/);
+  assert.doesNotMatch(sidebar, /session\.sidebar\.standalone-projects/);
 });

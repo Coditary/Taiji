@@ -1517,6 +1517,69 @@ void ChatApp::set_root() {
         },
         [this]() { open_settings_modal(); }, [this]() { prompt_add_workspace_folder(); },
         [this]() { prompt_create_project(); });
+    auto encode_json_string_array = [](const std::vector<std::string>& items) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i > 0) {
+                out += ",";
+            }
+            out += "\"";
+            for (const char ch : items[i]) {
+                if (ch == '\\' || ch == '"') {
+                    out.push_back('\\');
+                }
+                out.push_back(ch);
+            }
+            out += "\"";
+        }
+        out += "]";
+        return out;
+    };
+    session_nav->set_reorder_sections_handler([this, encode_json_string_array](const std::vector<std::string>& sections) {
+        if (taiji_handle_ == 0) {
+            return;
+        }
+        const std::string json = encode_json_string_array(sections);
+        char* err = nullptr;
+        taiji_sidebar_reorder_sections(taiji_handle_, const_cast<char*>(json.c_str()), &err);
+        if (err != nullptr) {
+            std::free(err);
+        }
+        refresh_session_nav();
+    });
+    session_nav->set_reorder_groups_handler(
+        [this, encode_json_string_array](const std::string& kind, const std::vector<std::string>& roots) {
+            if (taiji_handle_ == 0) {
+                return;
+            }
+            const std::string json = encode_json_string_array(roots);
+            char* err = nullptr;
+            taiji_sidebar_reorder_groups(taiji_handle_, const_cast<char*>(kind.c_str()),
+                                         const_cast<char*>(json.c_str()), &err);
+            if (err != nullptr) {
+                std::free(err);
+            }
+            refresh_session_nav();
+        });
+    session_nav->set_move_session_handler([this](const std::string& from_root, const std::string& to_root,
+                                                 const std::string& session_id, int to_index) {
+        if (taiji_handle_ == 0) {
+            return;
+        }
+        char* err = nullptr;
+        const int ok = taiji_sidebar_move_session(
+            taiji_handle_, const_cast<char*>(from_root.c_str()), const_cast<char*>(to_root.c_str()),
+            const_cast<char*>(session_id.c_str()), to_index, &err);
+        if (err != nullptr) {
+            if (ok == 0) {
+                set_footer_status(std::string(err));
+            }
+            std::free(err);
+        }
+        refresh_session_nav();
+        refresh_chat_header();
+        refresh_status_footer();
+    });
     session_nav_ = session_nav.get();
     session_nav->refresh(taiji_handle_);
 

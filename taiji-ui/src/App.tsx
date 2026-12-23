@@ -8,7 +8,6 @@ import type {
   ProviderModelOption,
   QuestionRequest,
   ServerWsMessage,
-  WorkspaceProject,
 } from './types/protocol';
 import { api, consumePairingCode } from './lib/api';
 import { createLiveTranscriptionController, mergeTranscript } from './lib/liveStt';
@@ -20,7 +19,7 @@ import {
 const WAVEFORM_BARS = 48;
 import { toSpokenScript } from './lib/speechScript';
 import { runTTSStreamQueue, splitSpokenSentences } from './lib/ttsStream';
-import { isAdminAuth, isChatOnlyAuth } from './lib/auth';
+import { isAdminAuth, isChatOnlyAuth, USER_WORKSPACE_ALIAS } from './lib/auth';
 import { TaijiWsClient, type ConnectionState } from './lib/ws';
 import { LoginScreen } from './components/LoginScreen';
 import { Sidebar } from './components/Sidebar';
@@ -83,7 +82,6 @@ export function App() {
   const [authEpoch, setAuthEpoch] = useState(0);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sidebar, setSidebar] = useState<ProjectsSidebar | null>(null);
-  const [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>([]);
   const [activeProject, setActiveProject] = useState('');
   const [activeSession, setActiveSession] = useState('');
   const [sessionName, setSessionName] = useState('');
@@ -245,10 +243,6 @@ export function App() {
     try {
       const sb = await api.sidebar(proj, sess);
       setSidebar(sb);
-      api
-        .listProjects()
-        .then((res) => setWorkspaceProjects(res.projects ?? []))
-        .catch(() => {});
       return sb;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -856,7 +850,10 @@ export function App() {
         const sb = await refreshSidebar();
         if (sessionId === activeSession && projectRoot === activeProject) {
           const all = [...(sb?.folders ?? []), ...(sb?.projects ?? [])];
-          const next = (all.find((g) => g.root === projectRoot)?.sessions ?? [])[0];
+          const next =
+            projectRoot === USER_WORKSPACE_ALIAS
+              ? (sb?.chats ?? [])[0]
+              : (all.find((g) => g.root === projectRoot)?.sessions ?? [])[0];
           if (next) {
             handleSelectSession(projectRoot, next.id);
           } else {
@@ -1083,7 +1080,6 @@ export function App() {
     <div className="app-shell" data-testid="app.shell">
       <Sidebar
         sidebar={sidebar}
-        workspaceProjects={workspaceProjects}
         auth={auth}
         activeProject={activeProject}
         activeSession={activeSession}
@@ -1099,25 +1095,37 @@ export function App() {
         onOpenProjectSettings={
           isAdmin ? (root) => setProjectSettingsRoot(root) : undefined
         }
-        onCreateProject={async (name) => {
-          await api.createProject({ name });
-          const res = await api.listProjects();
-          setWorkspaceProjects(res.projects ?? []);
+        onReorderSections={(sections) => {
+          void api
+            .reorderSidebar({ sections }, activeProject, activeSession)
+            .then((sb) => setSidebar(sb))
+            .catch((e) => setError(e instanceof Error ? e.message : String(e)));
         }}
-        onDeleteProject={async (projectId) => {
-          await api.deleteProject(projectId);
-          const res = await api.listProjects();
-          setWorkspaceProjects(res.projects ?? []);
+        onReorderGroups={(kind, roots) => {
+          const payload = kind === 'folders' ? { folders: roots } : { projects: roots };
+          void api
+            .reorderSidebar(payload, activeProject, activeSession)
+            .then((sb) => setSidebar(sb))
+            .catch((e) => setError(e instanceof Error ? e.message : String(e)));
         }}
-        onAddProjectFolder={async (projectId, folderPath) => {
-          await api.addProjectFolder(projectId, folderPath);
-          const res = await api.listProjects();
-          setWorkspaceProjects(res.projects ?? []);
-        }}
-        onRemoveProjectFolder={async (projectId, folderPath) => {
-          await api.removeProjectFolder(projectId, folderPath);
-          const res = await api.listProjects();
-          setWorkspaceProjects(res.projects ?? []);
+        onMoveSession={(fromRoot, toRoot, sessionId, toIndex) => {
+          void api
+            .moveSession({
+              from_root: fromRoot,
+              to_root: toRoot,
+              session_id: sessionId,
+              to_index: toIndex,
+              current_project: activeProject,
+              current_session: activeSession,
+            })
+            .then((sb) => {
+              setSidebar(sb);
+              if (sessionId === activeSession && fromRoot !== toRoot) {
+                setActiveProject(toRoot);
+                ensureWsClient().connect(toRoot, sessionId);
+              }
+            })
+            .catch((e) => setError(e instanceof Error ? e.message : String(e)));
         }}
         onOpenAdminConsole={isAdmin ? () => setAdminOpen(true) : undefined}
         onOpenAccount={() => setAccountOpen(true)}

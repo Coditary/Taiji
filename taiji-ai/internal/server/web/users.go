@@ -28,9 +28,9 @@ const (
 	StatusApproved = "approved"
 	StatusPending  = "pending"
 
-	// userWorkspaceAlias is the virtual project_root exposed to chat-only users
+	// userWorkspaceAlias is the virtual project_root exposed for standalone chats
 	// so real host filesystem paths are never revealed.
-	userWorkspaceAlias = "user:chats"
+	userWorkspaceAlias = taijicfg.UserWorkspaceAlias
 
 	pbkdf2Iterations = 210000
 	pbkdf2SaltLen    = 16

@@ -11,11 +11,14 @@
 
 #include <tuinator/render/text.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 
 namespace {
+
+constexpr const char* kUserChatsAlias = "user:chats";
 
 std::string json_unescape(const std::string& value) {
     std::string out;
@@ -268,10 +271,100 @@ void SessionSidebar::parse_project_groups(const std::string& json, const std::st
     }
 }
 
+void SessionSidebar::parse_chats(const std::string& json, std::vector<SessionItem>& out) {
+    const std::string needle = "\"chats\":";
+    const std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) {
+        return;
+    }
+    std::size_t i = pos + needle.size();
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) {
+        ++i;
+    }
+    if (i >= json.size() || json[i] != '[') {
+        return;
+    }
+    int depth = 0;
+    const std::size_t start = i;
+    std::string chats_array;
+    for (; i < json.size(); ++i) {
+        if (json[i] == '[') {
+            ++depth;
+        } else if (json[i] == ']') {
+            --depth;
+            if (depth == 0) {
+                chats_array = json.substr(start, i - start + 1);
+                break;
+            }
+        }
+    }
+    if (chats_array.empty()) {
+        return;
+    }
+    const std::string current_session = json_extract_string(json, "current_session");
+    for (const std::string& session_json : json_split_objects(chats_array)) {
+        SessionItem item;
+        item.project_root = kUserChatsAlias;
+        item.session_id = json_extract_string(session_json, "id");
+        item.name = json_extract_string(session_json, "name");
+        item.created_at = json_extract_string(session_json, "created_at");
+        item.active = !current_session.empty() && item.session_id == current_session;
+        if (item.name.empty()) {
+            const std::string fallback = ui_shell("sidebar.new_session");
+            item.name = fallback.empty() ? "New Session" : fallback;
+        }
+        if (!item.session_id.empty()) {
+            out.push_back(std::move(item));
+        }
+    }
+}
+
+void SessionSidebar::parse_section_order(const std::string& json, std::vector<std::string>& out) {
+    out.clear();
+    const std::string needle = "\"section_order\":";
+    const std::size_t pos = json.find(needle);
+    if (pos != std::string::npos) {
+        std::size_t i = pos + needle.size();
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) {
+            ++i;
+        }
+        if (i < json.size() && json[i] == '[') {
+            ++i;
+            while (i < json.size() && json[i] != ']') {
+                while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == ',')) {
+                    ++i;
+                }
+                if (i >= json.size() || json[i] != '"') {
+                    break;
+                }
+                ++i;
+                std::string raw;
+                while (i < json.size() && json[i] != '"') {
+                    raw.push_back(json[i++]);
+                }
+                if (i < json.size() && json[i] == '"') {
+                    ++i;
+                }
+                if ((raw == "chats" || raw == "folders" || raw == "projects") &&
+                    std::find(out.begin(), out.end(), raw) == out.end()) {
+                    out.push_back(raw);
+                }
+            }
+        }
+    }
+    for (const char* def : {"chats", "folders", "projects"}) {
+        if (std::find(out.begin(), out.end(), def) == out.end()) {
+            out.emplace_back(def);
+        }
+    }
+}
+
 void SessionSidebar::refresh(uint64_t taiji_handle) {
     const std::string prev_session = current_session_;
     folders_.clear();
     projects_.clear();
+    chats_.clear();
+    section_order_ = {"chats", "folders", "projects"};
     current_project_.clear();
     current_session_.clear();
     if (taiji_handle == 0) {
@@ -295,8 +388,10 @@ void SessionSidebar::refresh(uint64_t taiji_handle) {
     if (!prev_session.empty() && prev_session != current_session_) {
         draft_title_.clear();
     }
+    parse_section_order(json, section_order_);
     parse_project_groups(json, "folders", folders_);
     parse_project_groups(json, "projects", projects_);
+    parse_chats(json, chats_);
 
     rebuild_rows();
     mark_dirty();
@@ -306,13 +401,17 @@ void SessionSidebar::apply_list_json(const std::string& json) {
     const std::string prev_session = current_session_;
     folders_.clear();
     projects_.clear();
+    chats_.clear();
+    section_order_ = {"chats", "folders", "projects"};
     current_project_ = json_extract_string(json, "current_project");
     current_session_ = json_extract_string(json, "current_session");
     if (!prev_session.empty() && prev_session != current_session_) {
         draft_title_.clear();
     }
+    parse_section_order(json, section_order_);
     parse_project_groups(json, "folders", folders_);
     parse_project_groups(json, "projects", projects_);
+    parse_chats(json, chats_);
     rebuild_rows();
     mark_dirty();
 }
@@ -418,6 +517,14 @@ void SessionSidebar::rebuild_rows() {
         if (!current_session_listed) {
             check_groups(projects_);
         }
+        if (!current_session_listed) {
+            for (const SessionItem& session : chats_) {
+                if (session.session_id == current_session_) {
+                    current_session_listed = true;
+                    break;
+                }
+            }
+        }
     }
 
     const auto append_section = [&](const std::string& title, const std::string& section_key,
@@ -430,7 +537,10 @@ void SessionSidebar::rebuild_rows() {
         rows_.push_back(std::move(section));
 
         for (const ProjectGroup& project : groups) {
-            rows_.push_back(Row{.kind = Row::Kind::ProjectHeader, .project_root = project.root, .label = project.name});
+            rows_.push_back(Row{.kind = Row::Kind::ProjectHeader,
+                                .project_root = project.root,
+                                .label = project.name,
+                                .is_project = section_key == "projects"});
             if (is_project_collapsed(project.root)) {
                 continue;
             }
@@ -469,14 +579,65 @@ void SessionSidebar::rebuild_rows() {
         }
     };
 
-    const std::string folders_title = ui_shell("sidebar.folders");
-    append_section(folders_title.empty() ? "FOLDERS" : folders_title, "folders", folders_, true);
-    const std::string projects_title = ui_shell("sidebar.projects");
-    append_section(projects_title.empty() ? "PROJECTS" : projects_title, "projects", projects_, true);
+    const auto append_chats_section = [&]() {
+        const std::string chats_title = ui_shell("sidebar.chats");
+        Row section;
+        section.kind = Row::Kind::SectionHeader;
+        section.section_key = "chats";
+        section.label = chats_title.empty() ? "CHATS" : chats_title;
+        section.section_add = true;
+        rows_.push_back(std::move(section));
+
+        const bool insert_draft_row =
+            !current_session_listed && !current_session_.empty() && current_project_ == kUserChatsAlias;
+        if (insert_draft_row) {
+            rows_.push_back(Row{
+                .kind = Row::Kind::Session,
+                .project_root = kUserChatsAlias,
+                .session_id = current_session_,
+                .label = draft_title_.empty() ? "New Chat" : draft_title_,
+                .suffix = "",
+                .active = true,
+            });
+        }
+        for (const SessionItem& session : chats_) {
+            std::string label = session.name;
+            if (session.active && is_placeholder_session_name(label) && !draft_title_.empty()) {
+                label = draft_title_;
+            }
+            rows_.push_back(Row{
+                .kind = Row::Kind::Session,
+                .project_root = kUserChatsAlias,
+                .session_id = session.session_id,
+                .label = std::move(label),
+                .suffix = format_relative_time(session.created_at),
+                .active = session.active,
+            });
+        }
+        if (chats_.empty() && !insert_draft_row) {
+            const std::string hint = ui_shell("sidebar.no_sessions");
+            rows_.push_back(Row{.kind = Row::Kind::EmptyHint,
+                                 .project_root = kUserChatsAlias,
+                                 .label = hint.empty() ? "(no chats yet)" : hint});
+        }
+    };
+
+    for (const std::string& key : section_order_) {
+        if (key == "chats") {
+            append_chats_section();
+        } else if (key == "folders") {
+            const std::string folders_title = ui_shell("sidebar.folders");
+            append_section(folders_title.empty() ? "FOLDERS" : folders_title, "folders", folders_, true);
+        } else if (key == "projects") {
+            const std::string projects_title = ui_shell("sidebar.projects");
+            append_section(projects_title.empty() ? "PROJECTS" : projects_title, "projects", projects_, true);
+        }
+    }
 
     if (scroll_offset_ > static_cast<int>(rows_.size())) {
         scroll_offset_ = 0;
     }
+    sync_hit_regions();
 }
 
 std::string SessionSidebar::format_relative_time(const std::string& iso_time) const {
@@ -540,7 +701,7 @@ std::string SessionSidebar::truncate_label(const std::string& text, int max_cols
 }
 
 tuinator::Size SessionSidebar::preferred_size() const {
-    return {width_hint_, std::max(8, static_cast<int>(rows_.size()))};
+    return {width_hint_, std::max(8, static_cast<int>(rows_.size()) + 2)};
 }
 
 void SessionSidebar::layout(tuinator::Rect bounds) {
@@ -595,9 +756,13 @@ void SessionSidebar::sync_hit_regions() {
         }
         if (row.kind == Row::Kind::SectionHeader && row.section_add) {
             const int btn_w = tuinator::text_display_width(kProjectNewGlyph) + 1;
-            auto btn = std::make_unique<SidebarHitRegion>(taiji::ui::test_id::kSessionSidebarAddFolder);
-            btn->layout({trailing_action_button_x(), paint_y, btn_w, 1});
-            hit_regions_.push_back(std::move(btn));
+            const char* btn_id = row.section_key == "chats" ? taiji::ui::test_id::kSessionSidebarNewChat
+                                                             : taiji::ui::test_id::kSessionSidebarAddFolder;
+            if (row.section_key == "chats" || row.section_key == "folders") {
+                auto btn = std::make_unique<SidebarHitRegion>(btn_id);
+                btn->layout({trailing_action_button_x(), paint_y, btn_w, 1});
+                hit_regions_.push_back(std::move(btn));
+            }
         }
     }
 }
@@ -712,6 +877,14 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             style.background_rgb = ui_badge_bg();
             row_fill.background_rgb = ui_badge_bg();
         }
+        if (drag_active_ && row_index == drag_source_row_) {
+            style.dim = true;
+        }
+        if (drag_active_ && row_index == drag_target_row_) {
+            style.background_rgb = ui_badge_bg();
+            row_fill.background_rgb = ui_badge_bg();
+            style.underline = true;
+        }
         if (session_complete_ms > 0) {
             tuinator::Rgb base_bg = row.active ? ui_list_active_bg() : ui_sidebar_bg();
             if (row_fill.background_rgb.has_value()) {
@@ -728,8 +901,10 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         if (row.kind == Row::Kind::SectionHeader) {
             text = row.label;
         } else if (row.kind == Row::Kind::ProjectHeader) {
-            const char* chevron = is_project_collapsed(row.project_root) ? "▸" : "▾";
-            text = std::string(chevron) + " " + row.label;
+            const char* icon = row.is_project
+                                   ? kNfProject
+                                   : (is_project_collapsed(row.project_root) ? kNfFolder : kNfFolderOpen);
+            text = std::string(icon) + " " + row.label;
         } else if (row.kind == Row::Kind::EmptyHint) {
             style.dim = true;
             style.foreground_rgb = ui_secondary_text();
@@ -742,7 +917,8 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
 
         const bool show_action =
             (row.kind == Row::Kind::ProjectHeader) || (row.kind == Row::Kind::SectionHeader && row.section_add);
-        const int new_btn_cols = show_action ? tuinator::text_display_width(kProjectNewGlyph) + 1 : 0;
+        const bool paint_action = show_action && row_index == hovered_row_;
+        const int new_btn_cols = paint_action ? tuinator::text_display_width(kProjectNewGlyph) + 1 : 0;
 
         std::string left_draw;
         tuinator::Style left_style = style;
@@ -803,11 +979,14 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         } else {
             ctx.canvas.draw_text({pad, paint_y}, text, draw_style);
         }
-        if (show_action) {
+        if (paint_action) {
             tuinator::Style plus_style = ui_accent_on_sidebar();
             plus_style.bold = true;
+            if (row_fill.background_rgb.has_value()) {
+                plus_style.background_rgb = row_fill.background_rgb;
+            }
             ctx.canvas.draw_text({trailing_action_button_x(), paint_y}, kProjectNewGlyph,
-                                 ui_resolve_sidebar_text(ctx, *this, plus_style));
+                                 resolve_row_text(plus_style));
         }
         if (!suffix_draw.empty()) {
             tuinator::Style suffix_style = ui_secondary_style(theme_);
@@ -844,13 +1023,185 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
     }
 }
 
+void SessionSidebar::reset_drag() {
+    if (drag_has_candidate_ || drag_active_ || drag_target_row_ >= 0) {
+        drag_has_candidate_ = false;
+        drag_active_ = false;
+        drag_source_row_ = -1;
+        drag_press_y_ = -1;
+        drag_target_row_ = -1;
+        mark_dirty();
+    }
+}
+
+int SessionSidebar::resolve_drop_target(int local_y) const {
+    if (rows_.empty()) {
+        return -1;
+    }
+    const int row_index = row_at_y(local_y);
+    if (row_index < 0) {
+        return -1;
+    }
+    if (row_index >= static_cast<int>(rows_.size())) {
+        return static_cast<int>(rows_.size()) - 1;
+    }
+    return row_index;
+}
+
+void SessionSidebar::finish_drag(int local_y) {
+    const int src_index = drag_source_row_;
+    const int dst_index = resolve_drop_target(local_y);
+    reset_drag();
+
+    if (src_index < 0 || src_index >= static_cast<int>(rows_.size()) || dst_index < 0 ||
+        dst_index >= static_cast<int>(rows_.size()) || src_index == dst_index) {
+        return;
+    }
+
+    const Row src = rows_[static_cast<std::size_t>(src_index)];
+    const Row dst = rows_[static_cast<std::size_t>(dst_index)];
+
+    const auto section_of_row = [&](int idx) -> std::string {
+        for (int i = idx; i >= 0; --i) {
+            if (rows_[static_cast<std::size_t>(i)].kind == Row::Kind::SectionHeader) {
+                return rows_[static_cast<std::size_t>(i)].section_key;
+            }
+        }
+        return "";
+    };
+
+    if (src.kind == Row::Kind::SectionHeader) {
+        const std::string target_section = section_of_row(dst_index);
+        if (target_section.empty() || target_section == src.section_key) {
+            return;
+        }
+        auto from_it = std::find(section_order_.begin(), section_order_.end(), src.section_key);
+        auto to_it = std::find(section_order_.begin(), section_order_.end(), target_section);
+        if (from_it == section_order_.end() || to_it == section_order_.end()) {
+            return;
+        }
+        const int from_pos = static_cast<int>(std::distance(section_order_.begin(), from_it));
+        const int to_pos = static_cast<int>(std::distance(section_order_.begin(), to_it));
+        std::string moved = std::move(section_order_[static_cast<std::size_t>(from_pos)]);
+        section_order_.erase(section_order_.begin() + from_pos);
+        section_order_.insert(section_order_.begin() + to_pos, std::move(moved));
+        rebuild_rows();
+        mark_dirty();
+        if (on_reorder_sections_) {
+            on_reorder_sections_(section_order_);
+        }
+        return;
+    }
+
+    if (src.kind == Row::Kind::ProjectHeader) {
+        const std::string src_kind = section_of_row(src_index);
+        const std::string dst_kind = section_of_row(dst_index);
+        if (src_kind.empty() || src_kind != dst_kind || src.project_root == dst.project_root ||
+            dst.project_root.empty()) {
+            return;
+        }
+        std::vector<ProjectGroup>& groups = (src_kind == "folders") ? folders_ : projects_;
+        int from_pos = -1;
+        int to_pos = -1;
+        for (int i = 0; i < static_cast<int>(groups.size()); ++i) {
+            if (groups[static_cast<std::size_t>(i)].root == src.project_root) {
+                from_pos = i;
+            }
+            if (groups[static_cast<std::size_t>(i)].root == dst.project_root) {
+                to_pos = i;
+            }
+        }
+        if (from_pos < 0 || to_pos < 0 || from_pos == to_pos) {
+            return;
+        }
+        ProjectGroup moved = std::move(groups[static_cast<std::size_t>(from_pos)]);
+        groups.erase(groups.begin() + from_pos);
+        groups.insert(groups.begin() + to_pos, std::move(moved));
+        std::vector<std::string> roots;
+        roots.reserve(groups.size());
+        for (const ProjectGroup& g : groups) {
+            roots.push_back(g.root);
+        }
+        rebuild_rows();
+        mark_dirty();
+        if (on_reorder_groups_) {
+            on_reorder_groups_(src_kind, roots);
+        }
+        return;
+    }
+
+    if (src.kind == Row::Kind::Session && !src.session_id.empty()) {
+        std::string dst_root;
+        int target_idx = 0;
+        if (dst.kind == Row::Kind::SectionHeader && dst.section_key == "chats") {
+            dst_root = kUserChatsAlias;
+            target_idx = 0;
+        } else if (dst.kind == Row::Kind::ProjectHeader || dst.kind == Row::Kind::EmptyHint) {
+            dst_root = dst.project_root;
+            target_idx = 0;
+        } else if (dst.kind == Row::Kind::Session) {
+            dst_root = dst.project_root;
+            const auto find_session_index = [&](const std::string& root, const std::string& sid) -> int {
+                if (root == kUserChatsAlias) {
+                    for (int i = 0; i < static_cast<int>(chats_.size()); ++i) {
+                        if (chats_[static_cast<std::size_t>(i)].session_id == sid) {
+                            return i;
+                        }
+                    }
+                    return 0;
+                }
+                for (const std::vector<ProjectGroup>* list : {&folders_, &projects_}) {
+                    for (const ProjectGroup& g : *list) {
+                        if (g.root != root) {
+                            continue;
+                        }
+                        for (int i = 0; i < static_cast<int>(g.sessions.size()); ++i) {
+                            if (g.sessions[static_cast<std::size_t>(i)].session_id == sid) {
+                                return i;
+                            }
+                        }
+                    }
+                }
+                return 0;
+            };
+            target_idx = find_session_index(dst_root, dst.session_id);
+        } else {
+            return;
+        }
+        if (dst_root.empty()) {
+            return;
+        }
+        if (on_move_session_) {
+            on_move_session_(src.project_root, dst_root, src.session_id, target_idx);
+        }
+    }
+}
+
 bool SessionSidebar::handle_event(const tuinator::Event& event) {
     const auto* mouse = std::get_if<tuinator::MouseEvent>(&event);
     if (mouse != nullptr) {
         const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
         if (mouse->action == tuinator::MouseAction::Move) {
-            const int row = row_at_y(local.y);
-            const bool in_settings = is_settings_click(local.x, local.y);
+            const bool inside = bounds_.contains(mouse->position);
+            if (drag_has_candidate_) {
+                if (!mouse->left_pressed) {
+                    reset_drag();
+                } else {
+                    if (std::abs(local.y - drag_press_y_) >= 1) {
+                        drag_active_ = true;
+                    }
+                    if (drag_active_) {
+                        const int target = inside ? resolve_drop_target(local.y) : -1;
+                        if (target != drag_target_row_) {
+                            drag_target_row_ = target;
+                            mark_dirty();
+                        }
+                    }
+                    return true;
+                }
+            }
+            const int row = inside ? row_at_y(local.y) : -1;
+            const bool in_settings = inside && is_settings_click(local.x, local.y);
             if (row != hovered_row_) {
                 hovered_row_ = row;
                 mark_dirty();
@@ -859,11 +1210,14 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
                 settings_hover_ = in_settings;
                 mark_dirty();
             }
-            return bounds_.contains(mouse->position);
+            return inside;
         }
         if (mouse->action == tuinator::MouseAction::Press || mouse->action == tuinator::MouseAction::Click ||
             mouse->action == tuinator::MouseAction::Release) {
             if (!bounds_.contains(mouse->position)) {
+                if (mouse->action == tuinator::MouseAction::Release) {
+                    reset_drag();
+                }
                 return false;
             }
 
@@ -886,9 +1240,32 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
                 return true;
             }
 
+            if (mouse->action == tuinator::MouseAction::Press) {
+                const int row_index = row_at_y(local.y);
+                if (!is_settings_click(local.x, local.y) && !is_trailing_action_click(local.x, local.y) &&
+                    row_index >= 0 && row_index < static_cast<int>(rows_.size())) {
+                    const Row::Kind kind = rows_[static_cast<std::size_t>(row_index)].kind;
+                    if (kind == Row::Kind::SectionHeader || kind == Row::Kind::ProjectHeader ||
+                        kind == Row::Kind::Session) {
+                        drag_has_candidate_ = true;
+                        drag_active_ = false;
+                        drag_source_row_ = row_index;
+                        drag_press_y_ = local.y;
+                        drag_target_row_ = row_index;
+                    }
+                }
+                return true;
+            }
+
             if (mouse->action != tuinator::MouseAction::Release) {
                 return true;
             }
+
+            if (drag_active_) {
+                finish_drag(local.y);
+                return true;
+            }
+            reset_drag();
 
             if (is_settings_click(local.x, local.y)) {
                 if (on_settings_) {
@@ -905,7 +1282,9 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
 
             if (row.kind == Row::Kind::SectionHeader) {
                 if (is_trailing_action_click(local.x, local.y)) {
-                    if (row.section_key == "projects" && on_add_project_) {
+                    if (row.section_key == "chats" && on_new_) {
+                        on_new_(kUserChatsAlias);
+                    } else if (row.section_key == "projects" && on_add_project_) {
                         on_add_project_();
                     } else if (on_add_folder_) {
                         on_add_folder_();

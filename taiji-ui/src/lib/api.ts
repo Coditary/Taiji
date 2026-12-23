@@ -174,6 +174,34 @@ export const api = {
     return request<ProjectsSidebar>(`/api/v1/sidebar${qs ? `?${qs}` : ''}`);
   },
 
+  reorderSidebar: (
+    payload: { sections?: string[]; folders?: string[]; projects?: string[] },
+    projectRoot?: string,
+    sessionId?: string,
+  ) => {
+    const params = new URLSearchParams();
+    if (projectRoot) params.set('project_root', projectRoot);
+    if (sessionId) params.set('session_id', sessionId);
+    const qs = params.toString();
+    return request<ProjectsSidebar>(`/api/v1/sidebar/order${qs ? `?${qs}` : ''}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  moveSession: (payload: {
+    from_root: string;
+    to_root: string;
+    session_id: string;
+    to_index: number;
+    current_project?: string;
+    current_session?: string;
+  }) =>
+    request<ProjectsSidebar>('/api/v1/sidebar/sessions/move', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   openWorkspace: (path: string, local = false) =>
     request<ProjectsSidebar>('/api/v1/workspaces/open', {
       method: 'POST',

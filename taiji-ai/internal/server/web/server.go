@@ -130,6 +130,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/mobile/taiji.apk", s.handleDownloadAPK)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/sidebar", s.handleSidebar)
+	s.mux.HandleFunc("POST /api/v1/sidebar/order", s.handleSidebarOrder)
+	s.mux.HandleFunc("POST /api/v1/sidebar/sessions/move", s.handleMoveSession)
 	s.mux.HandleFunc("POST /api/v1/workspaces/open", s.handleWorkspaceOpen)
 	s.mux.HandleFunc("POST /api/v1/workspaces/remove", s.handleWorkspaceRemove)
 	s.mux.HandleFunc("GET /api/v1/projects", s.handleWorkspaceProjectsList)
@@ -328,29 +330,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if p.IsChatOnlyUser() {
-		diskRoot, displayRoot, err := s.resolveWorkspaceRoot(p, r.URL.Query().Get("project_root"), true)
-		if err != nil {
-			writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
-			return
-		}
-		sidebar, err := session.BuildUserSidebar(diskRoot, displayRoot, "Chats", r.URL.Query().Get("session_id"))
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
-			return
-		}
-		writeJSON(w, http.StatusOK, sidebar)
-		return
-	}
-
-	root, _, err := s.resolveWorkspaceRoot(p, r.URL.Query().Get("project_root"), true)
+	sidebar, status, err := s.buildSidebarPayload(p, r.URL.Query().Get("project_root"), r.URL.Query().Get("session_id"))
 	if err != nil {
-		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
-		return
-	}
-	sidebar, err := session.BuildSidebar(root, r.URL.Query().Get("session_id"))
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "internal"})
+		code := "internal"
+		if status == http.StatusForbidden {
+			code = "forbidden"
+		}
+		writeJSON(w, status, APIError{Error: err.Error(), Code: code})
 		return
 	}
 	writeJSON(w, http.StatusOK, sidebar)
@@ -453,7 +439,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
 		return
 	}
-	snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), diskRoot, displayRoot, sessionID, p.IsChatOnlyUser())
+	snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), diskRoot, displayRoot, sessionID, p.IsChatOnlyUser() || displayRoot == userWorkspaceAlias)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
 		return
@@ -484,12 +470,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	diskRoot, _, err := s.resolveWorkspaceRoot(p, body.ProjectRoot, false)
+	diskRoot, displayRoot, err := s.resolveWorkspaceRoot(p, body.ProjectRoot, false)
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
 		return
 	}
-	runID, err := s.runner.StartChatForOwnerWithPolicy(r.Context(), p.OwnerKey(), diskRoot, sessionID, body.Goal, body.Provider, body.Think, p.IsChatOnlyUser(), p.Policy)
+	runID, err := s.runner.StartChatForOwnerWithPolicy(r.Context(), p.OwnerKey(), diskRoot, sessionID, body.Goal, body.Provider, body.Think, p.IsChatOnlyUser() || displayRoot == userWorkspaceAlias, p.Policy)
 	if errors.Is(err, ErrRunAlreadyActive) {
 		writeJSON(w, http.StatusConflict, APIError{Error: err.Error(), Code: "conflict"})
 		return
@@ -630,7 +616,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	go client.writePump(ctx)
 
 	if sessionID != "" {
-		snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), diskRoot, displayRoot, sessionID, p.IsChatOnlyUser())
+		snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), diskRoot, displayRoot, sessionID, p.IsChatOnlyUser() || displayRoot == userWorkspaceAlias)
 		if err == nil {
 			s.hub.Send(client, "snapshot", snap)
 		}
@@ -660,7 +646,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					client.projectRoot = nextDisk
 					client.displayRoot = nextDisplay
 					s.hub.setClientSession(client, sub.SessionID)
-					if snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), nextDisk, nextDisplay, sub.SessionID, p.IsChatOnlyUser()); err == nil {
+					if snap, err := s.hub.SnapshotForOwner(p.OwnerKey(), nextDisk, nextDisplay, sub.SessionID, p.IsChatOnlyUser() || nextDisplay == userWorkspaceAlias); err == nil {
 						s.hub.Send(client, "snapshot", snap)
 					}
 				}
@@ -672,7 +658,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				Think    string `json:"think"`
 			}
 			if json.Unmarshal(msg.Payload, &chat) == nil && client.sessionID != "" {
-				_, _ = s.runner.StartChatForOwnerWithPolicy(ctx, p.OwnerKey(), client.projectRoot, client.sessionID, chat.Goal, chat.Provider, chat.Think, p.IsChatOnlyUser(), p.Policy)
+				_, _ = s.runner.StartChatForOwnerWithPolicy(ctx, p.OwnerKey(), client.projectRoot, client.sessionID, chat.Goal, chat.Provider, chat.Think, p.IsChatOnlyUser() || client.displayRoot == userWorkspaceAlias, p.Policy)
 			}
 		case "cancel":
 			if client.sessionID != "" {

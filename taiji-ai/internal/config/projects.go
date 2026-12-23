@@ -4,12 +4,40 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
 
 const projectsFile = "projects.json"
+
+// UserWorkspaceAlias is the virtual project_root for standalone project-independent chats.
+const UserWorkspaceAlias = "user:chats"
+
+// AdminChatsRoot returns the on-disk directory holding standalone chats for the local admin.
+func AdminChatsRoot() string {
+	dir := strings.TrimSpace(GlobalStateDir())
+	if dir == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.Join(dir, "user-workspaces", "admin"))
+}
+
+func isUserWorkspacePath(root string) bool {
+	base := strings.TrimSpace(GlobalStateDir())
+	if base == "" {
+		return false
+	}
+	wsBase := filepath.Clean(filepath.Join(base, "user-workspaces"))
+	clean := cleanProjectRoot(root)
+	if clean == "" {
+		return false
+	}
+	rel, err := filepath.Rel(wsBase, clean)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
 
 // ProjectEntry tracks a known Taiji project root for the session sidebar.
 type ProjectEntry struct {
@@ -39,8 +67,10 @@ type ProjectSessions struct {
 type ProjectsSidebar struct {
 	CurrentProject string            `json:"current_project"`
 	CurrentSession string            `json:"current_session"`
+	SectionOrder   []string          `json:"section_order,omitempty"`
 	Folders        []ProjectSessions `json:"folders"`
 	Projects       []ProjectSessions `json:"projects"`
+	Chats          []SessionEntry    `json:"chats,omitempty"`
 }
 
 func projectsRegistryPath() string {
@@ -70,17 +100,21 @@ func RegisterProjectNamed(root, name string, local bool) error {
 
 	entries, _ := loadProjectsRegistry()
 	found := false
+	changed := false
 	now := time.Now().UTC()
 	for i, entry := range entries {
 		if cleanProjectRoot(entry.Root) == root {
-			entries[i].LastAccessed = now
-			if local {
+			// Keep existing position stable; revisiting a folder/project must not jump it to the top.
+			if local && !entries[i].Local {
 				entries[i].Local = true
+				changed = true
 			}
-			if displayName != "" {
+			if displayName != "" && entries[i].Name != displayName {
 				entries[i].Name = displayName
+				changed = true
 			} else if strings.TrimSpace(entries[i].Name) == "" {
 				entries[i].Name = projectDisplayName(root)
+				changed = true
 			}
 			found = true
 			break
@@ -90,14 +124,83 @@ func RegisterProjectNamed(root, name string, local bool) error {
 		if displayName == "" {
 			displayName = projectDisplayName(root)
 		}
-		entries = append(entries, ProjectEntry{
+		// Newly added folders/projects appear at the top once.
+		entry := ProjectEntry{
 			Root:         root,
 			Name:         displayName,
 			Local:        local,
 			LastAccessed: now,
-		})
+		}
+		entries = append([]ProjectEntry{entry}, entries...)
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	return saveProjectsRegistry(entries)
+}
+
+// ReorderProjects updates the persisted order of folders (folders=true) or projects (folders=false)
+// inside projects.json while keeping all other entries intact.
+func ReorderProjects(orderedRoots []string, folders bool) error {
+	entries, err := loadProjectsRegistry()
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+
+	groupByRoot := map[string]ProjectEntry{}
+	existingOrder := make([]string, 0)
+	for _, e := range entries {
+		if e.Local != folders {
+			continue
+		}
+		r := cleanProjectRoot(e.Root)
+		if r == "" {
+			continue
+		}
+		if _, dup := groupByRoot[r]; !dup {
+			groupByRoot[r] = e
+			existingOrder = append(existingOrder, r)
+		}
+	}
+	if len(existingOrder) == 0 {
+		return nil
+	}
+
+	seen := map[string]struct{}{}
+	reordered := make([]ProjectEntry, 0, len(existingOrder))
+	for _, raw := range orderedRoots {
+		r := cleanProjectRoot(raw)
+		if _, dup := seen[r]; dup {
+			continue
+		}
+		if entry, ok := groupByRoot[r]; ok {
+			seen[r] = struct{}{}
+			reordered = append(reordered, entry)
+		}
+	}
+	for _, r := range existingOrder {
+		if _, ok := seen[r]; !ok {
+			reordered = append(reordered, groupByRoot[r])
+		}
+	}
+
+	next := make([]ProjectEntry, 0, len(entries))
+	idx := 0
+	for _, e := range entries {
+		if e.Local == folders {
+			if idx < len(reordered) {
+				next = append(next, reordered[idx])
+				idx++
+			}
+			continue
+		}
+		next = append(next, e)
+	}
+	return saveProjectsRegistry(next)
 }
 
 // UnregisterProject removes a project root from the global registry (sidebar list only).
@@ -154,9 +257,6 @@ func saveProjectsRegistry(entries []ProjectEntry) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].LastAccessed.After(entries[j].LastAccessed)
-	})
 	raw, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
@@ -206,7 +306,7 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 
 	add := func(entry ProjectEntry) {
 		root := cleanProjectRoot(entry.Root)
-		if root == "" {
+		if root == "" || isUserWorkspacePath(root) {
 			return
 		}
 		if _, ok := seen[root]; ok {
@@ -246,15 +346,6 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 		}
 	}
 
-	sort.Slice(visible, func(i, j int) bool {
-		if visible[i].Root == currentRoot {
-			return true
-		}
-		if visible[j].Root == currentRoot {
-			return false
-		}
-		return visible[i].LastAccessed.After(visible[j].LastAccessed)
-	})
 	return visible, nil
 }
 

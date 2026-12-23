@@ -218,6 +218,13 @@ func (s *Server) isInsideUsersWorkspace(absPath string) bool {
 	return rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")
 }
 
+func adminChatUserID(p Principal) string {
+	if id := strings.TrimSpace(p.UserID); id != "" {
+		return id
+	}
+	return ownerAdmin
+}
+
 // resolveWorkspaceRoot maps a client-supplied project_root to an on-disk root
 // and a safe display root according to the caller's role.
 func (s *Server) resolveWorkspaceRoot(p Principal, rawRoot string, allowEmptyAdmin bool) (diskRoot string, displayRoot string, err error) {
@@ -236,6 +243,13 @@ func (s *Server) resolveWorkspaceRoot(p Principal, rawRoot string, allowEmptyAdm
 		return "", "", fmt.Errorf("forbidden")
 	}
 	trimmed := strings.TrimSpace(rawRoot)
+	if trimmed == userWorkspaceAlias {
+		uRoot, err := s.userWorkspaceRoot(adminChatUserID(p))
+		if err != nil {
+			return "", "", err
+		}
+		return uRoot, userWorkspaceAlias, nil
+	}
 	if trimmed == "" && allowEmptyAdmin {
 		if s.rt != nil && s.rt.Config != nil {
 			root := filepath.Clean(strings.TrimSpace(s.rt.Config.Root))

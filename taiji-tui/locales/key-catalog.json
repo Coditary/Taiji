@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 514,
+  "key_count": 515,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -418,6 +418,7 @@
       "sidebar.agent_state",
       "sidebar.agents_section",
       "sidebar.agents_section_count",
+      "sidebar.chats",
       "sidebar.connected",
       "sidebar.decisions",
       "sidebar.decisions_section",
@@ -2484,6 +2485,11 @@
       "module": "shell",
       "key": "sidebar.agents_section_count",
       "en": "AGENTS ({count})"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.chats",
+      "en": "CHATS"
     },
     {
       "module": "shell",

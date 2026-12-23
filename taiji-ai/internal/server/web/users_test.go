@@ -331,6 +331,91 @@ func TestUserManagementAndChatOnlyIsolation(t *testing.T) {
 				}
 			}
 		}
+		for _, s := range adminSB.Chats {
+			if s.ID == aliceCreated.SessionID {
+				t.Fatalf("%s sidebar chats should not include alice's session", tc.name)
+			}
+		}
+	}
+
+	// 8b. Admin can create/read independent chats under user:chats without seeing users' chats.
+	rr = doReq(t, h, http.MethodPost, "/api/v1/sessions", remoteAdminAddr, CreateSessionRequest{
+		ProjectRoot: userWorkspaceAlias,
+		Provider:    "capture",
+	}, remoteAdminCookie)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("admin create independent chat status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var adminChat CreateSessionResponse
+	_ = json.NewDecoder(rr.Body).Decode(&adminChat)
+	if adminChat.ProjectRoot != userWorkspaceAlias || adminChat.SessionID == "" {
+		t.Fatalf("unexpected admin chat create response: %+v", adminChat)
+	}
+	capProv.mu.Lock()
+	beforeLen := len(capProv.toolLens)
+	capProv.mu.Unlock()
+	// Seed a turn so listSessionsForRoot lists it in admin sidebar.Chats.
+	rr = doReq(t, h, http.MethodPost, "/api/v1/sessions/"+adminChat.SessionID+"/chat", remoteAdminAddr, ChatRequest{
+		ProjectRoot: userWorkspaceAlias,
+		Goal:        "Admin standalone note",
+		Provider:    "capture",
+	}, remoteAdminCookie)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("admin standalone chat run status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	adminDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(adminDeadline) {
+		capProv.mu.Lock()
+		n := len(capProv.toolLens)
+		capProv.mu.Unlock()
+		if n > beforeLen {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	capProv.mu.Lock()
+	if len(capProv.toolLens) <= beforeLen {
+		capProv.mu.Unlock()
+		t.Fatal("capture provider was not called for admin standalone chat")
+	}
+	if capProv.toolLens[len(capProv.toolLens)-1] != 0 {
+		got := capProv.toolLens[len(capProv.toolLens)-1]
+		capProv.mu.Unlock()
+		t.Fatalf("admin standalone chat exposed %d tools, want 0 (chat-only)", got)
+	}
+	capProv.mu.Unlock()
+	// Give session persistence a moment to flush summary.
+	var adminAfterChat ProjectsSidebar
+	foundAdminChat := false
+	sbDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(sbDeadline) {
+		rr = doReq(t, h, http.MethodGet, "/api/v1/sidebar", remoteAdminAddr, nil, remoteAdminCookie)
+		adminAfterChat = ProjectsSidebar{}
+		_ = json.NewDecoder(rr.Body).Decode(&adminAfterChat)
+		for _, entry := range adminAfterChat.Chats {
+			if entry.ID == adminChat.SessionID {
+				foundAdminChat = true
+				break
+			}
+		}
+		if foundAdminChat {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !foundAdminChat {
+		t.Fatalf("expected admin sidebar.Chats to include %q, got %+v", adminChat.SessionID, adminAfterChat.Chats)
+	}
+	// Alice must NOT see or access admin's standalone chat.
+	rr = doReq(t, h, http.MethodGet, "/api/v1/sessions/"+adminChat.SessionID+"?project_root="+url.QueryEscape(userWorkspaceAlias), aliceAddr, nil, aliceCookie)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("alice reading admin standalone chat status=%d want 404", rr.Code)
+	}
+	// Admin still cannot pass raw path inside user-workspaces.
+	uBase := srv.usersWorkspaceBaseDir()
+	rr = doReq(t, h, http.MethodGet, "/api/v1/sidebar?project_root="+url.QueryEscape(uBase), remoteAdminAddr, nil, remoteAdminCookie)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("admin raw user-workspaces path status=%d want 403", rr.Code)
 	}
 
 	// 9. Remote admin can manage users (reset Bob's password -> revokes Bob's existing cookie)

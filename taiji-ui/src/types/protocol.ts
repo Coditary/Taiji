@@ -40,8 +40,10 @@ export interface ProjectSessions {
 export interface ProjectsSidebar {
   current_project: string;
   current_session: string;
+  section_order?: string[];
   folders: ProjectSessions[];
   projects: ProjectSessions[];
+  chats?: SessionEntry[];
 }
 
 // --- Events (internal/events/events.go) ---

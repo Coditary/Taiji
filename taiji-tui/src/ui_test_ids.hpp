@@ -30,6 +30,7 @@ inline constexpr const char* kTurnActionSpeak = "turn.action.speak";
 inline constexpr const char* kSessionSidebar = "session.sidebar";
 inline constexpr const char* kSessionSidebarSettings = "session.sidebar.settings";
 inline constexpr const char* kSessionSidebarAddFolder = "session.sidebar.add-folder";
+inline constexpr const char* kSessionSidebarNewChat = "session.sidebar.new-chat";
 
 inline constexpr const char* kContextPanel = "context.panel";
 inline constexpr const char* kSidebarActorState = "sidebar.actor-state";

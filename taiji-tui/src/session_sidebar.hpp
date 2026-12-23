@@ -31,10 +31,24 @@ class SessionSidebar : public tuinator::Widget {
     using SessionContextHandler = std::function<void(const std::string& project_root, const std::string& session_id,
                                                      tuinator::Point position)>;
     using AddFolderHandler = std::function<void()>;
+    using ReorderSectionsHandler = std::function<void(const std::vector<std::string>&)>;
+    using ReorderGroupsHandler = std::function<void(const std::string& kind, const std::vector<std::string>& roots)>;
+    using MoveSessionHandler = std::function<void(const std::string& from_root, const std::string& to_root,
+                                                  const std::string& session_id, int to_index)>;
 
     SessionSidebar(tuinator::Theme theme, SessionSelectHandler on_select, NewSessionHandler on_new,
                    SessionContextHandler on_context, std::function<void()> on_settings = nullptr,
                    AddFolderHandler on_add_folder = nullptr, AddFolderHandler on_add_project = nullptr);
+
+    void set_reorder_sections_handler(ReorderSectionsHandler handler) {
+        on_reorder_sections_ = std::move(handler);
+    }
+    void set_reorder_groups_handler(ReorderGroupsHandler handler) {
+        on_reorder_groups_ = std::move(handler);
+    }
+    void set_move_session_handler(MoveSessionHandler handler) {
+        on_move_session_ = std::move(handler);
+    }
 
     void refresh(uint64_t taiji_handle);
     /// Load sidebar rows from the same JSON shape as `taiji_projects_list` (for tests and fixtures).
@@ -68,6 +82,7 @@ class SessionSidebar : public tuinator::Widget {
         std::string suffix;
         bool active = false;
         bool section_add = false;
+        bool is_project = false;
     };
 
     void rebuild_rows();
@@ -80,6 +95,11 @@ class SessionSidebar : public tuinator::Widget {
     bool is_trailing_action_click(int local_x, int local_y) const;
     void parse_project_groups(const std::string& json, const std::string& array_key,
                               std::vector<ProjectGroup>& out);
+    void parse_chats(const std::string& json, std::vector<SessionItem>& out);
+    void parse_section_order(const std::string& json, std::vector<std::string>& out);
+    int resolve_drop_target(int local_y) const;
+    void finish_drag(int local_y);
+    void reset_drag();
     bool is_settings_click(int local_x, int local_y) const;
     std::string settings_label() const;
     int footer_y() const { return std::max(0, bounds_.height - 1); }
@@ -92,8 +112,13 @@ class SessionSidebar : public tuinator::Widget {
     std::function<void()> on_settings_;
     AddFolderHandler on_add_folder_;
     AddFolderHandler on_add_project_;
+    ReorderSectionsHandler on_reorder_sections_;
+    ReorderGroupsHandler on_reorder_groups_;
+    MoveSessionHandler on_move_session_;
+    std::vector<std::string> section_order_{"chats", "folders", "projects"};
     std::vector<ProjectGroup> folders_;
     std::vector<ProjectGroup> projects_;
+    std::vector<SessionItem> chats_;
     std::string current_project_;
     std::string current_session_;
     std::string draft_title_;
@@ -103,6 +128,11 @@ class SessionSidebar : public tuinator::Widget {
     int scroll_offset_ = 0;
     int hovered_row_ = -1;
     bool settings_hover_ = false;
+    bool drag_has_candidate_ = false;
+    bool drag_active_ = false;
+    int drag_source_row_ = -1;
+    int drag_press_y_ = -1;
+    int drag_target_row_ = -1;
     std::unordered_map<std::string, bool> session_generating_;
     std::unordered_map<std::string, int> session_complete_pulse_ms_;
     int anim_ms_ = 0;

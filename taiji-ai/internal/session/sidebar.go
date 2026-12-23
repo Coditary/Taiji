@@ -50,6 +50,7 @@ func BuildSidebar(currentRoot string, currentSessionID string) (config.ProjectsS
 	out := config.ProjectsSidebar{
 		CurrentProject: currentRoot,
 		CurrentSession: strings.TrimSpace(currentSessionID),
+		SectionOrder:   config.LoadSidebarOrder().Sections,
 	}
 
 	appendGroup := func(dst *[]config.ProjectSessions, entries []config.ProjectEntry, allowEmpty bool) {
@@ -88,7 +89,7 @@ func BuildSidebar(currentRoot string, currentSessionID string) (config.ProjectsS
 // BuildUserSidebar assembles an isolated single-group chat sidebar for a non-admin web user.
 // It never touches the global projects registry or exposes host filesystem paths.
 func BuildUserSidebar(userRoot, displayRoot, displayName, currentSessionID string) (config.ProjectsSidebar, error) {
-	sessions, err := listSessionsForRoot(userRoot)
+	sessions, err := listSessionsForRootWithKey(userRoot, displayRoot)
 	if err != nil {
 		return config.ProjectsSidebar{}, err
 	}
@@ -101,6 +102,7 @@ func BuildUserSidebar(userRoot, displayRoot, displayName, currentSessionID strin
 	return config.ProjectsSidebar{
 		CurrentProject: displayRoot,
 		CurrentSession: strings.TrimSpace(currentSessionID),
+		SectionOrder:   []string{"chats"},
 		Folders:        []config.ProjectSessions{},
 		Projects: []config.ProjectSessions{
 			{
@@ -160,7 +162,28 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 	return turns
 }
 
+// ListSessionsForRoot lists persisted non-empty sessions stored under root.
+func ListSessionsForRoot(root string) ([]config.SessionEntry, error) {
+	return ListSessionsForRootKey(root, cleanAbs(root))
+}
+
+// ListSessionsForRootKey lists persisted non-empty sessions under root using orderKey for custom ordering.
+func ListSessionsForRootKey(root, orderKey string) ([]config.SessionEntry, error) {
+	sessions, err := listSessionsForRootWithKey(root, orderKey)
+	if err != nil {
+		return nil, err
+	}
+	if sessions == nil {
+		return []config.SessionEntry{}, nil
+	}
+	return sessions, nil
+}
+
 func listSessionsForRoot(root string) ([]config.SessionEntry, error) {
+	return listSessionsForRootWithKey(root, cleanAbs(root))
+}
+
+func listSessionsForRootWithKey(root, orderKey string) ([]config.SessionEntry, error) {
 	dir := config.SessionsDir(root)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -196,7 +219,7 @@ func listSessionsForRoot(root string) ([]config.SessionEntry, error) {
 		}
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
-	return out, nil
+	return config.ApplySessionOrder(orderKey, out), nil
 }
 
 func displaySessionName(summary Summary) string {

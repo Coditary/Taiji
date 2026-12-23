@@ -1535,6 +1535,42 @@ func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.ch
 	return 1
 }
 
+func resolveEmbedProjectRoot(rawRoot, fallback string) (diskRoot, displayRoot string, isChats bool, err error) {
+	trimmed := strings.TrimSpace(rawRoot)
+	if trimmed == taijicfg.UserWorkspaceAlias {
+		chatsRoot := taijicfg.AdminChatsRoot()
+		if chatsRoot == "" {
+			return "", "", false, fmt.Errorf("standalone chats directory unavailable")
+		}
+		if err := os.MkdirAll(chatsRoot, 0o700); err != nil {
+			return "", "", false, err
+		}
+		return chatsRoot, taijicfg.UserWorkspaceAlias, true, nil
+	}
+	if trimmed == "" {
+		trimmed = strings.TrimSpace(fallback)
+	}
+	return trimmed, trimmed, false, nil
+}
+
+func buildEmbedSidebar(currentRoot, currentSessionID string) (taijicfg.ProjectsSidebar, error) {
+	sidebar, err := session.BuildSidebar(currentRoot, currentSessionID)
+	if err != nil {
+		return taijicfg.ProjectsSidebar{}, err
+	}
+	if chatsRoot := taijicfg.AdminChatsRoot(); chatsRoot != "" {
+		absCurrent, errCur := filepath.Abs(filepath.Clean(strings.TrimSpace(currentRoot)))
+		absChats, errChats := filepath.Abs(filepath.Clean(chatsRoot))
+		if errCur == nil && errChats == nil && absCurrent == absChats {
+			sidebar.CurrentProject = taijicfg.UserWorkspaceAlias
+		}
+		if chats, err := session.ListSessionsForRootKey(chatsRoot, taijicfg.UserWorkspaceAlias); err == nil {
+			sidebar.Chats = chats
+		}
+	}
+	return sidebar, nil
+}
+
 //export taiji_projects_list
 func taiji_projects_list(handle C.uint64_t) *C.char {
 	handlesMu.Lock()
@@ -1543,7 +1579,7 @@ func taiji_projects_list(handle C.uint64_t) *C.char {
 	if !ok || h == nil || h.cfg == nil {
 		return C.CString("{}")
 	}
-	sidebar, err := session.BuildSidebar(h.cfg.Root, h.currentSessionID())
+	sidebar, err := buildEmbedSidebar(h.cfg.Root, h.currentSessionID())
 	if err != nil {
 		return C.CString("{}")
 	}
@@ -1552,6 +1588,112 @@ func taiji_projects_list(handle C.uint64_t) *C.char {
 		return C.CString("{}")
 	}
 	return C.CString(raw)
+}
+
+//export taiji_sidebar_reorder_sections
+func taiji_sidebar_reorder_sections(handle C.uint64_t, sectionsJSON *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	var sections []string
+	if err := json.Unmarshal([]byte(C.GoString(sectionsJSON)), &sections); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	order := taijicfg.LoadSidebarOrder()
+	order.Sections = taijicfg.NormalizeSidebarSections(sections)
+	if err := taijicfg.SaveSidebarOrder(order); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	return 1
+}
+
+//export taiji_sidebar_reorder_groups
+func taiji_sidebar_reorder_groups(handle C.uint64_t, kind *C.char, rootsJSON *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	var roots []string
+	if err := json.Unmarshal([]byte(C.GoString(rootsJSON)), &roots); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	folders := strings.TrimSpace(C.GoString(kind)) == "folders"
+	if err := taijicfg.ReorderProjects(roots, folders); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	return 1
+}
+
+//export taiji_sidebar_move_session
+func taiji_sidebar_move_session(handle C.uint64_t, fromRoot *C.char, toRoot *C.char, sessionID *C.char, toIndex C.int32_t, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.cfg == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	srcDisk, srcDisplay, _, err := resolveEmbedProjectRoot(C.GoString(fromRoot), h.cfg.Root)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	dstDisk, dstDisplay, _, err := resolveEmbedProjectRoot(C.GoString(toRoot), h.cfg.Root)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	id := strings.TrimSpace(C.GoString(sessionID))
+	if err := session.MoveSession(srcDisk, srcDisplay, dstDisk, dstDisplay, id, int(toIndex)); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	// If the currently active session moved to another group, point handle/runtime to the new root.
+	if h.session != nil && h.session.State.ID == id && srcDisk != dstDisk {
+		if err := h.reloadRuntime(context.Background(), dstDisk); err != nil {
+			if errorOut != nil {
+				*errorOut = C.CString(err.Error())
+			}
+			return 0
+		}
+		if sess, err := session.Load(dstDisk, id); err == nil {
+			h.adoptProjectWorkspace(dstDisk)
+			_ = session.SaveDirBinding(dstDisk, h.workDir, sess.State.ID)
+			h.setSession(sess)
+		}
+	}
+	return 1
 }
 
 //export taiji_session_turns
@@ -1794,9 +1936,16 @@ func taiji_session_switch(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 		return 0
 	}
 
-	root := strings.TrimSpace(C.GoString(projectRoot))
-	if root == "" && h.cfg != nil {
-		root = h.cfg.Root
+	fallback := ""
+	if h.cfg != nil {
+		fallback = h.cfg.Root
+	}
+	root, _, isChats, err := resolveEmbedProjectRoot(C.GoString(projectRoot), fallback)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
 	}
 	id := strings.TrimSpace(C.GoString(sessionID))
 	if id == "" {
@@ -1839,7 +1988,9 @@ func taiji_session_switch(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 		return 0
 	}
 	h.setSession(sess)
-	_ = taijicfg.RegisterProject(root, h.localMode)
+	if !isChats {
+		_ = taijicfg.RegisterProject(root, h.localMode)
+	}
 	return 1
 }
 
@@ -1855,9 +2006,12 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		return 0
 	}
 
-	root := strings.TrimSpace(C.GoString(projectRoot))
-	if root == "" {
-		root = h.cfg.Root
+	root, _, isChats, err := resolveEmbedProjectRoot(C.GoString(projectRoot), h.cfg.Root)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
 	}
 
 	if h.session != nil && session.IsDraft(h.session) {
@@ -1868,7 +2022,9 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		wantRoot := strings.TrimSpace(root)
 		if wantRoot == currentRoot {
 			h.adoptProjectWorkspace(wantRoot)
-			_ = taijicfg.RegisterProject(wantRoot, h.localMode)
+			if !isChats {
+				_ = taijicfg.RegisterProject(wantRoot, h.localMode)
+			}
 			return 1
 		}
 		if err := h.abandonCurrentDraft(); err != nil {
@@ -1907,7 +2063,9 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		return 0
 	}
 	h.setSession(sess)
-	_ = taijicfg.RegisterProject(root, h.localMode)
+	if !isChats {
+		_ = taijicfg.RegisterProject(root, h.localMode)
+	}
 	return 1
 }
 
@@ -1937,9 +2095,12 @@ func taiji_session_delete(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 		return 0
 	}
 
-	root := strings.TrimSpace(C.GoString(projectRoot))
-	if root == "" {
-		root = h.cfg.Root
+	root, _, _, err := resolveEmbedProjectRoot(C.GoString(projectRoot), h.cfg.Root)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
 	}
 	id := strings.TrimSpace(C.GoString(sessionID))
 	if id == "" {
