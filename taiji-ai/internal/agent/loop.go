@@ -42,6 +42,8 @@ type RunRequest struct {
 	DisplayGoal string
 	// SystemPromptSections optionally overrides the base system prompt sections for this run (useful for tests/A-B evals).
 	SystemPromptSections *taijicfg.SystemPromptSections
+	// ExtraSystemPrompt appends a temporary instruction for this run only (e.g. Voice Call Mode).
+	ExtraSystemPrompt    string
 	ProviderID           string
 	SkillNames           []string
 	Session              *session.Session
@@ -151,6 +153,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 		if extra := strings.TrimSpace(agentRT.SystemPromptExtra); extra != "" {
 			systemPrompt += "\n\n" + extra
+		}
+		if callExtra := strings.TrimSpace(req.ExtraSystemPrompt); callExtra != "" {
+			systemPrompt += "\n\n" + callExtra
 		}
 		if preset := strings.TrimSpace(sessionPresentationPreset(req.Session)); preset != "" {
 			if appendix := presentationPromptAppendix(preset); appendix != "" {

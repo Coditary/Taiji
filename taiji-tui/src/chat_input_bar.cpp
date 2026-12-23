@@ -51,12 +51,22 @@ void ChatInputBar::set_on_dirty(std::function<void(tuinator::Rect)> callback) {
     if (mic_ != nullptr) {
         mic_->set_on_dirty(on_dirty_);
     }
+    if (call_button_ != nullptr) {
+        call_button_->set_on_dirty(on_dirty_);
+    }
 }
 
 void ChatInputBar::set_mic(std::unique_ptr<SpeechMicButton> mic) {
     mic_ = std::move(mic);
     if (mic_ != nullptr) {
         mic_->set_test_id(taiji::ui::test_id::kSpeechMic);
+    }
+}
+
+void ChatInputBar::set_call_button(std::unique_ptr<CallToggleButton> call_button) {
+    call_button_ = std::move(call_button);
+    if (call_button_ != nullptr) {
+        call_button_->set_test_id(taiji::ui::test_id::kCallToggle);
     }
 }
 
@@ -119,21 +129,38 @@ void ChatInputBar::layout(tuinator::Rect bounds) {
                         }
                     });
                 }
-                mic_->set_compact_recording(mc != nullptr && mc->is_recording_visual());
-                const tuinator::Size mic_size = mic_->preferred_size();
-                if (mc != nullptr) {
-                    const tuinator::Rect send_b = mc->submit_bounds();
-                    if (send_b.width > 0 && send_b.height > 0) {
-                        const int mic_x = std::max(inner.x + 2, send_b.x - mic_size.width - 1);
-                        mic_->layout({mic_x, send_b.y, mic_size.width, 1});
-                    } else {
-                        mic_->layout(mic_local_bounds(inner, mic_size));
+                if (mc != nullptr && mc->is_call_active()) {
+                    mic_->layout({0, 0, 0, 0});
+                    if (call_button_ != nullptr) {
+                        call_button_->layout({0, 0, 0, 0});
                     }
                 } else {
-                    mic_->layout(mic_local_bounds(inner, mic_size));
+                    mic_->set_compact_recording(mc != nullptr && mc->is_recording_visual());
+                    const tuinator::Size mic_size = mic_->preferred_size();
+                    tuinator::Rect mic_rect{};
+                    if (mc != nullptr) {
+                        const tuinator::Rect send_b = mc->submit_bounds();
+                        if (send_b.width > 0 && send_b.height > 0) {
+                            const int mic_x = std::max(inner.x + 2, send_b.x - mic_size.width - 1);
+                            mic_rect = {mic_x, send_b.y, mic_size.width, 1};
+                        } else {
+                            mic_rect = mic_local_bounds(inner, mic_size);
+                        }
+                    } else {
+                        mic_rect = mic_local_bounds(inner, mic_size);
+                    }
+                    mic_->layout(mic_rect);
+                    if (call_button_ != nullptr) {
+                        const tuinator::Size call_size = call_button_->preferred_size();
+                        const int call_x = std::max(inner.x + 2, mic_rect.x - call_size.width - 1);
+                        call_button_->layout({call_x, mic_rect.y, call_size.width, 1});
+                    }
                 }
             } else {
                 mic_->layout({0, 0, 0, 0});
+                if (call_button_ != nullptr) {
+                    call_button_->layout({0, 0, 0, 0});
+                }
             }
         }
     }
@@ -145,6 +172,16 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
     }
     if (column_ != nullptr) {
         column_->paint(ctx);
+    }
+    if (!suppress_prompt_chrome_ && call_button_ != nullptr && call_button_->bounds().width > 0 &&
+        call_button_->bounds().height > 0) {
+        const tuinator::Rect local{
+            call_button_->bounds().x - bounds_.x,
+            call_button_->bounds().y - bounds_.y,
+            call_button_->bounds().width,
+            call_button_->bounds().height,
+        };
+        ctx.with_clip(local, [&](tuinator::PaintContext& call_ctx) { call_button_->paint(call_ctx); });
     }
     if (!suppress_prompt_chrome_ && mic_ != nullptr && mic_->bounds().width > 0 && mic_->bounds().height > 0) {
         const tuinator::Rect local{
@@ -158,6 +195,9 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
 }
 
 bool ChatInputBar::handle_event(const tuinator::Event& event) {
+    if (call_button_ != nullptr && call_button_->handle_event(event)) {
+        return true;
+    }
     if (mic_ != nullptr && mic_->handle_event(event)) {
         return true;
     }
@@ -168,6 +208,11 @@ bool ChatInputBar::handle_event(const tuinator::Event& event) {
 }
 
 tuinator::Widget* ChatInputBar::hit_test(tuinator::Point point) {
+    if (call_button_ != nullptr) {
+        if (tuinator::Widget* hit = call_button_->hit_test(point)) {
+            return hit;
+        }
+    }
     if (mic_ != nullptr) {
         if (tuinator::Widget* hit = mic_->hit_test(point)) {
             return hit;
@@ -191,6 +236,10 @@ void ChatInputBar::for_each_descendant(const std::function<void(tuinator::Widget
         visitor(column_.get());
         column_->for_each_descendant(visitor);
     }
+    if (call_button_ != nullptr) {
+        visitor(call_button_.get());
+        call_button_->for_each_descendant(visitor);
+    }
     if (mic_ != nullptr) {
         visitor(mic_.get());
         mic_->for_each_descendant(visitor);
@@ -202,6 +251,10 @@ void ChatInputBar::for_each_descendant(const std::function<void(const tuinator::
     if (column_ != nullptr) {
         visitor(column_.get());
         column_->for_each_descendant(visitor);
+    }
+    if (call_button_ != nullptr) {
+        visitor(call_button_.get());
+        call_button_->for_each_descendant(visitor);
     }
     if (mic_ != nullptr) {
         visitor(mic_.get());

@@ -953,6 +953,9 @@ ChatApp::~ChatApp() {
     if (stt_thread_.joinable()) {
         stt_thread_.join();
     }
+    if (call_thread_.joinable()) {
+        call_thread_.join();
+    }
     if (tts_thread_.joinable()) {
         tts_thread_.join();
     }
@@ -1210,6 +1213,8 @@ void ChatApp::set_root() {
             message_composer_->clear_after_send();
         }
     });
+    message_composer_->set_on_call_mute([this]() { toggle_call_mute(); });
+    message_composer_->set_on_call_hangup([this]() { stop_call_mode(); });
 
     auto question = std::make_unique<QuestionComposer>(input_style_, input_focused_style_);
     question->set_on_submit([this](const std::string& request_id, std::vector<std::vector<std::string>> answers) {
@@ -1241,10 +1246,17 @@ void ChatApp::set_root() {
         mic_style, mic_recording, mic_hover, [this]() { toggle_speech_input(); });
     speech_mic_ = speech_mic.get();
 
+    tuinator::Style call_active = input_style_;
+    call_active.foreground_rgb = ui_status_ok();
+    auto call_btn = std::make_unique<CallToggleButton>(
+        mic_style, call_active, mic_hover, [this]() { toggle_call_mode(); });
+    call_button_ = call_btn.get();
+
     auto input_bar = std::make_unique<ChatInputBar>();
     input_bar_ = input_bar.get();
     input_bar->set_composer(std::move(composer_switch));
     input_bar->set_mic(std::move(speech_mic));
+    input_bar->set_call_button(std::move(call_btn));
 
     auto composer = std::make_unique<MainPanelVBox>(tuinator::BoxOptions{.gap = 1, .padding = 0});
     auto queue_bar = std::make_unique<QueueStatusBar>(
@@ -1350,6 +1362,10 @@ void ChatApp::set_root() {
             return true;
         }
         if (key->key == tuinator::Key::Escape && !key->ctrl && !key->alt) {
+            if (call_active_) {
+                stop_call_mode();
+                return true;
+            }
             if (stt_recording_) {
                 cancel_speech_input();
                 return true;
@@ -1374,9 +1390,23 @@ void ChatApp::set_root() {
             // Tuinator quits the app when Escape is not handled; keep the composer/session open.
             return true;
         }
+        if (call_active_ && !key->ctrl && !key->alt) {
+            if (ui_key_plain_char(*key, ' ')) {
+                toggle_call_mute();
+                return true;
+            }
+            if (key->key == tuinator::Key::Enter && !key->shift) {
+                force_send_call_utterance();
+                return true;
+            }
+        }
         if (key->key == tuinator::Key::Enter && !key->ctrl && !key->alt && !key->shift &&
             stt_recording_ && stt_indicator_mode_ != "text") {
             toggle_speech_input();
+            return true;
+        }
+        if (ui_keybinding_matches("Ctrl+P", *key)) {
+            toggle_call_mode();
             return true;
         }
         if (vim_modal_enabled_ && input_mode_ == UiInputMode::Insert && handle_vim_escape_sequence(*key)) {
@@ -2337,6 +2367,10 @@ void ChatApp::refresh_speech_input_prefs() {
         speech_mic_->set_enabled(stt_enabled_);
         speech_mic_->set_recording(recording);
     }
+    if (call_button_ != nullptr) {
+        call_button_->set_enabled(stt_enabled_);
+        call_button_->set_active(call_active_);
+    }
     if (input_ != nullptr) {
         input_->set_recording_visual_mode(stt_indicator_mode_ != "text");
         input_->set_recording_state(recording, stt_speaking_);
@@ -2368,6 +2402,9 @@ void ChatApp::toggle_speech_input() {
     if (stt_thread_.joinable()) {
         stt_thread_.join();
     }
+    if (call_thread_.joinable()) {
+        call_thread_.join();
+    }
     stt_busy_ = true;
     if (speech_mic_ != nullptr) {
         speech_mic_->set_enabled(false);
@@ -2396,6 +2433,135 @@ void ChatApp::toggle_speech_input() {
     });
 }
 
+void ChatApp::sync_call_bar_ui() {
+    if (call_button_ != nullptr) {
+        call_button_->set_active(call_active_);
+    }
+    if (input_ == nullptr) {
+        return;
+    }
+    ChatTextInput::CallState st = ChatTextInput::CallState::Idle;
+    if (call_active_) {
+        if (call_state_ == "transcribing") {
+            st = ChatTextInput::CallState::Transcribing;
+        } else if (call_state_ == "thinking") {
+            st = ChatTextInput::CallState::Thinking;
+        } else if (call_state_ == "speaking") {
+            st = ChatTextInput::CallState::Speaking;
+        } else {
+            st = ChatTextInput::CallState::Listening;
+        }
+    }
+    input_->set_call_state(call_active_, st, call_muted_);
+    if (call_active_) {
+        input_->set_call_caption(call_caption_);
+        input_->set_call_elapsed_seconds(std::max(0, last_call_elapsed_sec_));
+    }
+}
+
+void ChatApp::toggle_call_mode() {
+    if (call_active_) {
+        stop_call_mode();
+        return;
+    }
+    if (taiji_handle_ == 0 || !runtime_ready_applied_ || taiji_runtime_ready(taiji_handle_) == 0) {
+        set_footer_status(ui_shell("status.agent_still_starting"));
+        return;
+    }
+    if (!stt_enabled_) {
+        set_footer_status(ui_shell("status.voice_input_off"));
+        return;
+    }
+    if (call_busy_) {
+        return;
+    }
+    if (call_thread_.joinable()) {
+        call_thread_.join();
+    }
+    call_busy_ = true;
+    const uint64_t handle = taiji_handle_;
+    call_thread_ = std::thread([this, handle]() {
+        char* raw = taiji_call_start(handle);
+        PendingCallStateUpdate upd;
+        upd.state = "idle";
+        if (raw != nullptr) {
+            const std::string json = raw;
+            std::free(raw);
+            upd.state = json_extract_string(json, "state");
+            upd.muted = json_extract_bool(json, "muted");
+            upd.error = json_extract_string(json, "error");
+        } else {
+            upd.error = "call mode failed to start";
+        }
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            pending_call_state_ = std::move(upd);
+            has_pending_call_state_ = true;
+        }
+        call_busy_ = false;
+        app_.invalidate();
+    });
+}
+
+void ChatApp::stop_call_mode() {
+    if (!call_active_ && !call_busy_) {
+        return;
+    }
+    call_active_ = false;
+    call_state_ = "idle";
+    call_muted_ = false;
+    call_caption_.clear();
+    last_call_elapsed_sec_ = -1;
+    sync_call_bar_ui();
+    request_chat_layout_refresh();
+    set_footer_status("Call ended");
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    if (call_thread_.joinable()) {
+        call_thread_.join();
+    }
+    call_busy_ = true;
+    const uint64_t handle = taiji_handle_;
+    call_thread_ = std::thread([this, handle]() {
+        char* raw = taiji_call_stop(handle);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+        call_busy_ = false;
+        app_.invalidate();
+    });
+}
+
+void ChatApp::toggle_call_mute() {
+    if (!call_active_ || taiji_handle_ == 0) {
+        return;
+    }
+    call_muted_ = !call_muted_;
+    sync_call_bar_ui();
+    const bool next_muted = call_muted_;
+    const uint64_t handle = taiji_handle_;
+    std::thread([handle, next_muted]() {
+        char* raw = taiji_call_set_muted(handle, next_muted ? 1 : 0);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+    }).detach();
+}
+
+void ChatApp::force_send_call_utterance() {
+    if (!call_active_ || taiji_handle_ == 0) {
+        return;
+    }
+    const uint64_t handle = taiji_handle_;
+    std::thread([handle]() {
+        char* raw = taiji_call_force_send(handle);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+    }).detach();
+}
+
 void ChatApp::cancel_speech_input() {
     if (!stt_recording_ || taiji_handle_ == 0 || stt_busy_) {
         return;
@@ -2416,6 +2582,9 @@ void ChatApp::cancel_speech_input() {
     set_footer_status("Recording canceled");
     if (stt_thread_.joinable()) {
         stt_thread_.join();
+    }
+    if (call_thread_.joinable()) {
+        call_thread_.join();
     }
     stt_busy_ = true;
     const uint64_t handle = taiji_handle_;
@@ -3779,7 +3948,7 @@ bool ChatApp::ui_needs_animation_frame() const {
     if (input_ != nullptr && input_->chrome_animating()) {
         return true;
     }
-    if (stt_recording_) {
+    if (stt_recording_ || call_active_) {
         return true;
     }
     if (input_ != nullptr && input_->needs_caret_animation()) {
@@ -5710,6 +5879,12 @@ bool ChatApp::apply_pending_updates() {
     bool has_stt_level = false;
     double stt_level = 0.0;
     bool stt_speaking = false;
+    bool has_call_state = false;
+    PendingCallStateUpdate call_state_upd{};
+    bool has_call_level = false;
+    double call_level = 0.0;
+    bool has_call_utterance = false;
+    std::string call_utterance;
 
     bool stream_reset = false;
     std::size_t stream_reset_turn = 0;
@@ -5751,6 +5926,22 @@ bool ChatApp::apply_pending_updates() {
             stt_speaking = pending_stt_speaking_;
             has_stt_level = true;
             has_pending_stt_level_ = false;
+        }
+        if (has_pending_call_state_) {
+            call_state_upd = pending_call_state_;
+            has_call_state = true;
+            has_pending_call_state_ = false;
+        }
+        if (has_pending_call_level_) {
+            call_level = pending_call_level_;
+            has_call_level = true;
+            has_pending_call_level_ = false;
+        }
+        if (has_pending_call_utterance_) {
+            call_utterance = pending_call_utterance_;
+            has_call_utterance = true;
+            pending_call_utterance_.clear();
+            has_pending_call_utterance_ = false;
         }
     }
 
@@ -5865,6 +6056,55 @@ bool ChatApp::apply_pending_updates() {
             input_->push_recording_level(static_cast<float>(stt_level));
             input_->set_recording_state(true, stt_speaking);
         }
+    }
+
+    if (has_call_state) {
+        changed = true;
+        const bool was_active = call_active_;
+        const std::string st = call_state_upd.state.empty() ? "idle" : call_state_upd.state;
+        call_active_ = (st != "idle");
+        call_state_ = st;
+        call_muted_ = call_active_ && call_state_upd.muted;
+        if (call_active_) {
+            call_caption_ = call_state_upd.caption;
+            if (!was_active) {
+                call_start_ = std::chrono::steady_clock::now();
+                last_call_elapsed_sec_ = 0;
+            }
+        } else {
+            call_caption_.clear();
+            last_call_elapsed_sec_ = -1;
+        }
+        sync_call_bar_ui();
+        if (call_active_ != was_active) {
+            request_chat_layout_refresh();
+        }
+        if (!call_state_upd.error.empty()) {
+            set_footer_status(call_state_upd.error);
+        }
+    }
+
+    if (has_call_level && call_active_ && input_ != nullptr) {
+        changed = true;
+        input_->push_recording_level(static_cast<float>(call_level));
+    }
+
+    if (call_active_) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - call_start_);
+        const int secs = std::max(0, static_cast<int>(elapsed.count()));
+        if (secs != last_call_elapsed_sec_) {
+            last_call_elapsed_sec_ = secs;
+            changed = true;
+            if (input_ != nullptr) {
+                input_->set_call_elapsed_seconds(secs);
+            }
+        }
+    }
+
+    if (has_call_utterance && call_active_ && !call_utterance.empty()) {
+        changed = true;
+        submit_message(call_utterance);
     }
 
     if (stt_recording_) {
@@ -6251,6 +6491,35 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
         std::lock_guard<std::mutex> lock(self->state_mu_);
         self->pending_stt_ = std::move(update);
         self->has_pending_stt_ = true;
+        return;
+    }
+    if (json_extract_string(json, "type") == "call_state") {
+        PendingCallStateUpdate upd;
+        upd.state = json_extract_string(json, "state");
+        upd.muted = json_extract_bool(json, "muted");
+        upd.caption = json_extract_string(json, "caption");
+        upd.error = json_extract_string(json, "error");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_call_state_ = std::move(upd);
+        self->has_pending_call_state_ = true;
+        return;
+    }
+    if (json_extract_string(json, "type") == "call_level") {
+        const double level = json_extract_double(json, "level", 0.0);
+        const bool speaking = json_extract_bool(json, "speaking");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_call_level_ = level;
+        self->pending_call_speaking_ = speaking;
+        self->has_pending_call_level_ = true;
+        return;
+    }
+    if (json_extract_string(json, "type") == "call_utterance") {
+        const std::string text = json_extract_string(json, "text");
+        if (!text.empty()) {
+            std::lock_guard<std::mutex> lock(self->state_mu_);
+            self->pending_call_utterance_ = text;
+            self->has_pending_call_utterance_ = true;
+        }
         return;
     }
     if (!self->worker_busy_) {

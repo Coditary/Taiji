@@ -79,7 +79,7 @@ message_composer:
 
       row:
         # Exact left-to-right control order inside the prompt frame
-        order: [plus_button, model_trigger, text_input, speech_mic_button, submit_button]
+        order: [plus_button, model_trigger, text_input, call_button, speech_mic_button, submit_button]
 
         plus_button:
           test_id: composer.prompt.plus
@@ -99,6 +99,14 @@ message_composer:
             Shift+Enter: "insert newline"
             Ctrl+V: "paste image if clipboard has image, else paste text"
           slash_commands_local: ["/compact", "/skills", "/decisions", "/settings"]
+
+        call_button:
+          test_id: composer.call-toggle
+          optional: true
+          shortcut: "Ctrl+P"
+          states: [idle, active, disabled]
+          web_status: planned
+          action: toggle_call_mode
 
         speech_mic_button:
           test_id: composer.speech-mic
@@ -138,6 +146,31 @@ message_composer:
               title: "Stop (Esc)"
               variant: danger
               action: cancel
+
+call_bar:
+  # Replaces message_composer body/chrome inside chat.input-bar while Live Voice Call Mode is active
+  test_id: composer.call-bar
+  framed: true
+  web_status: planned
+  states:
+    listening: { border: success, badge: "[LISTENING]", body: "waveform" }
+    transcribing: { border: warning, badge: "[TRANSCRIBING]", body: "spinner_and_status" }
+    thinking: { border: warning, badge: "[THINKING]", body: "spinner_and_status" }
+    speaking: { border: accent, badge: "[AI SPEAKING]", body: "waveform" }
+    muted: { border: muted, badge: "[MUTED]", body: "flat_line" }
+  header:
+    left: "● CALL ACTIVE mm:ss"
+    right_test_id: composer.call-state
+    timer_test_id: composer.call-timer
+  footer:
+    left: "model · provider"
+    controls:
+      - { id: mute, test_id: composer.call-mute, label: "headphones / headphones-off icon", action: toggle_call_mute }
+      - { id: hangup, test_id: composer.call-hangup, label: "phone-off icon (danger)", action: stop_call_mode }
+  keys:
+    Space: toggle_call_mute
+    Enter: force_send_utterance
+    Escape: stop_call_mode
 
 question_composer:
   # Replaces message_composer inside chat.input-bar while ask_user / permission is pending

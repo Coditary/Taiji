@@ -281,6 +281,11 @@ class ChatApp {
     void refresh_speech_input_prefs();
     void toggle_speech_input();
     void cancel_speech_input();
+    void toggle_call_mode();
+    void stop_call_mode();
+    void toggle_call_mute();
+    void force_send_call_utterance();
+    void sync_call_bar_ui();
     void apply_ui_theme(const std::string& theme_id);
     void load_startup_state();
     void fetch_model_card_if_pending();
@@ -336,6 +341,7 @@ class ChatApp {
     ChatTextInput* input_ = nullptr;
     MessageComposer* message_composer_ = nullptr;
     SpeechMicButton* speech_mic_ = nullptr;
+    CallToggleButton* call_button_ = nullptr;
     ChatInputBar* input_bar_ = nullptr;
     QuestionComposer* question_composer_ = nullptr;
     ComposerSwitch* composer_switch_ = nullptr;
@@ -463,6 +469,28 @@ class ChatApp {
     bool has_pending_stt_level_ = false;
     double pending_stt_level_ = 0.0;
     bool pending_stt_speaking_ = false;
+
+    struct PendingCallStateUpdate {
+        std::string state;
+        bool muted = false;
+        std::string caption;
+        std::string error;
+    };
+    bool has_pending_call_state_ = false;
+    PendingCallStateUpdate pending_call_state_{};
+    bool has_pending_call_level_ = false;
+    double pending_call_level_ = 0.0;
+    bool pending_call_speaking_ = false;
+    std::string pending_call_utterance_;
+    bool has_pending_call_utterance_ = false;
+    bool call_active_ = false;
+    std::string call_state_ = "idle";
+    bool call_muted_ = false;
+    std::string call_caption_;
+    std::chrono::steady_clock::time_point call_start_{};
+    int last_call_elapsed_sec_ = -1;
+    std::atomic<bool> call_busy_{false};
+    std::thread call_thread_;
 
     struct PendingTtsUpdate {
         bool speaking = false;

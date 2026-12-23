@@ -45,21 +45,26 @@ escape_priority:
       - { when: "otherwise", action: reject_question }
 
   - rank: 6
+    scope: active_call
+    when: "call.active"
+    action: stop_call_mode
+
+  - rank: 7
     scope: active_run
     when: "running"
     action: cancel_active_run
 
-  - rank: 7
+  - rank: 8
     scope: edit_turn
     when: "pending_edit_turn != null"
     action: cancel_edit_turn
 
-  - rank: 8
+  - rank: 9
     scope: vim_modal
     when: "vim_modal_enabled && vim_mode == insert"
     action: switch_to_vim_normal
 
-  - rank: 9
+  - rank: 10
     scope: fallback
     action: swallow_no_exit
 
@@ -78,6 +83,11 @@ global_shortcuts:
   - keys: ["Ctrl+T"]
     configurable: true
     action: toggle_theme_picker
+
+  - keys: ["Ctrl+P"]
+    when: "!picker_open && !settings_modal.open"
+    action: toggle_call_mode
+    web_status: planned
 
   - keys: ["Ctrl+G"]
     when: "graph.active"

@@ -170,8 +170,66 @@ void ChatTextInput::push_recording_level(float level) {
         recording_levels_[i] = recording_levels_[i + 1];
     }
     recording_levels_.back() = clamped;
-    if (recording_) {
+    if (recording_ || call_active_) {
         mark_dirty();
+    }
+}
+
+void ChatTextInput::set_call_state(bool active, CallState state, bool muted) {
+    if (call_active_ == active && call_state_ == state && call_muted_ == muted) {
+        return;
+    }
+    const bool was_active = call_active_;
+    call_active_ = active;
+    call_state_ = active ? state : CallState::Idle;
+    call_muted_ = active && muted;
+    if (!call_active_) {
+        call_elapsed_seconds_ = 0;
+        call_caption_.clear();
+        recording_levels_.fill(0.0f);
+    }
+    if (was_active != call_active_) {
+        mark_layout_dirty();
+    }
+    mark_dirty();
+}
+
+void ChatTextInput::set_call_elapsed_seconds(int seconds) {
+    const int clamped = std::max(0, seconds);
+    if (call_elapsed_seconds_ == clamped) {
+        return;
+    }
+    call_elapsed_seconds_ = clamped;
+    if (call_active_) {
+        mark_dirty();
+    }
+}
+
+void ChatTextInput::set_call_caption(std::string caption) {
+    if (call_caption_ == caption) {
+        return;
+    }
+    call_caption_ = std::move(caption);
+    if (call_active_) {
+        mark_dirty();
+    }
+}
+
+tuinator::Rgb ChatTextInput::call_border_color() const {
+    if (call_muted_) {
+        return ui_secondary_text();
+    }
+    switch (call_state_) {
+    case CallState::Listening:
+        return ui_status_ok();
+    case CallState::Transcribing:
+    case CallState::Thinking:
+        return ui_status_warn();
+    case CallState::Speaking:
+        return ui_accent();
+    case CallState::Idle:
+    default:
+        return ui_border_chrome();
     }
 }
 
@@ -196,7 +254,7 @@ void ChatTextInput::set_bottom_toolbar_rows(int rows) {
 
 void ChatTextInput::tick_chrome(int dt_ms) {
     chrome_anim_ms_ = (chrome_anim_ms_ + dt_ms) % 600000;
-    if (chrome_busy_) {
+    if (chrome_busy_ || call_active_) {
         mark_dirty();
     }
 
@@ -444,13 +502,16 @@ void ChatTextInput::paint_chrome_animation(tuinator::PaintContext& ctx) const {
 }
 
 void paint_composer_frame_chrome(tuinator::PaintContext& ctx, int w, int h, bool focused,
-                                 bool recording = false, bool speaking = false) {
+                                 bool recording = false, bool speaking = false,
+                                 std::optional<tuinator::Rgb> border_override = std::nullopt) {
     if (w < 3 || h < 3) {
         return;
     }
     const tuinator::Rgb canvas_bg = ui_main_bg();
     tuinator::Rgb border_fg = ui_border_chrome();
-    if (recording && speaking) {
+    if (border_override.has_value()) {
+        border_fg = *border_override;
+    } else if (recording && speaking) {
         border_fg = ui_danger();
     } else if (recording) {
         border_fg = ui_accent();
@@ -576,6 +637,131 @@ void ChatTextInput::paint_recording_waveform(tuinator::PaintContext& ctx) const 
     }
 }
 
+void ChatTextInput::paint_call_border_labels(tuinator::PaintContext& ctx) const {
+    if (!call_active_ || bounds_.width < 24 || bounds_.height < 1) {
+        return;
+    }
+    char time_buf[16];
+    const int secs = std::max(0, call_elapsed_seconds_);
+    std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", secs / 60, secs % 60);
+
+    const tuinator::Rgb canvas_bg = ui_main_bg();
+    const tuinator::Rgb accent = call_border_color();
+    tuinator::Style pad_st;
+    pad_st.background_rgb = canvas_bg;
+    tuinator::Style dot_st = pad_st;
+    dot_st.foreground_rgb = call_muted_ ? ui_secondary_text() : accent;
+    dot_st.bold = true;
+    tuinator::Style time_st = pad_st;
+    time_st.foreground_rgb = ui_text();
+    time_st.bold = true;
+
+    const std::string left_prefix = " ● CALL ACTIVE ";
+    const std::string left_all = left_prefix + time_buf + " ";
+    const int left_w = tuinator::text_display_width(left_all);
+    if (2 + left_w < bounds_.width - 1) {
+        ctx.canvas.fill_rect({2, 0, left_w, 1}, ' ', pad_st);
+        ctx.canvas.draw_text({2, 0}, left_prefix, dot_st);
+        ctx.canvas.draw_text({2 + tuinator::text_display_width(left_prefix), 0}, time_buf, time_st);
+    }
+
+    std::string badge = "[LISTENING]";
+    if (call_muted_) {
+        badge = "[MUTED]";
+    } else {
+        switch (call_state_) {
+        case CallState::Listening:
+            badge = "[LISTENING]";
+            break;
+        case CallState::Transcribing:
+            badge = "[TRANSCRIBING]";
+            break;
+        case CallState::Thinking:
+            badge = "[THINKING]";
+            break;
+        case CallState::Speaking:
+            badge = "[AI SPEAKING]";
+            break;
+        case CallState::Idle:
+            break;
+        }
+    }
+    const std::string badge_padded = std::string(" ") + badge + " ";
+    const int badge_w = tuinator::text_display_width(badge_padded);
+    const int bx = bounds_.width - badge_w - 3;
+    if (bx > 2 + left_w + 1) {
+        ctx.canvas.fill_rect({bx, 0, badge_w, 1}, ' ', pad_st);
+        tuinator::Style badge_st = pad_st;
+        badge_st.foreground_rgb = accent;
+        badge_st.bold = true;
+        ctx.canvas.draw_text({bx, 0}, badge_padded, badge_st);
+    }
+}
+
+void ChatTextInput::paint_call_body(tuinator::PaintContext& ctx) const {
+    if (bounds_.width < 8 || bounds_.height < 4) {
+        return;
+    }
+    static constexpr const char* kBarGlyphs[] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    static constexpr const char* kSpinner[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+    constexpr std::size_t kBarCount = sizeof(kBarGlyphs) / sizeof(kBarGlyphs[0]);
+    constexpr std::size_t kSpinnerCount = sizeof(kSpinner) / sizeof(kSpinner[0]);
+
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+    const tuinator::Rgb color = call_border_color();
+    tuinator::Style fill;
+    fill.background_rgb = surface_bg;
+    const int body_h = std::max(1, bounds_.height - 3);
+    ctx.canvas.fill_rect({1, 1, bounds_.width - 2, body_h}, ' ', fill);
+
+    const int inner_x = 3;
+    const int inner_w = std::max(0, bounds_.width - 6);
+    const int y = 1;
+
+    if (call_muted_) {
+        tuinator::Style st = fill;
+        st.foreground_rgb = ui_secondary_text();
+        const int wave_w = std::min(20, inner_w);
+        for (int i = 0; i < wave_w; ++i) {
+            ctx.canvas.draw_text({inner_x + i, y}, "▁", st);
+        }
+        if (inner_w > wave_w + 4) {
+            ctx.canvas.draw_text({inner_x + wave_w + 2, y}, "Microphone muted", st);
+        }
+        return;
+    }
+
+    if (call_state_ == CallState::Transcribing || call_state_ == CallState::Thinking) {
+        const std::size_t idx = static_cast<std::size_t>((chrome_anim_ms_ / 90) % static_cast<int>(kSpinnerCount));
+        tuinator::Style spin_st = fill;
+        spin_st.foreground_rgb = color;
+        spin_st.bold = true;
+        tuinator::Style text_st = fill;
+        text_st.foreground_rgb = ui_secondary_text();
+        const std::string label =
+            call_state_ == CallState::Transcribing ? "Transcribing..." : "Thinking...";
+        ctx.canvas.draw_text({inner_x, y}, kSpinner[idx], spin_st);
+        if (inner_w > 4) {
+            ctx.canvas.draw_text({inner_x + 2, y}, label, text_st);
+        }
+        return;
+    }
+
+    // Listening or AI Speaking: show clean full-width live waveform without duplicating reply text.
+    const int wave_w = inner_w;
+    const std::size_t total = recording_levels_.size();
+    const int count = std::min(wave_w, static_cast<int>(total));
+    const std::size_t start_idx = total - static_cast<std::size_t>(count);
+
+    for (int i = 0; i < count; ++i) {
+        const float v = std::clamp(recording_levels_[start_idx + static_cast<std::size_t>(i)], 0.0f, 1.0f);
+        const std::size_t idx = static_cast<std::size_t>(std::lround(v * static_cast<float>(kBarCount - 1)));
+        tuinator::Style st = fill;
+        st.foreground_rgb = v >= 0.14f ? color : ui_secondary_text();
+        ctx.canvas.draw_text({inner_x + i, y}, kBarGlyphs[std::min(idx, kBarCount - 1)], st);
+    }
+}
+
 void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
     if (bounds_.width <= 0 || bounds_.height <= 0) {
         return;
@@ -598,6 +784,12 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
 
     tuinator::PaintContext input_ctx =
         (composer_mode && ui_corners_rounded()) ? tuinator::PaintContext{ctx.canvas, ctx.theme, nullptr} : ctx;
+    if (composer_mode && call_active_) {
+        paint_call_body(ctx);
+        paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, false, false, call_border_color());
+        paint_call_border_labels(ctx);
+        return;
+    }
     if (composer_mode && recording_ && recording_visual_) {
         paint_recording_waveform(ctx);
         paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_);

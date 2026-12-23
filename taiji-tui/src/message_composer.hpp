@@ -49,7 +49,10 @@ class MessageComposer : public tuinator::Widget {
     void set_on_submit(SubmitHandler handler);
     void set_on_cancel(std::function<void()> handler);
     void set_on_open_model_picker(std::function<void()> handler);
+    void set_on_call_mute(std::function<void()> handler);
+    void set_on_call_hangup(std::function<void()> handler);
     bool is_recording_visual() const;
+    bool is_call_active() const;
     void set_host_context(HostContextProvider provider);
     void set_on_palette_open_changed(std::function<void(bool)> handler);
     void set_on_theme_preview(std::function<void(const std::string& theme_id)> handler);
@@ -112,6 +115,8 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect plus_bounds() const;
     tuinator::Rect model_trigger_bounds() const;
     tuinator::Rect submit_bounds() const;
+    tuinator::Rect call_mute_bounds() const;
+    tuinator::Rect call_hangup_bounds() const;
     bool has_focused_descendant() const override;
     bool wants_initial_focus() const override { return true; }
     bool captures_keyboard() const override {
@@ -168,9 +173,13 @@ class MessageComposer : public tuinator::Widget {
     SubmitHandler on_submit_;
     std::function<void()> on_cancel_;
     std::function<void()> on_open_model_picker_;
+    std::function<void()> on_call_mute_;
+    std::function<void()> on_call_hangup_;
     bool plus_hover_ = false;
     bool model_hover_ = false;
     bool submit_hover_ = false;
+    bool call_mute_hover_ = false;
+    bool call_hangup_hover_ = false;
     std::function<void(bool)> on_palette_open_changed_;
     std::function<void(const std::string&)> on_theme_preview_;
     std::function<void(const std::string&)> on_theme_picked_;

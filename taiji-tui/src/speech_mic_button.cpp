@@ -207,3 +207,95 @@ tuinator::Widget* SpeechMicButton::hit_test(tuinator::Point point) {
     }
     return this;
 }
+
+CallToggleButton::CallToggleButton(tuinator::Style normal_style, tuinator::Style active_style,
+                                   tuinator::Style hover_style, std::function<void()> on_click)
+    : normal_style_(std::move(normal_style)), active_style_(std::move(active_style)),
+      hover_style_(std::move(hover_style)), on_click_(std::move(on_click)) {
+    set_test_id(taiji::ui::test_id::kCallToggle);
+}
+
+void CallToggleButton::set_active(bool active) {
+    if (active_ == active) {
+        return;
+    }
+    active_ = active;
+    mark_dirty();
+}
+
+void CallToggleButton::set_enabled(bool enabled) {
+    if (enabled_ == enabled) {
+        return;
+    }
+    enabled_ = enabled;
+    mark_dirty();
+}
+
+tuinator::Size CallToggleButton::preferred_size() const {
+    const std::string label = std::string(" ") + kNfPhone + " ";
+    return {tuinator::text_display_width(label), 1};
+}
+
+void CallToggleButton::layout(tuinator::Rect bounds) {
+    bounds_ = bounds;
+}
+
+void CallToggleButton::paint(tuinator::PaintContext& ctx) const {
+    if (bounds_.width <= 0 || bounds_.height <= 0) {
+        return;
+    }
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+    tuinator::Style base = normal_style_;
+    base.background_rgb = ui_badge_bg();
+    if (!enabled_) {
+        base.foreground_rgb = ui_secondary_text();
+    } else if (active_) {
+        base = active_style_;
+        base.background_rgb = ui_badge_bg();
+        base.foreground_rgb = ui_status_ok();
+        base.bold = true;
+    } else if (hover_) {
+        base = hover_style_;
+        base.background_rgb = ui_accent();
+        base.foreground_rgb = surface_bg;
+        base.bold = true;
+    } else {
+        base.foreground_rgb = ui_accent();
+    }
+    ctx.canvas.fill_rect({0, 0, bounds_.width, 1}, ' ', base);
+    const std::string label = std::string(" ") + kNfPhone + " ";
+    const tuinator::Style style = ctx.styles().text(*this, base);
+    ctx.canvas.draw_text({0, 0}, label, style);
+}
+
+bool CallToggleButton::handle_event(const tuinator::Event& event) {
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        if (mouse->action == tuinator::MouseAction::Move) {
+            const bool inside = bounds_.contains(mouse->position);
+            if (enabled_ && inside != hover_) {
+                hover_ = inside;
+                mark_dirty();
+            }
+            return inside;
+        }
+        if (mouse->button != tuinator::MouseButton::Left) {
+            return bounds_.contains(mouse->position);
+        }
+        if ((mouse->action == tuinator::MouseAction::Press || mouse->action == tuinator::MouseAction::Click ||
+             mouse->action == tuinator::MouseAction::Release) &&
+            bounds_.contains(mouse->position)) {
+            if (mouse->action == tuinator::MouseAction::Release && on_click_) {
+                on_click_();
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+tuinator::Widget* CallToggleButton::hit_test(tuinator::Point point) {
+    if (!bounds_.contains(point)) {
+        return nullptr;
+    }
+    return this;
+}

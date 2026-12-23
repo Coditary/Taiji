@@ -37,11 +37,19 @@ class ChatTextInput : public tuinator::TextInput {
     bool is_recording() const { return recording_; }
     bool is_speaking() const { return speaking_; }
     bool is_recording_visual() const { return recording_ && recording_visual_; }
+
+    enum class CallState { Idle, Listening, Transcribing, Thinking, Speaking };
+    void set_call_state(bool active, CallState state, bool muted);
+    void set_call_elapsed_seconds(int seconds);
+    void set_call_caption(std::string caption);
+    bool is_call_active() const { return call_active_; }
+    bool call_muted() const { return call_muted_; }
+    CallState call_state() const { return call_state_; }
     void set_show_border_label(bool show);
     void set_bottom_toolbar_rows(int rows);
     int bottom_toolbar_rows() const { return bottom_toolbar_rows_; }
     void tick_chrome(int dt_ms);
-    bool chrome_animating() const { return chrome_busy_; }
+    bool chrome_animating() const { return chrome_busy_ || call_active_; }
     bool needs_caret_animation() const { return is_focused(); }
 
     bool wants_initial_focus() const override { return true; }
@@ -55,6 +63,9 @@ class ChatTextInput : public tuinator::TextInput {
     void paint_border_label(tuinator::PaintContext& ctx) const;
     void paint_recording_border_label(tuinator::PaintContext& ctx) const;
     void paint_recording_waveform(tuinator::PaintContext& ctx) const;
+    void paint_call_border_labels(tuinator::PaintContext& ctx) const;
+    void paint_call_body(tuinator::PaintContext& ctx) const;
+    tuinator::Rgb call_border_color() const;
     void paint_chrome_animation(tuinator::PaintContext& ctx) const;
     void paint_caret(tuinator::PaintContext& ctx) const;
     void note_caret_activity();
@@ -69,6 +80,11 @@ class ChatTextInput : public tuinator::TextInput {
     bool recording_visual_ = true;
     int recording_elapsed_seconds_ = 0;
     std::array<float, 80> recording_levels_{};
+    bool call_active_ = false;
+    bool call_muted_ = false;
+    CallState call_state_ = CallState::Idle;
+    int call_elapsed_seconds_ = 0;
+    std::string call_caption_;
     mutable bool caret_visible_ = true;
     mutable int caret_blink_ms_ = 0;
     mutable int caret_solid_ms_ = 0;

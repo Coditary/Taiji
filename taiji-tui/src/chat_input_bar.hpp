@@ -12,6 +12,7 @@ class ChatInputBar : public tuinator::Widget {
   public:
     void set_composer(std::unique_ptr<tuinator::Widget> composer);
     void set_mic(std::unique_ptr<SpeechMicButton> mic);
+    void set_call_button(std::unique_ptr<CallToggleButton> call_button);
     /// Theme picker replaces the prompt; hide mic/extra chrome in the input bar slot.
     void set_suppress_prompt_chrome(bool suppress);
 
@@ -32,5 +33,6 @@ class ChatInputBar : public tuinator::Widget {
   private:
     std::unique_ptr<CenteredChatColumn> column_;
     std::unique_ptr<SpeechMicButton> mic_;
+    std::unique_ptr<CallToggleButton> call_button_;
     bool suppress_prompt_chrome_ = false;
 };

@@ -432,6 +432,18 @@ type PCMStream struct {
 // StartPCMStream starts a single continuous ffmpeg capture process streaming raw
 // mono signed 16-bit LE PCM chunks without stopping between transcriptions.
 func StartPCMStream(cfg taijicfg.STTConfig) (*PCMStream, error) {
+	return StartPCMStreamWithChunk(cfg, pcmReadChunkBytes)
+}
+
+// StartPCMStreamWithChunk is like StartPCMStream with a configurable read chunk size
+// (e.g. 960 bytes = 30ms at 16kHz s16le mono for real-time call VAD).
+func StartPCMStreamWithChunk(cfg taijicfg.STTConfig, chunkBytes int) (*PCMStream, error) {
+	if chunkBytes < 64 {
+		chunkBytes = pcmReadChunkBytes
+	}
+	if chunkBytes%2 != 0 {
+		chunkBytes--
+	}
 	if err := requireRecorder(); err != nil {
 		return nil, err
 	}
@@ -453,7 +465,7 @@ func StartPCMStream(cfg taijicfg.STTConfig) (*PCMStream, error) {
 
 	ps := &PCMStream{
 		cmd:        cmd,
-		chunks:     make(chan []byte, 64),
+		chunks:     make(chan []byte, 128),
 		done:       make(chan struct{}),
 		sampleRate: rate,
 	}
@@ -461,7 +473,7 @@ func StartPCMStream(cfg taijicfg.STTConfig) (*PCMStream, error) {
 	go func() {
 		defer close(ps.chunks)
 		defer close(ps.done)
-		buf := make([]byte, pcmReadChunkBytes)
+		buf := make([]byte, chunkBytes)
 		for {
 			n, rerr := stdout.Read(buf)
 			if n > 0 {

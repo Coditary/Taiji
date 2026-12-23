@@ -51,3 +51,31 @@ class SpeechMicButton : public tuinator::Widget {
     int elapsed_seconds_ = 0;
     std::array<float, kMeterBars> bars_{};
 };
+
+class CallToggleButton : public tuinator::Widget {
+  public:
+    CallToggleButton(tuinator::Style normal_style, tuinator::Style active_style, tuinator::Style hover_style,
+                     std::function<void()> on_click);
+
+    void set_active(bool active);
+    void set_enabled(bool enabled);
+    bool active() const { return active_; }
+
+    std::string_view widget_type_name() const override { return "CallToggleButton"; }
+    bool wants_hover() const override { return enabled_; }
+
+    tuinator::Size preferred_size() const override;
+    void layout(tuinator::Rect bounds) override;
+    void paint(tuinator::PaintContext& ctx) const override;
+    bool handle_event(const tuinator::Event& event) override;
+    tuinator::Widget* hit_test(tuinator::Point point) override;
+
+  private:
+    tuinator::Style normal_style_;
+    tuinator::Style active_style_;
+    tuinator::Style hover_style_;
+    std::function<void()> on_click_;
+    bool active_ = false;
+    bool enabled_ = true;
+    bool hover_ = false;
+};

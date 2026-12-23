@@ -114,8 +114,20 @@ void MessageComposer::set_on_open_model_picker(std::function<void()> handler) {
     on_open_model_picker_ = std::move(handler);
 }
 
+void MessageComposer::set_on_call_mute(std::function<void()> handler) {
+    on_call_mute_ = std::move(handler);
+}
+
+void MessageComposer::set_on_call_hangup(std::function<void()> handler) {
+    on_call_hangup_ = std::move(handler);
+}
+
 bool MessageComposer::is_recording_visual() const {
     return input_ != nullptr && input_->is_recording_visual();
+}
+
+bool MessageComposer::is_call_active() const {
+    return input_ != nullptr && input_->is_call_active();
 }
 
 void MessageComposer::set_host_context(HostContextProvider provider) {
@@ -391,8 +403,8 @@ tuinator::Rect MessageComposer::model_trigger_bounds() const {
     const tuinator::Rect plus = plus_bounds();
     const tuinator::Rect send = submit_bounds();
     const int start_x = plus.x + plus.width + 2;
-    // Leave room on the right for the mic button (3 cols + 1 gap) and the Send button.
-    const int right_limit = send.x - 5;
+    // Leave room on the right for the call button (3 + 1), mic button (3 + 1), and the Send button.
+    const int right_limit = send.x - 9;
     const int avail = right_limit - start_x;
     if (avail < 6) {
         return {};
@@ -448,6 +460,25 @@ void MessageComposer::paint_plus_button(tuinator::PaintContext& ctx, tuinator::R
     ctx.canvas.draw_text({area.x, area.y}, glyph, style);
 }
 
+tuinator::Rect MessageComposer::call_hangup_bounds() const {
+    if (!is_call_active() || input_bounds_.width < 10 || input_bounds_.height < 4) {
+        return {};
+    }
+    const int w = 3;
+    const int x = input_bounds_.x + input_bounds_.width - 2 - w;
+    return {std::max(input_bounds_.x + 2, x), input_bounds_.y + input_bounds_.height - 2, w, 1};
+}
+
+tuinator::Rect MessageComposer::call_mute_bounds() const {
+    if (!is_call_active() || input_bounds_.width < 16 || input_bounds_.height < 4) {
+        return {};
+    }
+    const tuinator::Rect hangup = call_hangup_bounds();
+    const int w = 3;
+    const int x = hangup.x - 1 - w;
+    return {std::max(input_bounds_.x + 2, x), input_bounds_.y + input_bounds_.height - 2, w, 1};
+}
+
 void MessageComposer::paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect input_area) const {
     if (input_area.width < 6 || input_area.height < 4) {
         return;
@@ -461,6 +492,71 @@ void MessageComposer::paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect 
     tuinator::Style row_bg;
     row_bg.background_rgb = surface_bg;
     ctx.canvas.fill_rect({1, divider_y, input_area.width - 2, 2}, ' ', row_bg);
+
+    if (is_call_active()) {
+        const tuinator::Rect mute_abs = call_mute_bounds();
+        const tuinator::Rect hangup_abs = call_hangup_bounds();
+        const int right_limit = mute_abs.width > 0 ? (mute_abs.x - input_area.x - 2)
+                                : (hangup_abs.width > 0 ? hangup_abs.x - input_area.x - 2 : input_area.width - 3);
+        int x = 3;
+        int remain = std::max(0, right_limit - x);
+        tuinator::Style model_st = row_bg;
+        model_st.foreground_rgb = ui_secondary_text();
+        auto draw_meta = [&](const std::string& seg) {
+            if (seg.empty() || remain <= 0) {
+                return;
+            }
+            const std::size_t bytes = tuinator::text_byte_length_for_width(seg, remain);
+            if (bytes == 0) {
+                return;
+            }
+            const std::string draw = seg.substr(0, bytes);
+            ctx.canvas.draw_text({x, toolbar_y}, draw, model_st);
+            const int dw = tuinator::text_display_width(draw);
+            x += dw;
+            remain -= dw;
+        };
+        if (input_ != nullptr && !input_->model_label().empty()) {
+            draw_meta(input_->model_label());
+            if (!input_->provider_label().empty()) {
+                draw_meta(" · " + input_->provider_label());
+            }
+        }
+        if (mute_abs.width > 0) {
+            const bool muted = input_ != nullptr && input_->call_muted();
+            const std::string glyph = std::string(" ") + std::string(muted ? kNfHeadphonesOff : kNfHeadphones) + " ";
+            tuinator::Style mute_st;
+            if (call_mute_hover_) {
+                mute_st.background_rgb = muted ? ui_status_warn() : ui_accent();
+                mute_st.foreground_rgb = surface_bg;
+                mute_st.bold = true;
+            } else {
+                mute_st.background_rgb = ui_badge_bg();
+                mute_st.foreground_rgb = muted ? ui_status_warn() : ui_accent();
+                mute_st.bold = true;
+            }
+            const tuinator::Rect local_mute{mute_abs.x - input_area.x, toolbar_y, mute_abs.width, 1};
+            ctx.canvas.fill_rect(local_mute, ' ', mute_st);
+            ctx.canvas.draw_text({local_mute.x, local_mute.y}, glyph, mute_st);
+        }
+        if (hangup_abs.width > 0) {
+            const std::string glyph = std::string(" ") + std::string(kNfPhoneOff) + " ";
+            tuinator::Style hang_st;
+            if (call_hangup_hover_) {
+                hang_st.background_rgb = ui_danger();
+                hang_st.foreground_rgb = surface_bg;
+                hang_st.bold = true;
+            } else {
+                hang_st.background_rgb = ui_badge_bg();
+                hang_st.foreground_rgb = ui_danger();
+                hang_st.bold = true;
+            }
+            const tuinator::Rect local_hang{hangup_abs.x - input_area.x, toolbar_y, hangup_abs.width, 1};
+            ctx.canvas.fill_rect(local_hang, ' ', hang_st);
+            ctx.canvas.draw_text({local_hang.x, local_hang.y}, glyph, hang_st);
+        }
+        return;
+    }
 
     // Draw a subtle divider line only when the input has multiple visible lines (> 5 rows total).
     if (input_area.height > 5) {
@@ -865,14 +961,49 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
         const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
         if (mouse->action == tuinator::MouseAction::Move) {
-            const bool ph = plus_hit(local);
-            const bool mh = model_trigger_hit(local);
-            const bool sh = submit_hit(local);
-            if (ph != plus_hover_ || mh != model_hover_ || sh != submit_hover_) {
-                plus_hover_ = ph;
-                model_hover_ = mh;
-                submit_hover_ = sh;
-                mark_dirty();
+            if (is_call_active()) {
+                const tuinator::Point global{bounds_.x + local.x, bounds_.y + local.y};
+                const bool mh = call_mute_bounds().contains(global);
+                const bool hh = call_hangup_bounds().contains(global);
+                if (mh != call_mute_hover_ || hh != call_hangup_hover_) {
+                    call_mute_hover_ = mh;
+                    call_hangup_hover_ = hh;
+                    mark_dirty();
+                }
+            } else {
+                const bool ph = plus_hit(local);
+                const bool mh = model_trigger_hit(local);
+                const bool sh = submit_hit(local);
+                if (ph != plus_hover_ || mh != model_hover_ || sh != submit_hover_ ||
+                    call_mute_hover_ || call_hangup_hover_) {
+                    plus_hover_ = ph;
+                    model_hover_ = mh;
+                    submit_hover_ = sh;
+                    call_mute_hover_ = false;
+                    call_hangup_hover_ = false;
+                    mark_dirty();
+                }
+            }
+        }
+        if (mouse->button == tuinator::MouseButton::Left && is_call_active()) {
+            const tuinator::Point global{bounds_.x + local.x, bounds_.y + local.y};
+            if (mouse->action == tuinator::MouseAction::Press || mouse->action == tuinator::MouseAction::Click) {
+                return true;
+            }
+            if (mouse->action == tuinator::MouseAction::Release) {
+                if (call_mute_bounds().contains(global)) {
+                    if (on_call_mute_) {
+                        on_call_mute_();
+                    }
+                    return true;
+                }
+                if (call_hangup_bounds().contains(global)) {
+                    if (on_call_hangup_) {
+                        on_call_hangup_();
+                    }
+                    return true;
+                }
+                return true;
             }
         }
         if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release) {

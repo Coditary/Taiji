@@ -89,7 +89,9 @@ import (
 	"github.com/coditary/taiji/internal/server/web"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/skills"
+	"github.com/coditary/taiji/internal/stt"
 	"github.com/coditary/taiji/internal/tools/builtin"
+	"github.com/coditary/taiji/internal/tts"
 	"github.com/coditary/taiji/internal/wujipath"
 )
 
@@ -122,6 +124,20 @@ type runtimeHandle struct {
 	ttsCancel  context.CancelFunc
 	ttsKey     string
 	ttsLastErr string
+
+	callMu             sync.Mutex
+	callCancel         context.CancelFunc
+	callDone           chan struct{}
+	callState          string
+	callMuted          bool
+	callAutoBargeIn    bool
+	callEchoGuardUntil time.Time
+	callVAD            stt.VoiceDetector
+	callQueue          *tts.LiveSentenceQueue
+	callCaption        string
+	callRawCaption     string
+	callCaptionAt      time.Time
+	callChimeAt        time.Time
 
 	webMu   sync.Mutex
 	webSrv  *web.Server
@@ -311,6 +327,7 @@ func taiji_close(handle C.uint64_t) {
 	if !ok || h == nil {
 		return
 	}
+	h.callStop()
 	h.mu.Lock()
 	if h.cancel != nil {
 		h.cancel()
@@ -470,6 +487,9 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		}
 		answerShown = true
 		streamed = true
+		if h.isCallActive() {
+			h.callOnDelta(delta)
+		}
 		cDelta := C.CString(delta)
 		C.call_delta(onDelta, cDelta, userData)
 		C.free(unsafe.Pointer(cDelta))
@@ -505,6 +525,9 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	maybeAutoCompactSession(ctx, h, providerID, rt)
 
 	eventHandler := func(ev events.Event) {
+		if ev.Type == events.TypeToolCall && h.isCallActive() {
+			h.callOnToolStart()
+		}
 		if ev.Type == events.TypeObservation && ev.IsSkill && !strings.HasPrefix(strings.TrimSpace(ev.Text), "error:") {
 			h.mu.Lock()
 			if ev.Data != nil {
@@ -541,6 +564,10 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		return 0
 	}
 
+	var callPrompt string
+	if h.isCallActive() && h.cfg != nil {
+		callPrompt = tts.VoiceCallSystemPrompt(h.cfg.ResolvedTTS().Language)
+	}
 	var result *agent.RunResult
 	var err error
 	if actors := session.CouncilActorsForGoal(h.session, h.cfg.Root, goalText); len(actors) > 1 {
@@ -548,10 +575,11 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		restoreActor()
 	} else {
 		result, err = agent.Run(ctx, agent.RunRequest{
-			Goal:             runGoal,
-			Think:            h.thinkingLevel(),
-			DisplayGoal:      goalText,
-			ProviderID:       providerID,
+			Goal:              runGoal,
+			Think:             h.thinkingLevel(),
+			DisplayGoal:       goalText,
+			ExtraSystemPrompt: callPrompt,
+			ProviderID:        providerID,
 			Session:          h.session,
 			Providers:        rt.Providers,
 			Tools:            rt.Tools,
@@ -586,6 +614,9 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	h.mu.Lock()
 	h.cancel = nil
 	h.mu.Unlock()
+	if h.isCallActive() {
+		h.callOnTurnDone()
+	}
 
 	if err == nil && result != nil {
 		if fu, fuErr := h.runFollowUpActor(ctx, providerID, rt, result.Answer, sendDelta, eventHandler); fuErr == nil && fu != nil {
@@ -2217,6 +2248,88 @@ func taiji_tts_stop(handle C.uint64_t) {
 	if ok && h != nil {
 		h.ttsStop()
 	}
+}
+
+func (h *runtimeHandle) emitCallEvent(payload map[string]any) {
+	if h == nil || payload == nil {
+		return
+	}
+	h.mu.Lock()
+	onEvent := h.onEvent
+	onEventUser := h.onEventUser
+	h.mu.Unlock()
+	if onEvent == nil {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	cJSON := C.CString(string(raw))
+	C.call_event(onEvent, cJSON, onEventUser)
+	C.free(unsafe.Pointer(cJSON))
+}
+
+//export taiji_call_start
+func taiji_call_start(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"active":false,"state":"idle","error":"runtime not ready"}`)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	raw, err := json.Marshal(h.callStart(ctx))
+	if err != nil {
+		return C.CString(`{"active":false,"state":"idle","error":"encode result"}`)
+	}
+	return C.CString(string(raw))
+}
+
+//export taiji_call_stop
+func taiji_call_stop(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	raw, err := json.Marshal(h.callStop())
+	if err != nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	return C.CString(string(raw))
+}
+
+//export taiji_call_set_muted
+func taiji_call_set_muted(handle C.uint64_t, muted C.int) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	raw, err := json.Marshal(h.callSetMuted(muted != 0))
+	if err != nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	return C.CString(string(raw))
+}
+
+//export taiji_call_force_send
+func taiji_call_force_send(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	raw, err := json.Marshal(h.callForceSend())
+	if err != nil {
+		return C.CString(`{"active":false,"state":"idle"}`)
+	}
+	return C.CString(string(raw))
 }
 
 //export taiji_tts_status
