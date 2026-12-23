@@ -17,6 +17,8 @@ inline constexpr const char* kComposerPlus = "composer.prompt.plus";
 inline constexpr const char* kComposerModelTrigger = "composer.model-trigger";
 inline constexpr const char* kComposerSubmit = "composer.submit";
 inline constexpr const char* kSpeechMic = "composer.speech-mic";
+inline constexpr const char* kSpeechTimer = "composer.speech-timer";
+inline constexpr const char* kSpeechMeter = "composer.speech-meter";
 inline constexpr const char* kTurnActionSpeak = "turn.action.speak";
 
 inline constexpr const char* kSessionSidebar = "session.sidebar";

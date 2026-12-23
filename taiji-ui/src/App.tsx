@@ -12,6 +12,12 @@ import type {
 } from './types/protocol';
 import { api, consumePairingCode } from './lib/api';
 import { createLiveTranscriptionController, mergeTranscript } from './lib/liveStt';
+import {
+  computeAnalyserLevel,
+  shiftLevelBars,
+} from './lib/audioLevel';
+
+const WAVEFORM_BARS = 48;
 import { toSpokenScript } from './lib/speechScript';
 import { runTTSStreamQueue, splitSpokenSentences } from './lib/ttsStream';
 import { isAdminAuth, isChatOnlyAuth } from './lib/auth';
@@ -118,8 +124,12 @@ export function App() {
   const [openImageId, setOpenImageId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordingLevels, setRecordingLevels] = useState<number[]>(() => Array(WAVEFORM_BARS).fill(0));
+  const [recordingSpeaking, setRecordingSpeaking] = useState(false);
   const [sttEnabled, setSttEnabled] = useState(true);
   const [sttLanguage, setSttLanguage] = useState('auto');
+  const [sttIndicatorMode, setSttIndicatorMode] = useState<'visual' | 'text'>('visual');
   const [sttActiveBackend, setSttActiveBackend] = useState('auto');
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [ttsVoice, setTtsVoice] = useState('');
@@ -133,6 +143,99 @@ export function App() {
   const [mobileStatus, setMobileStatus] = useState<MobileStatus | null>(null);
   const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
   const recRef = useRef<{ stop: () => void } | null>(null);
+  const sttCancelRef = useRef(false);
+  const sttBaseDraftRef = useRef('');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const levelRafRef = useRef<number | null>(null);
+  const timerIntervalRef = useRef<number | null>(null);
+
+  const stopAudioMeter = useCallback(() => {
+    if (levelRafRef.current !== null) {
+      window.cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setRecordingSeconds(0);
+    setRecordingLevels(Array(WAVEFORM_BARS).fill(0));
+    setRecordingSpeaking(false);
+  }, []);
+
+  const startRecordingTimer = useCallback(() => {
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+    }
+    const startedAt = Date.now();
+    setRecordingSeconds(0);
+    timerIntervalRef.current = window.setInterval(() => {
+      setRecordingSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 250);
+  }, []);
+
+  const startAudioMeter = useCallback((stream: MediaStream) => {
+    stopAudioMeter();
+    startRecordingTimer();
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      const buf = new Uint8Array(analyser.frequencyBinCount);
+      let lastUpdate = 0;
+      const sample = (now: number) => {
+        if (!audioCtxRef.current) return;
+        if (now - lastUpdate >= 90) {
+          lastUpdate = now;
+          analyser.getByteTimeDomainData(buf);
+          const { level, speaking } = computeAnalyserLevel(buf);
+          setRecordingSpeaking(speaking);
+          setRecordingLevels((prev) => shiftLevelBars(prev, level, WAVEFORM_BARS));
+        }
+        levelRafRef.current = window.requestAnimationFrame(sample);
+      };
+      levelRafRef.current = window.requestAnimationFrame(sample);
+    } catch {
+      // Keep the elapsed timer running even if Web Audio meter setup fails.
+    }
+  }, [startRecordingTimer, stopAudioMeter]);
+
+  useEffect(() => () => {
+    stopAudioMeter();
+  }, [stopAudioMeter]);
+
+  useEffect(() => {
+    if (!recording) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        sttCancelRef.current = true;
+        recRef.current?.stop();
+        recRef.current = null;
+        stopAudioMeter();
+        setDraft(sttBaseDraftRef.current);
+        setRecording(false);
+      } else if (ev.key === 'Enter' && sttIndicatorMode === 'visual' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
+        ev.preventDefault();
+        sttCancelRef.current = false;
+        recRef.current?.stop();
+        recRef.current = null;
+        stopAudioMeter();
+        setRecording(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [recording, sttIndicatorMode, stopAudioMeter]);
 
   const wsRef = useRef<TaijiWsClient | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -178,6 +281,7 @@ export function App() {
       setAppearance(applyWebAppearance(settings));
       setSttEnabled(settings.stt_enabled !== false);
       setSttLanguage(settings.stt_language || 'auto');
+      setSttIndicatorMode(settings.stt_indicator_mode === 'text' ? 'text' : 'visual');
       setSttActiveBackend(settings.stt_active_backend || settings.stt_backend || 'auto');
       setTtsEnabled(settings.tts_enabled !== false);
       setTtsVoice(settings.tts_voice || '');
@@ -1336,8 +1440,12 @@ export function App() {
             chips={chips}
             onRemoveChip={(id) => setChips((prev) => prev.filter((chip) => chip.id !== id))}
             sttEnabled={sttEnabled}
+            sttIndicatorMode={sttIndicatorMode}
             recording={recording}
             transcribing={transcribing}
+            recordingSeconds={recordingSeconds}
+            recordingLevels={recordingLevels}
+            recordingSpeaking={recordingSpeaking}
             onToggleMic={() => {
               if (transcribing) return;
               const startBrowserSpeech = () => {
@@ -1348,6 +1456,9 @@ export function App() {
                   return;
                 }
                 const baseDraft = draft;
+                sttBaseDraftRef.current = baseDraft;
+                sttCancelRef.current = false;
+                let latestTranscript = '';
                 const rec = new Ctor();
                 rec.lang = sttLanguage === 'auto' ? navigator.language : sttLanguage;
                 rec.continuous = true;
@@ -1360,18 +1471,35 @@ export function App() {
                     const text = results[i]?.[0]?.transcript?.trim();
                     if (text) parts.push(text);
                   }
-                  if (parts.length > 0) setDraft(mergeTranscript(baseDraft, parts.join(' ')));
+                  if (parts.length > 0) {
+                    latestTranscript = parts.join(' ');
+                    if (sttIndicatorMode === 'text') {
+                      setDraft(mergeTranscript(baseDraft, latestTranscript));
+                    }
+                  }
                 };
-                rec.onend = () => setRecording(false);
-                rec.onerror = () => setRecording(false);
+                rec.onend = () => {
+                  stopAudioMeter();
+                  if (!sttCancelRef.current && sttIndicatorMode === 'visual' && latestTranscript) {
+                    setDraft(mergeTranscript(baseDraft, latestTranscript));
+                  }
+                  setRecording(false);
+                };
+                rec.onerror = () => {
+                  stopAudioMeter();
+                  setRecording(false);
+                };
                 recRef.current = rec;
+                startRecordingTimer();
                 setRecording(true);
                 rec.start();
               };
 
               if (recording) {
+                sttCancelRef.current = false;
                 recRef.current?.stop();
                 recRef.current = null;
+                stopAudioMeter();
                 setRecording(false);
                 return;
               }
@@ -1388,6 +1516,8 @@ export function App() {
               }
 
               const baseDraft = draft;
+              sttBaseDraftRef.current = baseDraft;
+              sttCancelRef.current = false;
               void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
                 const chunks: BlobPart[] = [];
                 const recorder = new MediaRecorder(stream);
@@ -1397,17 +1527,30 @@ export function App() {
                     const res = await api.transcribeSTT(audio, sttLanguage);
                     return res.text ?? '';
                   },
-                  onText: (merged) => setDraft(merged),
-                  onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+                  onText: (merged) => {
+                    if (!sttCancelRef.current && (sttIndicatorMode === 'text' || !recRef.current)) {
+                      setDraft(merged);
+                    }
+                  },
+                  onError: (e) => {
+                    if (!sttCancelRef.current) setError(e instanceof Error ? e.message : String(e));
+                  },
                 });
                 recorder.ondataavailable = (ev) => {
-                  if (ev.data.size === 0) return;
+                  if (ev.data.size === 0 || sttCancelRef.current) return;
                   chunks.push(ev.data);
                   const mime = recorder.mimeType || 'audio/webm';
-                  void live.pushPartial(new Blob(chunks, { type: mime }));
+                  if (sttIndicatorMode === 'text') {
+                    void live.pushPartial(new Blob(chunks, { type: mime }));
+                  }
                 };
                 recorder.onstop = () => {
+                  stopAudioMeter();
                   stream.getTracks().forEach((track) => track.stop());
+                  if (sttCancelRef.current) {
+                    setDraft(baseDraft);
+                    return;
+                  }
                   const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
                   if (blob.size === 0) {
                     setError('No speech detected.');
@@ -1419,9 +1562,11 @@ export function App() {
                   });
                 };
                 recRef.current = recorder;
+                startAudioMeter(stream);
                 setRecording(true);
                 recorder.start(500);
               }).catch((err) => {
+                stopAudioMeter();
                 setError(err instanceof Error ? err.message : String(err));
               });
             }}

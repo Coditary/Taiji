@@ -143,6 +143,7 @@ type settingsPayload struct {
 	STTAPIKeyEnv     string   `json:"stt_api_key_env"`
 	STTCommand       string   `json:"stt_command"`
 	STTLanguage      string   `json:"stt_language"`
+	STTIndicatorMode string   `json:"stt_indicator_mode"`
 	STTQuality       string   `json:"stt_quality"`
 	STTTrimSilence   bool     `json:"stt_trim_silence"`
 	STTSilenceLevel  float32  `json:"stt_silence_level"`

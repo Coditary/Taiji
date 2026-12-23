@@ -71,6 +71,7 @@ TAIJI_TUI_TEST(settings_audio_shows_stt_backend_and_manual_fields) {
     modal.open();
     modal.select_category_for_test(SettingsModal::Category::Audio);
     const std::string snap = render_modal(modal);
+    TAIJI_TUI_CHECK(snap.find("Recording indicator") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("STT backend") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("STT base URL") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("STT command") != std::string::npos);
@@ -81,7 +82,8 @@ TAIJI_TUI_TEST(settings_audio_stt_backend_picker_applies_selection_on_enter) {
     modal.open();
     modal.layout({0, 0, 110, 40});
     modal.select_category_for_test(SettingsModal::Category::Audio);
-    send_key(modal, tuinator::Key::Down);  // row 2: STT backend
+    send_key(modal, tuinator::Key::Down);  // row 2: Recording indicator
+    send_key(modal, tuinator::Key::Down);  // row 3: STT backend
     send_key(modal, tuinator::Key::Enter); // open STT backend picker
     send_key(modal, tuinator::Key::Down);  // move from auto -> wuji
     send_key(modal, tuinator::Key::Enter); // apply wuji
@@ -99,6 +101,7 @@ TAIJI_TUI_TEST(settings_audio_hides_irrelevant_fields_per_backend) {
     modal.open();
     modal.layout({0, 0, 110, 40});
     modal.select_category_for_test(SettingsModal::Category::Audio);
+    send_key(modal, tuinator::Key::Down);  // Recording indicator
     send_key(modal, tuinator::Key::Down);  // STT backend
 
     // Switch auto -> wuji -> openai_compat
@@ -151,7 +154,8 @@ TAIJI_TUI_TEST(settings_audio_stt_model_picker_lists_and_selects_models) {
     modal.layout({0, 0, 110, 40});
     modal.select_category_for_test(SettingsModal::Category::Audio);
 
-    // Navigate from Voice input enabled -> STT backend -> STT driver -> STT model.
+    // Navigate from Voice input enabled -> Recording indicator -> STT backend -> STT driver -> STT model.
+    send_key(modal, tuinator::Key::Down);
     send_key(modal, tuinator::Key::Down);
     send_key(modal, tuinator::Key::Down);
     send_key(modal, tuinator::Key::Down);

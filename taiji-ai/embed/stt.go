@@ -82,6 +82,10 @@ func (h *runtimeHandle) runSTTStream(ctx context.Context) {
 	pcmStream, err := stt.StartPCMStream(cfg)
 	if err != nil {
 		h.rememberSTTError(err)
+		h.sttMu.Lock()
+		h.sttStreamCancel = nil
+		h.sttMu.Unlock()
+		h.emitSTTStopped(err.Error())
 		return
 	}
 
@@ -110,6 +114,9 @@ func (h *runtimeHandle) runSTTStream(ctx context.Context) {
 	wavPath := filepath.Join(tmpDir, "utterance.wav")
 
 	streamCfg := stt.DefaultLiveStreamConfig(cfg)
+	streamCfg.OnLevel = func(level float64, speaking bool) {
+		h.emitSTTLevel(level, speaking)
+	}
 	accum, runErr := stt.RunLiveStream(
 		ctx,
 		pcmStream.Chunks(),
@@ -136,7 +143,15 @@ func (h *runtimeHandle) runSTTStream(ctx context.Context) {
 	}
 	h.sttMu.Lock()
 	h.sttAccum = accum
+	lastErr := h.sttLastErr
+	unexpectedExit := ctx.Err() == nil
+	if unexpectedExit {
+		h.sttStreamCancel = nil
+	}
 	h.sttMu.Unlock()
+	if unexpectedExit {
+		h.emitSTTStopped(lastErr)
+	}
 }
 
 func (h *runtimeHandle) sttToggle(ctx context.Context) sttToggleResult {
@@ -228,6 +243,7 @@ func fillSTTSettings(h *runtimeHandle, out *settingsPayload) {
 	if out.STTLanguage == "" {
 		out.STTLanguage = "auto"
 	}
+	out.STTIndicatorMode = sttCfg.IndicatorModeOrDefault()
 	out.STTQuality = strings.TrimSpace(sttCfg.Quality)
 	out.STTTrimSilence = sttCfg.TrimSilenceOrDefault()
 	out.STTSilenceLevel = sttCfg.SilenceLevel
@@ -293,6 +309,9 @@ func applySTTSettings(cfg *taijicfg.Config, payload settingsPayload) {
 	sttCfg.APIKeyEnv = strings.TrimSpace(payload.STTAPIKeyEnv)
 	sttCfg.Command = strings.TrimSpace(payload.STTCommand)
 	sttCfg.Language = strings.TrimSpace(payload.STTLanguage)
+	if mode := strings.ToLower(strings.TrimSpace(payload.STTIndicatorMode)); mode == "visual" || mode == "text" {
+		sttCfg.IndicatorMode = mode
+	}
 	sttCfg.Quality = strings.TrimSpace(payload.STTQuality)
 	trim := payload.STTTrimSilence
 	sttCfg.TrimSilence = &trim

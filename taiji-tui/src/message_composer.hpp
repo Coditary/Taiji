@@ -49,6 +49,7 @@ class MessageComposer : public tuinator::Widget {
     void set_on_submit(SubmitHandler handler);
     void set_on_cancel(std::function<void()> handler);
     void set_on_open_model_picker(std::function<void()> handler);
+    bool is_recording_visual() const;
     void set_host_context(HostContextProvider provider);
     void set_on_palette_open_changed(std::function<void(bool)> handler);
     void set_on_theme_preview(std::function<void(const std::string& theme_id)> handler);

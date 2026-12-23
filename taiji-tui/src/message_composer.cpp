@@ -114,6 +114,10 @@ void MessageComposer::set_on_open_model_picker(std::function<void()> handler) {
     on_open_model_picker_ = std::move(handler);
 }
 
+bool MessageComposer::is_recording_visual() const {
+    return input_ != nullptr && input_->is_recording_visual();
+}
+
 void MessageComposer::set_host_context(HostContextProvider provider) {
     host_context_ = std::move(provider);
 }

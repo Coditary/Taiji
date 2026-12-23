@@ -44,6 +44,7 @@ type LiveStreamConfig struct {
 	PreRoll         time.Duration
 	MinSpeechRMS    float64
 	FlushTimeout    time.Duration
+	OnLevel         func(level float64, speaking bool)
 }
 
 func (c LiveStreamConfig) withDefaults() LiveStreamConfig {
@@ -107,6 +108,25 @@ func PCMRMS(pcm []byte) float64 {
 		sum += f * f
 	}
 	return math.Sqrt(sum / float64(samples))
+}
+
+// NormalizeAudioLevel maps raw PCM RMS energy into a perceptual [0, 1] meter level
+// and reports whether it meets the active speech threshold.
+func NormalizeAudioLevel(rms, minSpeechRMS float64) (float64, bool) {
+	if rms <= 0 {
+		return 0, false
+	}
+	if minSpeechRMS <= 0 {
+		minSpeechRMS = defaultMinSpeechRMS
+	}
+	speaking := rms >= minSpeechRMS
+	// Square-root curve keeps normal conversational speech (~0.02..0.15 RMS) lively
+	// while still clamping shouting/clipping cleanly at 1.0.
+	scaled := math.Sqrt(rms / 0.25)
+	if scaled > 1 {
+		scaled = 1
+	}
+	return scaled, speaking
 }
 
 // WriteWAVFile writes mono signed 16-bit little-endian PCM into a valid RIFF/WAVE file.
@@ -305,6 +325,10 @@ func RunLiveStream(
 	go func() {
 		for chunk := range pcmCh {
 			buf.append(chunk)
+			if cfg.OnLevel != nil && len(chunk) >= 2 {
+				level, speaking := NormalizeAudioLevel(PCMRMS(chunk), cfg.MinSpeechRMS)
+				cfg.OnLevel(level, speaking)
+			}
 			notify()
 		}
 		buf.markClosed()
@@ -366,13 +390,11 @@ func RunLiveStream(
 					continue
 				}
 				fatalErr = err
-				if !isCommit {
-					break
-				}
 				continue
 			}
 		}
 
+		fatalErr = nil
 		cleaned := CleanTranscriptText(text)
 		if cleaned == "" {
 			continue

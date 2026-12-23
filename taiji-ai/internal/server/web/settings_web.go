@@ -83,6 +83,7 @@ type WebSettings struct {
 	STTAPIKeyEnv     string   `json:"stt_api_key_env"`
 	STTCommand       string   `json:"stt_command"`
 	STTLanguage      string   `json:"stt_language"`
+	STTIndicatorMode string   `json:"stt_indicator_mode"`
 	STTQuality       string   `json:"stt_quality"`
 	STTTrimSilence   bool     `json:"stt_trim_silence"`
 	STTSilenceLevel  float32  `json:"stt_silence_level"`
@@ -155,6 +156,7 @@ type ApplyWebSettingsRequest struct {
 	STTAPIKeyEnv     string  `json:"stt_api_key_env"`
 	STTCommand       string  `json:"stt_command"`
 	STTLanguage      string  `json:"stt_language"`
+	STTIndicatorMode string  `json:"stt_indicator_mode"`
 	STTQuality       string  `json:"stt_quality"`
 	STTTrimSilence   *bool   `json:"stt_trim_silence"`
 	STTSilenceLevel  float32 `json:"stt_silence_level"`
@@ -228,6 +230,7 @@ func fillWebSTTSettings(cfg *taijicfg.Config, out *WebSettings) {
 	out.STTAPIKeyEnv = sttCfg.APIKeyEnv
 	out.STTCommand = sttCfg.Command
 	out.STTLanguage = sttCfg.Language
+	out.STTIndicatorMode = sttCfg.IndicatorModeOrDefault()
 	out.STTQuality = sttCfg.Quality
 	out.STTTrimSilence = sttCfg.TrimSilenceOrDefault()
 	out.STTSilenceLevel = sttCfg.SilenceLevel
@@ -646,6 +649,11 @@ func applyWebSTTAndKeys(cfg *taijicfg.Config, req ApplyWebSettingsRequest, rawKe
 	if hasKey("stt_language") {
 		cfg.STT.Language = strings.TrimSpace(req.STTLanguage)
 	}
+	if hasKey("stt_indicator_mode") {
+		if mode := strings.ToLower(strings.TrimSpace(req.STTIndicatorMode)); mode == "visual" || mode == "text" {
+			cfg.STT.IndicatorMode = mode
+		}
+	}
 	if req.STTTrimSilence != nil {
 		cfg.STT.TrimSilence = req.STTTrimSilence
 	}
@@ -811,6 +819,7 @@ func (s *Server) handlePersonalSettingsGet(w http.ResponseWriter, r *http.Reques
 		sttCfg := s.rt.Config.ResolvedSTT()
 		out.STTEnabled = sttCfg.EnabledOrDefault()
 		out.STTLanguage = sttCfg.Language
+		out.STTIndicatorMode = sttCfg.IndicatorModeOrDefault()
 		out.STTTrimSilence = sttCfg.TrimSilenceOrDefault()
 		out.STTSilenceLevel = sttCfg.SilenceLevel
 		out.STTQuality = sttCfg.Quality
@@ -1092,6 +1101,7 @@ func buildChatOnlyWebSettings(rt *runtime.Runtime, diskRoot, sessionID, scope st
 	stt := cfg.ResolvedSTT()
 	out.STTEnabled = stt.EnabledOrDefault()
 	out.STTLanguage = stt.Language
+	out.STTIndicatorMode = stt.IndicatorModeOrDefault()
 	out.STTQuality = stt.Quality
 	out.STTTrimSilence = stt.TrimSilenceOrDefault()
 	out.STTSilenceLevel = stt.SilenceLevel

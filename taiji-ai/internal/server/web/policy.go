@@ -766,9 +766,10 @@ type UserPreferences struct {
 	LeaderKey          string `json:"leader_key,omitempty"`
 	KeyOpenThemePicker string `json:"key_open_theme_picker,omitempty"`
 
-	STTEnabled      *bool    `json:"stt_enabled,omitempty"`
-	STTLanguage     string   `json:"stt_language,omitempty"`
-	STTTrimSilence  *bool    `json:"stt_trim_silence,omitempty"`
+	STTEnabled       *bool    `json:"stt_enabled,omitempty"`
+	STTLanguage      string   `json:"stt_language,omitempty"`
+	STTIndicatorMode string   `json:"stt_indicator_mode,omitempty"`
+	STTTrimSilence   *bool    `json:"stt_trim_silence,omitempty"`
 	STTSilenceLevel *float32 `json:"stt_silence_level,omitempty"`
 	TTSEnabled      *bool    `json:"tts_enabled,omitempty"`
 	TTSVoice        string   `json:"tts_voice,omitempty"`
@@ -825,6 +826,7 @@ type UserPrefsPatch struct {
 	KeyOpenThemePicker        *string          `json:"key_open_theme_picker,omitempty"`
 	STTEnabled                *bool            `json:"stt_enabled,omitempty"`
 	STTLanguage               *string          `json:"stt_language,omitempty"`
+	STTIndicatorMode          *string          `json:"stt_indicator_mode,omitempty"`
 	STTTrimSilence            *bool            `json:"stt_trim_silence,omitempty"`
 	STTSilenceLevel           *float32         `json:"stt_silence_level,omitempty"`
 	TTSEnabled                *bool            `json:"tts_enabled,omitempty"`
@@ -951,6 +953,11 @@ func applyUserPrefsPatch(existing UserPreferences, patch UserPrefsPatch) UserPre
 	}
 	if patch.STTLanguage != nil && strings.TrimSpace(*patch.STTLanguage) != "" {
 		prefs.STTLanguage = strings.TrimSpace(*patch.STTLanguage)
+	}
+	if patch.STTIndicatorMode != nil {
+		if mode := strings.ToLower(strings.TrimSpace(*patch.STTIndicatorMode)); mode == "visual" || mode == "text" {
+			prefs.STTIndicatorMode = mode
+		}
 	}
 	if patch.STTTrimSilence != nil {
 		v := *patch.STTTrimSilence
@@ -1219,6 +1226,9 @@ func mergePersonalPrefsIntoWebSettings(out *WebSettings, prefs UserPreferences) 
 	}
 	if v := strings.TrimSpace(prefs.STTLanguage); v != "" {
 		out.STTLanguage = v
+	}
+	if v := strings.TrimSpace(prefs.STTIndicatorMode); v == "visual" || v == "text" {
+		out.STTIndicatorMode = v
 	}
 	if prefs.STTTrimSilence != nil {
 		out.STTTrimSilence = *prefs.STTTrimSilence

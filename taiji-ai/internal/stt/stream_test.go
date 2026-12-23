@@ -200,3 +200,156 @@ func TestRunLiveStreamDropsBlankAudioMarker(t *testing.T) {
 		t.Fatalf("CleanTranscriptText=%q want %q", got, "Hallo Welt")
 	}
 }
+
+func TestNormalizeAudioLevel(t *testing.T) {
+	lvl, speaking := NormalizeAudioLevel(0, 0.006)
+	if lvl != 0 || speaking {
+		t.Fatalf("silence: got (%f, %v), want (0, false)", lvl, speaking)
+	}
+	lvl, speaking = NormalizeAudioLevel(0.003, 0.006)
+	if speaking || lvl <= 0 || lvl >= 0.4 {
+		t.Fatalf("quiet: got (%f, %v), want small level and speaking=false", lvl, speaking)
+	}
+	lvl, speaking = NormalizeAudioLevel(0.06, 0.006)
+	if !speaking || lvl < 0.4 || lvl > 1.0 {
+		t.Fatalf("speech: got (%f, %v), want >=0.4 and speaking=true", lvl, speaking)
+	}
+	lvl, speaking = NormalizeAudioLevel(0.95, 0.006)
+	if !speaking || lvl != 1.0 {
+		t.Fatalf("loud: got (%f, %v), want (1.0, true)", lvl, speaking)
+	}
+}
+
+func TestRunLiveStreamEmitsAudioLevels(t *testing.T) {
+	const sr = 16000
+	ch := make(chan []byte, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type sample struct {
+		level    float64
+		speaking bool
+	}
+	var mu sync.Mutex
+	var samples []sample
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = RunLiveStream(ctx, ch, sr, LiveStreamConfig{
+			PartialInterval: 5 * time.Second,
+			CommitSilence:   5 * time.Second,
+			MaxUtterance:    8 * time.Second,
+			MinSpeechRMS:    0.006,
+			MinUtterance:    5 * time.Second,
+			MinStopUtter:    5 * time.Second,
+			OnLevel: func(level float64, speaking bool) {
+				mu.Lock()
+				samples = append(samples, sample{level: level, speaking: speaking})
+				mu.Unlock()
+			},
+		}, func(_ context.Context, _ []byte) (string, error) {
+			return "", nil
+		}, nil)
+	}()
+
+	ch <- makeSilencePCM(sr, 100*time.Millisecond)
+	ch <- makeTonePCM(sr, 100*time.Millisecond, 0.15)
+	close(ch)
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunLiveStream did not finish")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(samples) < 2 {
+		t.Fatalf("got %d level samples, want >= 2", len(samples))
+	}
+	if samples[0].speaking {
+		t.Fatalf("first sample (silence) had speaking=true: %+v", samples[0])
+	}
+	sawSpeaking := false
+	for _, s := range samples {
+		if s.speaking && s.level > 0.3 {
+			sawSpeaking = true
+		}
+	}
+	if !sawSpeaking {
+		t.Fatalf("expected at least one speaking sample with level>0.3, got %+v", samples)
+	}
+}
+
+func TestRunLiveStreamContinuesOnTransientPartialError(t *testing.T) {
+	const sr = 16000
+	ch := make(chan []byte, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var mu sync.Mutex
+	calls := 0
+	levels := 0
+
+	done := make(chan struct{})
+	var finalText string
+	var finalErr error
+	go func() {
+		defer close(done)
+		finalText, finalErr = RunLiveStream(ctx, ch, sr, LiveStreamConfig{
+			PartialInterval: 150 * time.Millisecond,
+			CommitSilence:   400 * time.Millisecond,
+			MaxUtterance:    8 * time.Second,
+			MinSpeechRMS:    0.006,
+			MinUtterance:    150 * time.Millisecond,
+			MinStopUtter:    100 * time.Millisecond,
+			OnLevel: func(_ float64, _ bool) {
+				mu.Lock()
+				levels++
+				mu.Unlock()
+			},
+		}, func(_ context.Context, _ []byte) (string, error) {
+			mu.Lock()
+			calls++
+			c := calls
+			mu.Unlock()
+			if c == 1 {
+				return "", os.ErrClosed
+			}
+			return "Hallo wieder da", nil
+		}, nil)
+	}()
+
+	// Stream multiple 100ms chunks; call #1 fails transiently on the first partial.
+	for i := 0; i < 3; i++ {
+		ch <- makeTonePCM(sr, 100*time.Millisecond, 0.2)
+	}
+	time.Sleep(80 * time.Millisecond)
+	// Stream MUST remain alive and accept more audio + final commit!
+	for i := 0; i < 3; i++ {
+		ch <- makeTonePCM(sr, 100*time.Millisecond, 0.2)
+	}
+	for i := 0; i < 5; i++ {
+		ch <- makeSilencePCM(sr, 100*time.Millisecond)
+	}
+	time.Sleep(80 * time.Millisecond)
+	close(ch)
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunLiveStream did not finish")
+	}
+	if finalErr != nil {
+		t.Fatalf("expected transient partial error to clear after success, got %v", finalErr)
+	}
+	if !strings.Contains(finalText, "Hallo wieder da") {
+		t.Fatalf("finalText=%q want %q", finalText, "Hallo wieder da")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if levels < 8 {
+		t.Fatalf("expected continuous level updates after partial error, got %d", levels)
+	}
+}

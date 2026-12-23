@@ -341,6 +341,12 @@ categories:
         title: "Speech-to-text"
         fields:
           - { id: stt_enabled, label: "Voice input enabled", control: toggle, scope: user, tier: personal }
+          - id: stt_indicator_mode
+            label: "Recording indicator"
+            control: select
+            values: ["visual", "text"]
+            scope: user
+            tier: personal
           - { id: stt_host_settings_hint, label: "Host speech-to-text is configured in Admin Console", control: info, scope: user, tier: personal, visible_when: "personal audio tab" }
           - id: stt_backend
             label: "STT backend"

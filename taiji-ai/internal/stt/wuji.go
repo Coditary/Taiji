@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/coditary/wuji-core/pkg/core"
 	wujidriver "github.com/coditary/wuji-core/pkg/driver"
 	"github.com/coditary/wuji-core/pkg/driver/dummy"
+	grpcdriver "github.com/coditary/wuji-core/pkg/driver/grpc"
 )
 
 // DriverOption is a selectable Wuji text driver for transcription.
@@ -208,6 +210,15 @@ func transcribeWujiFile(ctx context.Context, cfg *taijicfg.Config, audioPath str
 		return "", err
 	}
 	resp, err := client.GenerateText(ctx, driverID, req)
+	if err != nil && isStaleDriverConnErr(err) {
+		endpoint := wujiDriverEndpoint(cfg, driverID)
+		if endpoint != "" {
+			if direct, dErr := grpcdriver.Connect(ctx, endpoint); dErr == nil {
+				defer direct.Close()
+				resp, err = direct.GenerateText(ctx, req)
+			}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -216,6 +227,34 @@ func transcribeWujiFile(ctx context.Context, cfg *taijicfg.Config, audioPath str
 		return "", fmt.Errorf("empty transcription")
 	}
 	return text, nil
+}
+
+func isStaleDriverConnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "client connection is closing") ||
+		strings.Contains(lower, "transport is closing") ||
+		strings.Contains(lower, "connection refused")
+}
+
+func wujiDriverEndpoint(cfg *taijicfg.Config, driverID string) string {
+	driverID = strings.TrimSpace(driverID)
+	if driverID == "" {
+		return ""
+	}
+	if wcfg, err := loadWujiConfig(cfg); err == nil && wcfg != nil {
+		if ep := strings.TrimSpace(wcfg.DriverGRPCAddr(driverID)); ep != "" {
+			return ep
+		}
+	}
+	root := provider.ResolveWujiRoot(cfg)
+	sock := filepath.Join(root, "run", "drivers", driverID+".sock")
+	if _, err := os.Stat(sock); err == nil {
+		return "unix://" + sock
+	}
+	return ""
 }
 
 func dialWuji(ctx context.Context, cfg *taijicfg.Config) (*provider.WujiCoreClient, error) {

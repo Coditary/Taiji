@@ -1350,6 +1350,10 @@ void ChatApp::set_root() {
             return true;
         }
         if (key->key == tuinator::Key::Escape && !key->ctrl && !key->alt) {
+            if (stt_recording_) {
+                cancel_speech_input();
+                return true;
+            }
             if (worker_busy_) {
                 taiji_cancel(taiji_handle_);
                 return true;
@@ -1368,6 +1372,11 @@ void ChatApp::set_root() {
                 }
             }
             // Tuinator quits the app when Escape is not handled; keep the composer/session open.
+            return true;
+        }
+        if (key->key == tuinator::Key::Enter && !key->ctrl && !key->alt && !key->shift &&
+            stt_recording_ && stt_indicator_mode_ != "text") {
+            toggle_speech_input();
             return true;
         }
         if (vim_modal_enabled_ && input_mode_ == UiInputMode::Insert && handle_vim_escape_sequence(*key)) {
@@ -2313,10 +2322,27 @@ void ChatApp::refresh_speech_input_prefs() {
     if (json.find("\"tts_enabled\":") == std::string::npos) {
         tts_enabled_ = true;
     }
+    const std::string ind_mode = json_extract_string(json, "stt_indicator_mode");
+    stt_indicator_mode_ = (ind_mode == "text") ? "text" : "visual";
     const bool recording = json_extract_bool(json, "stt_recording");
+    stt_recording_ = recording;
+    if (!recording) {
+        stt_speaking_ = false;
+        last_stt_elapsed_sec_ = -1;
+    } else if (last_stt_elapsed_sec_ < 0) {
+        stt_recording_start_ = std::chrono::steady_clock::now();
+        last_stt_elapsed_sec_ = 0;
+    }
     if (speech_mic_ != nullptr) {
         speech_mic_->set_enabled(stt_enabled_);
         speech_mic_->set_recording(recording);
+    }
+    if (input_ != nullptr) {
+        input_->set_recording_visual_mode(stt_indicator_mode_ != "text");
+        input_->set_recording_state(recording, stt_speaking_);
+        if (recording) {
+            input_->set_recording_elapsed_seconds(std::max(0, last_stt_elapsed_sec_));
+        }
     }
 }
 
@@ -2360,6 +2386,46 @@ void ChatApp::toggle_speech_input() {
         } else {
             update.error = "speech input failed";
         }
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            pending_stt_ = std::move(update);
+            has_pending_stt_ = true;
+        }
+        stt_busy_ = false;
+        app_.invalidate();
+    });
+}
+
+void ChatApp::cancel_speech_input() {
+    if (!stt_recording_ || taiji_handle_ == 0 || stt_busy_) {
+        return;
+    }
+    stt_discard_on_stop_ = true;
+    stt_recording_ = false;
+    stt_speaking_ = false;
+    last_stt_elapsed_sec_ = -1;
+    if (speech_mic_ != nullptr) {
+        speech_mic_->set_recording(false);
+        speech_mic_->set_enabled(false);
+    }
+    if (input_ != nullptr) {
+        input_->set_recording_state(false, false);
+        input_->set_value(stt_input_base_);
+    }
+    request_chat_layout_refresh();
+    set_footer_status("Recording canceled");
+    if (stt_thread_.joinable()) {
+        stt_thread_.join();
+    }
+    stt_busy_ = true;
+    const uint64_t handle = taiji_handle_;
+    stt_thread_ = std::thread([this, handle]() {
+        char* raw = taiji_stt_toggle(handle);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+        PendingSttUpdate update;
+        update.recording = false;
         {
             std::lock_guard<std::mutex> lock(state_mu_);
             pending_stt_ = std::move(update);
@@ -3711,6 +3777,9 @@ bool ChatApp::ui_needs_animation_frame() const {
         return true;
     }
     if (input_ != nullptr && input_->chrome_animating()) {
+        return true;
+    }
+    if (stt_recording_) {
         return true;
     }
     if (input_ != nullptr && input_->needs_caret_animation()) {
@@ -5638,6 +5707,9 @@ bool ChatApp::apply_pending_updates() {
     bool has_stt = false;
     std::string stt_partial;
     bool has_stt_partial = false;
+    bool has_stt_level = false;
+    double stt_level = 0.0;
+    bool stt_speaking = false;
 
     bool stream_reset = false;
     std::size_t stream_reset_turn = 0;
@@ -5673,6 +5745,12 @@ bool ChatApp::apply_pending_updates() {
             stt_partial = pending_stt_partial_;
             has_stt_partial = true;
             has_pending_stt_partial_ = false;
+        }
+        if (has_pending_stt_level_) {
+            stt_level = pending_stt_level_;
+            stt_speaking = pending_stt_speaking_;
+            has_stt_level = true;
+            has_pending_stt_level_ = false;
         }
     }
 
@@ -5765,7 +5843,7 @@ bool ChatApp::apply_pending_updates() {
         }
     }
 
-    if (has_stt_partial && input_ != nullptr) {
+    if (has_stt_partial && input_ != nullptr && stt_indicator_mode_ == "text") {
         changed = true;
         std::string merged = stt_input_base_;
         if (!merged.empty() && !stt_partial.empty() && merged.back() != ' ' && merged.back() != '\n') {
@@ -5776,36 +5854,98 @@ bool ChatApp::apply_pending_updates() {
         request_chat_layout_refresh();
     }
 
+    if (has_stt_level && stt_recording_) {
+        changed = true;
+        stt_speaking_ = stt_speaking;
+        if (speech_mic_ != nullptr) {
+            speech_mic_->set_level(static_cast<float>(stt_level), stt_speaking);
+        }
+        if (input_ != nullptr) {
+            input_->set_recording_visual_mode(stt_indicator_mode_ != "text");
+            input_->push_recording_level(static_cast<float>(stt_level));
+            input_->set_recording_state(true, stt_speaking);
+        }
+    }
+
+    if (stt_recording_) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - stt_recording_start_);
+        const int secs = std::max(0, static_cast<int>(elapsed.count()));
+        if (secs != last_stt_elapsed_sec_) {
+            last_stt_elapsed_sec_ = secs;
+            changed = true;
+            if (speech_mic_ != nullptr) {
+                speech_mic_->set_elapsed_seconds(secs);
+            }
+            if (input_ != nullptr) {
+                input_->set_recording_elapsed_seconds(secs);
+            }
+        }
+    }
+
     if (has_stt) {
         changed = true;
-        if (speech_mic_ != nullptr) {
-            speech_mic_->set_enabled(stt_enabled_ && !stt_busy_);
-            speech_mic_->set_recording(stt_update.recording);
-        }
-        if (speech_mic_ != nullptr) {
-            speech_mic_->set_enabled(stt_enabled_);
-        }
-        if (!stt_update.error.empty()) {
-            set_footer_status(stt_update.error);
-        } else if (!stt_update.text.empty() && input_ != nullptr) {
-            std::string merged = stt_input_base_;
-            if (!merged.empty() && merged.back() != ' ' && merged.back() != '\n') {
-                merged.push_back(' ');
-            }
-            merged += stt_update.text;
-            input_->set_value(merged);
-            request_chat_layout_refresh();
-            stt_input_base_.clear();
-            focus_input();
-            set_footer_status(ui_shell("status.transcription_inserted"));
-        } else if (stt_update.recording) {
+        if (stt_discard_on_stop_) {
+            stt_discard_on_stop_ = false;
+            stt_recording_ = false;
+            stt_speaking_ = false;
+            last_stt_elapsed_sec_ = -1;
             if (speech_mic_ != nullptr) {
-                speech_mic_->set_recording(true);
+                speech_mic_->set_recording(false);
                 speech_mic_->set_enabled(stt_enabled_);
             }
-            set_footer_status(ui_shell("status.recording_hint"));
-        } else {
+            if (input_ != nullptr) {
+                input_->set_recording_state(false, false);
+            }
+            stt_input_base_.clear();
+            request_chat_layout_refresh();
             refresh_status_footer();
+        } else {
+            const bool was_recording = stt_recording_;
+            stt_recording_ = stt_update.recording && stt_update.error.empty();
+            if (stt_recording_ && !was_recording) {
+                stt_recording_start_ = std::chrono::steady_clock::now();
+                last_stt_elapsed_sec_ = 0;
+                stt_speaking_ = false;
+            } else if (!stt_recording_) {
+                stt_speaking_ = false;
+                last_stt_elapsed_sec_ = -1;
+            }
+            if (speech_mic_ != nullptr) {
+                speech_mic_->set_recording(stt_recording_);
+                if (stt_recording_) {
+                    speech_mic_->set_elapsed_seconds(std::max(0, last_stt_elapsed_sec_));
+                }
+                speech_mic_->set_enabled(stt_enabled_);
+            }
+            if (input_ != nullptr) {
+                input_->set_recording_visual_mode(stt_indicator_mode_ != "text");
+                input_->set_recording_state(stt_recording_, stt_speaking_);
+                if (stt_recording_) {
+                    input_->set_recording_elapsed_seconds(std::max(0, last_stt_elapsed_sec_));
+                }
+            }
+            if (stt_recording_ != was_recording) {
+                request_chat_layout_refresh();
+            }
+            if (!stt_update.error.empty()) {
+                set_footer_status(stt_update.error);
+            } else if (!stt_update.text.empty() && input_ != nullptr) {
+                std::string merged = stt_input_base_;
+                if (!merged.empty() && merged.back() != ' ' && merged.back() != '\n') {
+                    merged.push_back(' ');
+                }
+                merged += stt_update.text;
+                input_->set_value(merged);
+                request_chat_layout_refresh();
+                stt_input_base_.clear();
+                focus_input();
+                set_footer_status(ui_shell("status.transcription_inserted"));
+            } else if (stt_recording_) {
+                set_footer_status(ui_shell("status.recording_hint"));
+            } else {
+                refresh_status_footer();
+            }
         }
     }
 
@@ -6093,6 +6233,24 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
             self->pending_stt_partial_ = partial;
             self->has_pending_stt_partial_ = true;
         }
+        return;
+    }
+    if (json_extract_string(json, "type") == "stt_level") {
+        const double level = json_extract_double(json, "level", 0.0);
+        const bool speaking = json_extract_bool(json, "speaking");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_stt_level_ = level;
+        self->pending_stt_speaking_ = speaking;
+        self->has_pending_stt_level_ = true;
+        return;
+    }
+    if (json_extract_string(json, "type") == "stt_stopped") {
+        PendingSttUpdate update;
+        update.recording = false;
+        update.error = json_extract_string(json, "error");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_stt_ = std::move(update);
+        self->has_pending_stt_ = true;
         return;
     }
     if (!self->worker_busy_) {

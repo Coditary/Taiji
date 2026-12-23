@@ -73,6 +73,7 @@ export function webSettingsToDraft(
     stt_api_key_env: s.stt_api_key_env,
     stt_command: s.stt_command,
     stt_language: s.stt_language,
+    stt_indicator_mode: s.stt_indicator_mode === 'text' ? 'text' : 'visual',
     stt_quality: s.stt_quality,
     stt_trim_silence: s.stt_trim_silence,
     stt_silence_level: s.stt_silence_level,

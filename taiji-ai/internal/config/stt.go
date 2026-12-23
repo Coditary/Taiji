@@ -9,6 +9,7 @@ type STTConfig struct {
 	Driver        string  `yaml:"driver,omitempty"`
 	Model         string  `yaml:"model,omitempty"`
 	Language      string  `yaml:"language,omitempty"`
+	IndicatorMode string  `yaml:"indicator_mode,omitempty"` // "visual" | "text"
 	Quality       string  `yaml:"quality,omitempty"`
 	TrimSilence   *bool   `yaml:"trim_silence,omitempty"`
 	SilenceLevel  float32 `yaml:"silence_level,omitempty"`
@@ -26,6 +27,7 @@ func DefaultSTTConfig() STTConfig {
 		Enabled:       &enabled,
 		Backend:       "auto",
 		Language:      "auto",
+		IndicatorMode: "visual",
 		CaptureDevice: "default",
 		SampleRate:    16000,
 	}
@@ -56,6 +58,9 @@ func mergeSTT(dst *STTConfig, src STTConfig) {
 	}
 	if strings.TrimSpace(src.Language) != "" {
 		dst.Language = strings.TrimSpace(src.Language)
+	}
+	if strings.TrimSpace(src.IndicatorMode) != "" {
+		dst.IndicatorMode = strings.TrimSpace(src.IndicatorMode)
 	}
 	if strings.TrimSpace(src.Quality) != "" {
 		dst.Quality = strings.TrimSpace(src.Quality)
@@ -103,4 +108,12 @@ func (s STTConfig) TrimSilenceOrDefault() bool {
 		return false
 	}
 	return *s.TrimSilence
+}
+
+// IndicatorModeOrDefault returns "text" or "visual" (defaulting to "visual").
+func (s STTConfig) IndicatorModeOrDefault() string {
+	if strings.EqualFold(strings.TrimSpace(s.IndicatorMode), "text") {
+		return "text"
+	}
+	return "visual"
 }

@@ -262,6 +262,7 @@ export function SettingsModal({
     key_open_theme_picker: d.key_open_theme_picker,
     stt_enabled: d.stt_enabled,
     stt_language: d.stt_language,
+    stt_indicator_mode: d.stt_indicator_mode === 'text' ? 'text' : 'visual',
     stt_trim_silence: d.stt_trim_silence,
     stt_silence_level: d.stt_silence_level,
     tts_enabled: d.tts_enabled,
@@ -724,6 +725,16 @@ export function SettingsModal({
                 <label className="settings-toggle">
                   <input type="checkbox" checked={!!draft.stt_enabled} onChange={(e) => patch({ stt_enabled: e.target.checked })} />
                   Voice input enabled
+                </label>
+                <label className="settings-field">
+                  Recording indicator
+                  <select
+                    value={draft.stt_indicator_mode === 'text' ? 'text' : 'visual'}
+                    onChange={(e) => patch({ stt_indicator_mode: e.target.value === 'text' ? 'text' : 'visual' })}
+                  >
+                    <option value="visual">Visual (waveform)</option>
+                    <option value="text">Text (live transcript)</option>
+                  </select>
                 </label>
                 <p className="settings-hint">
                   Host speech-to-text is configured in Admin Console.

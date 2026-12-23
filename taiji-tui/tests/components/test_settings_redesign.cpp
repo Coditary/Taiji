@@ -226,10 +226,10 @@ TAIJI_TUI_TEST(settings_redesign_numeric_stepper_and_inline_digit_edit) {
     modal.select_category_for_test(SettingsModal::Category::Audio);
 
     // Move down to Sample rate (Hz). Default backend=auto shows extra STT rows:
-    // 0:Voice input, 1:STT backend, 2:STT driver, 3:STT model, 4:STT base URL,
-    // 5:API key env var, 6:STT command, 7:Language, 8:Quality, 9:Trim silence,
-    // 10:Silence level, 11:Capture device, 12:Sample rate
-    for (int i = 0; i < 12; ++i) {
+    // 0:Voice input, 1:Recording indicator, 2:STT backend, 3:STT driver, 4:STT model,
+    // 5:STT base URL, 6:API key env var, 7:STT command, 8:Language, 9:Quality,
+    // 10:Trim silence, 11:Silence level, 12:Capture device, 13:Sample rate
+    for (int i = 0; i < 13; ++i) {
         send_key(modal, tuinator::Key::Down);
     }
     const std::string stepper = render_modal(modal);

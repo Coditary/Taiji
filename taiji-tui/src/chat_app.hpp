@@ -280,6 +280,7 @@ class ChatApp {
     void refresh_user_message_chrome();
     void refresh_speech_input_prefs();
     void toggle_speech_input();
+    void cancel_speech_input();
     void apply_ui_theme(const std::string& theme_id);
     void load_startup_state();
     void fetch_model_card_if_pending();
@@ -450,9 +451,18 @@ class ChatApp {
     bool has_pending_stt_ = false;
     PendingSttUpdate pending_stt_{};
     bool stt_enabled_ = true;
+    std::string stt_indicator_mode_ = "visual";
+    bool stt_discard_on_stop_ = false;
+    bool stt_recording_ = false;
+    bool stt_speaking_ = false;
+    std::chrono::steady_clock::time_point stt_recording_start_{};
+    int last_stt_elapsed_sec_ = -1;
     std::string stt_input_base_;
     bool has_pending_stt_partial_ = false;
     std::string pending_stt_partial_;
+    bool has_pending_stt_level_ = false;
+    double pending_stt_level_ = 0.0;
+    bool pending_stt_speaking_ = false;
 
     struct PendingTtsUpdate {
         bool speaking = false;

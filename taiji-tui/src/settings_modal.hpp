@@ -168,6 +168,7 @@ class SettingsModal : public tuinator::Widget {
         std::string stt_api_key_env;
         std::string stt_command;
         std::string stt_language = "auto";
+        std::string stt_indicator_mode = "visual";
         std::string stt_quality;
         bool stt_trim_silence = false;
         float stt_silence_level = 0.f;

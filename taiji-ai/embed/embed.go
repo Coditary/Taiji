@@ -2103,6 +2103,53 @@ func taiji_settings_apply(handle C.uint64_t, jsonPayload *C.char) C.int {
 	return 1
 }
 
+func (h *runtimeHandle) emitSTTStopped(errMsg string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	onEvent := h.onEvent
+	onEventUser := h.onEventUser
+	h.mu.Unlock()
+	if onEvent == nil {
+		return
+	}
+	raw, err := json.Marshal(map[string]string{
+		"type":  "stt_stopped",
+		"error": strings.TrimSpace(errMsg),
+	})
+	if err != nil {
+		return
+	}
+	cJSON := C.CString(string(raw))
+	C.call_event(onEvent, cJSON, onEventUser)
+	C.free(unsafe.Pointer(cJSON))
+}
+
+func (h *runtimeHandle) emitSTTLevel(level float64, speaking bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	onEvent := h.onEvent
+	onEventUser := h.onEventUser
+	h.mu.Unlock()
+	if onEvent == nil {
+		return
+	}
+	raw, err := json.Marshal(map[string]any{
+		"type":     "stt_level",
+		"level":    level,
+		"speaking": speaking,
+	})
+	if err != nil {
+		return
+	}
+	cJSON := C.CString(string(raw))
+	C.call_event(onEvent, cJSON, onEventUser)
+	C.free(unsafe.Pointer(cJSON))
+}
+
 func (h *runtimeHandle) emitSTTPartial(text string) {
 	if h == nil || strings.TrimSpace(text) == "" {
 		return

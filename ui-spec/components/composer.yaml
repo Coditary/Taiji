@@ -64,6 +64,7 @@ message_composer:
     - id: prompt_frame
       framed: true
       busy_animation: perimeter_wave
+      recording_highlight: "border accent while listening; danger highlight while speaking"
       multiline_divider: true
       bottom_toolbar:
         model_trigger:
@@ -104,6 +105,25 @@ message_composer:
           optional: true
           states: [idle, recording, transcribing, disabled]
           transcribing: "disabled while POST /api/v1/stt/transcribe is in flight"
+          recording_modes:
+            visual:
+              top_border: "● REC m:ss"
+              body: "full-width live scrolling waveform (live transcript hidden until stop)"
+              toolbar_right: "same toolbar controls as idle (+, model trigger, mic button in recording state, send/stop); no [Esc] Cancel hint"
+            text:
+              top_border: "● REC m:ss"
+              body: "live transcript streamed into prompt input"
+              toolbar_right: "compact timer + 5-bar meter + mic button + send/stop"
+          recording_indicator:
+            visible_when: recording
+            parts:
+              - id: speech_timer
+                test_id: composer.speech-timer
+                format: "m:ss"
+              - id: speech_meter
+                test_id: composer.speech-meter
+                bars: 5
+                states: [listening, speaking]
 
         submit_button:
           test_id: composer.submit

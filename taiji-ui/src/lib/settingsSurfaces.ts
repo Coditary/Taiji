@@ -52,6 +52,7 @@ export const SETTINGS_SURFACE_MAP: Record<string, SurfaceFieldMeta> = {
   // Audio & Speech (personal client toggles vs admin host hardware)
   stt_enabled: { ownerSurface: 'personal', overrideSurfaces: [] },
   stt_language: { ownerSurface: 'personal', overrideSurfaces: [] },
+  stt_indicator_mode: { ownerSurface: 'personal', overrideSurfaces: [] },
   stt_trim_silence: { ownerSurface: 'personal', overrideSurfaces: [] },
   stt_silence_level: { ownerSurface: 'personal', overrideSurfaces: [] },
   stt_quality: { ownerSurface: 'personal', overrideSurfaces: ['project'] },

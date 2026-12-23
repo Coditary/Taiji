@@ -111,7 +111,6 @@ void ChatInputBar::layout(tuinator::Rect bounds) {
         } else {
             const tuinator::Rect inner = chat_stream_inner_abs(bounds_);
             if (inner.width > 2 && inner.height > 2) {
-                const tuinator::Size mic_size = mic_->preferred_size();
                 MessageComposer* mc = nullptr;
                 if (column_ != nullptr) {
                     column_->for_each_descendant([&](tuinator::Widget* w) {
@@ -120,6 +119,8 @@ void ChatInputBar::layout(tuinator::Rect bounds) {
                         }
                     });
                 }
+                mic_->set_compact_recording(mc != nullptr && mc->is_recording_visual());
+                const tuinator::Size mic_size = mic_->preferred_size();
                 if (mc != nullptr) {
                     const tuinator::Rect send_b = mc->submit_bounds();
                     if (send_b.width > 0 && send_b.height > 0) {

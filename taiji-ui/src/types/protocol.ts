@@ -379,6 +379,7 @@ export interface WebSettings extends SettingsAppearance {
   stt_api_key_env: string;
   stt_command: string;
   stt_language: string;
+  stt_indicator_mode?: 'visual' | 'text';
   stt_quality: string;
   stt_trim_silence: boolean;
   stt_silence_level: number;
@@ -444,6 +445,7 @@ export interface ApplyWebSettingsRequest extends Partial<SettingsAppearance> {
   stt_api_key_env?: string;
   stt_command?: string;
   stt_language?: string;
+  stt_indicator_mode?: 'visual' | 'text';
   stt_quality?: string;
   stt_trim_silence?: boolean;
   stt_silence_level?: number;

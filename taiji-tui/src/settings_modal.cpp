@@ -569,6 +569,10 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     if (out.stt_language.empty()) {
         out.stt_language = "auto";
     }
+    out.stt_indicator_mode = json_extract_string(json, "stt_indicator_mode");
+    if (out.stt_indicator_mode != "text") {
+        out.stt_indicator_mode = "visual";
+    }
     out.stt_quality = json_extract_string(json, "stt_quality");
     out.stt_trim_silence = json_extract_bool(json, "stt_trim_silence");
     out.stt_silence_level = static_cast<float>(json_extract_double(json, "stt_silence_level", 0.0));
@@ -846,6 +850,8 @@ std::string SettingsModal::build_apply_json() const {
     json_escape_append(body, draft_.stt_command);
     body += ",\"stt_language\":";
     json_escape_append(body, draft_.stt_language);
+    body += ",\"stt_indicator_mode\":";
+    json_escape_append(body, draft_.stt_indicator_mode == "text" ? "text" : "visual");
     body += ",\"stt_quality\":";
     json_escape_append(body, draft_.stt_quality);
     body += std::string(",\"stt_trim_silence\":") + (draft_.stt_trim_silence ? "true" : "false");

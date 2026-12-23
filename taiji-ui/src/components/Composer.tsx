@@ -1,5 +1,6 @@
 import { useMemo, type RefObject } from 'react';
 import type { ProviderModelOption } from '../types/protocol';
+import { formatRecordingTime } from '../lib/audioLevel';
 import { buildModelPickerItems } from '../lib/modelPicker';
 import { ModelPickerPopover } from './ModelPickerPopover';
 
@@ -61,8 +62,12 @@ interface ComposerProps {
   chips: ComposerChip[];
   onRemoveChip: (id: string) => void;
   sttEnabled: boolean;
+  sttIndicatorMode?: 'visual' | 'text';
   recording: boolean;
   transcribing?: boolean;
+  recordingSeconds?: number;
+  recordingLevels?: number[];
+  recordingSpeaking?: boolean;
   onToggleMic: () => void;
 }
 
@@ -107,8 +112,12 @@ export function Composer({
   chips,
   onRemoveChip,
   sttEnabled,
+  sttIndicatorMode = 'visual',
   recording,
   transcribing = false,
+  recordingSeconds = 0,
+  recordingLevels = [0, 0, 0, 0, 0],
+  recordingSpeaking = false,
   onToggleMic,
 }: ComposerProps) {
   const isModelPicker = overlay === 'model' && modelPicker != null;
@@ -135,6 +144,8 @@ export function Composer({
 
   const isMultiline = !isModelPicker && draft.includes('\n');
   const lineCount = isModelPicker ? 1 : Math.min(5, Math.max(1, draft.split('\n').length));
+  const isVisualRecording = recording && sttIndicatorMode === 'visual' && !isModelPicker;
+  const compactLevels = recordingLevels.slice(-5);
 
   return (
     <div className="composer-wrap" data-testid="chat.input-bar">
@@ -212,7 +223,33 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      <div className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}${isMultiline ? ' is-multiline' : ''}`}>
+      <div
+        className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}${isMultiline ? ' is-multiline' : ''}${recording ? ' is-recording' : ''}${recording && recordingSpeaking ? ' is-speaking' : ''}${isVisualRecording ? ' is-visual-recording' : ''}`}
+      >
+        {recording && !isModelPicker ? (
+          <div className={`composer-rec-badge${recordingSpeaking ? ' is-speaking' : ''}`} aria-live="polite">
+            <span className="composer-rec-dot" aria-hidden>●</span>
+            <span className="composer-rec-label">REC</span>
+            <span className="composer-rec-time" data-testid="composer.speech-timer">
+              {formatRecordingTime(recordingSeconds)}
+            </span>
+          </div>
+        ) : null}
+        {isVisualRecording ? (
+          <div className="composer-waveform-view" data-testid="composer.speech-meter" aria-label="Voice recording active">
+            {recordingLevels.map((lvl, idx) => {
+              const pct = Math.round(14 + Math.min(1, Math.max(0, lvl)) * 86);
+              const tone = lvl >= 0.45 ? 'is-high' : lvl >= 0.16 ? 'is-mid' : '';
+              return (
+                <span
+                  key={idx}
+                  className={`composer-waveform-bar${tone ? ` ${tone}` : ''}`}
+                  style={{ height: `${pct}%` }}
+                />
+              );
+            })}
+          </div>
+        ) : (
         <div className="composer-box">
           <textarea
             ref={textareaRef}
@@ -295,6 +332,7 @@ export function Composer({
             }}
           />
         </div>
+        )}
         <div className="composer-toolbar">
           <div className="composer-toolbar-left">
             <button
@@ -321,6 +359,22 @@ export function Composer({
             </button>
           </div>
           <div className="composer-toolbar-right">
+            {sttEnabled && recording && !isVisualRecording && !isModelPicker ? (
+              <div
+                className={`composer-mic-meter${recordingSpeaking ? ' is-speaking' : ''}`}
+                aria-label="Voice recording active"
+              >
+                <span className="composer-mic-bars" data-testid="composer.speech-meter" aria-hidden>
+                  {compactLevels.map((lvl, idx) => (
+                    <span
+                      key={idx}
+                      className="composer-mic-bar"
+                      style={{ height: `${Math.round(22 + Math.min(1, Math.max(0, lvl)) * 78)}%` }}
+                    />
+                  ))}
+                </span>
+              </div>
+            ) : null}
             {sttEnabled && !isModelPicker ? (
               <button
                 type="button"
@@ -330,7 +384,7 @@ export function Composer({
                 disabled={transcribing}
                 onClick={onToggleMic}
               >
-                {transcribing ? '…' : recording ? '■' : '🎤'}
+                {transcribing ? '…' : '🎤'}
               </button>
             ) : null}
             {isModelPicker ? (

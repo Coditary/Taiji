@@ -1146,6 +1146,12 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             enabled.kind = Row::Kind::BoolToggle;
             enabled.enum_key = "stt_enabled";
             rows.push_back(enabled);
+            Row indicator_mode;
+            indicator_mode.label = "Recording indicator";
+            indicator_mode.kind = Row::Kind::EnumCycle;
+            indicator_mode.enum_key = "stt_indicator_mode";
+            indicator_mode.enum_values = {"visual", "text"};
+            rows.push_back(indicator_mode);
             Row backend;
             backend.label = "STT backend";
             backend.kind = Row::Kind::EnumCycle;
@@ -2161,6 +2167,9 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "stt_language") {
                 return settings_stt_language_label(draft_.stt_language);
             }
+            if (row.enum_key == "stt_indicator_mode") {
+                return draft_.stt_indicator_mode == "text" ? "Text" : "Visual";
+            }
             if (row.enum_key == "tts_backend") {
                 return draft_.tts_backend.empty() ? "auto" : draft_.tts_backend;
             }
@@ -2405,6 +2414,9 @@ std::string SettingsModal::enum_option_display_label(const Row& row, const std::
     }
     if (row.enum_key == "stt_language") {
         return settings_stt_language_label(raw);
+    }
+    if (row.enum_key == "stt_indicator_mode") {
+        return raw == "text" ? "Text" : "Visual";
     }
     if (row.enum_key == "tts_driver") {
         for (std::size_t j = 0; j < draft_.tts_driver_options.size(); ++j) {
@@ -3155,6 +3167,9 @@ void SettingsModal::activate_row(int row, int direction) {
             } else if (r.enum_key == "stt_language") {
                 field = &draft_.stt_language;
                 current = draft_.stt_language;
+            } else if (r.enum_key == "stt_indicator_mode") {
+                field = &draft_.stt_indicator_mode;
+                current = draft_.stt_indicator_mode == "text" ? "text" : "visual";
             } else if (r.enum_key == "stt_quality") {
                 field = &draft_.stt_quality;
                 current = draft_.stt_quality;

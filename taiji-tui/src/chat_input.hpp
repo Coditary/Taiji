@@ -2,6 +2,7 @@
 
 #include <tuinator/widgets/controls/text_input.hpp>
 
+#include <array>
 #include <functional>
 #include <string>
 
@@ -29,6 +30,13 @@ class ChatTextInput : public tuinator::TextInput {
     void insert_pasted_text(const std::string& text);
     void set_chrome_busy(bool busy);
     bool chrome_busy() const { return chrome_busy_; }
+    void set_recording_state(bool recording, bool speaking);
+    void set_recording_visual_mode(bool visual);
+    void set_recording_elapsed_seconds(int seconds);
+    void push_recording_level(float level);
+    bool is_recording() const { return recording_; }
+    bool is_speaking() const { return speaking_; }
+    bool is_recording_visual() const { return recording_ && recording_visual_; }
     void set_show_border_label(bool show);
     void set_bottom_toolbar_rows(int rows);
     int bottom_toolbar_rows() const { return bottom_toolbar_rows_; }
@@ -45,6 +53,8 @@ class ChatTextInput : public tuinator::TextInput {
 
   private:
     void paint_border_label(tuinator::PaintContext& ctx) const;
+    void paint_recording_border_label(tuinator::PaintContext& ctx) const;
+    void paint_recording_waveform(tuinator::PaintContext& ctx) const;
     void paint_chrome_animation(tuinator::PaintContext& ctx) const;
     void paint_caret(tuinator::PaintContext& ctx) const;
     void note_caret_activity();
@@ -54,6 +64,11 @@ class ChatTextInput : public tuinator::TextInput {
     bool show_border_label_ = true;
     int chrome_anim_ms_ = 0;
     bool chrome_busy_ = false;
+    bool recording_ = false;
+    bool speaking_ = false;
+    bool recording_visual_ = true;
+    int recording_elapsed_seconds_ = 0;
+    std::array<float, 80> recording_levels_{};
     mutable bool caret_visible_ = true;
     mutable int caret_blink_ms_ = 0;
     mutable int caret_solid_ms_ = 0;

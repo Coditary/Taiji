@@ -26,6 +26,15 @@ func (c *WujiCoreClient) EnsureDriver(ctx context.Context, driverID string) erro
 	return err
 }
 
+// ConnectRemote re-attaches a running remote driver endpoint inside wuji-core.
+func (c *WujiCoreClient) ConnectRemote(ctx context.Context, endpoint string, persist bool) error {
+	_, err := c.call(ctx, "ConnectRemote", map[string]any{
+		"endpoint": endpoint,
+		"persist":  persist,
+	})
+	return err
+}
+
 // GenerateText runs a non-streaming text request (including audio transcription).
 func (c *WujiCoreClient) GenerateText(ctx context.Context, driverID string, req wujidriver.TextRequest) (*wujidriver.TextResponse, error) {
 	raw, err := c.call(ctx, "GenerateText", map[string]any{
