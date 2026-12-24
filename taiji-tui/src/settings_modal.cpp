@@ -433,6 +433,10 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     if (out.ui_corners.empty()) {
         out.ui_corners = "square";
     }
+    out.context_bar_style = json_extract_string(json, "context_bar_style");
+    if (out.context_bar_style.empty()) {
+        out.context_bar_style = "subcell";
+    }
     out.tool_call_density = json_extract_string(json, "tool_call_density");
     if (out.tool_call_density.empty()) {
         out.tool_call_density = "subtree";
@@ -732,6 +736,8 @@ std::string SettingsModal::build_apply_json() const {
     json_escape_append(body, ui_normalize_locale_id(draft_.ui_locale));
     body += ",\"ui_corners\":";
     json_escape_append(body, draft_.ui_corners);
+    body += ",\"context_bar_style\":";
+    json_escape_append(body, draft_.context_bar_style.empty() ? "subcell" : draft_.context_bar_style);
     body += ",\"tool_call_density\":";
     json_escape_append(body, draft_.tool_call_density);
     body += ",\"file_diff_layout\":";

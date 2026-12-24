@@ -160,6 +160,9 @@ func overlayUI(dst *UIConfig, src UIConfig) {
 	if strings.TrimSpace(src.CornerStyle) != "" {
 		dst.CornerStyle = strings.TrimSpace(src.CornerStyle)
 	}
+	if strings.TrimSpace(src.ContextBarStyle) != "" {
+		dst.ContextBarStyle = strings.TrimSpace(src.ContextBarStyle)
+	}
 	if strings.TrimSpace(src.ToolCallDensity) != "" {
 		dst.ToolCallDensity = strings.TrimSpace(src.ToolCallDensity)
 	}

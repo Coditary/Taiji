@@ -231,6 +231,7 @@ export function SettingsModal({
     ui_locale: d.ui_locale,
     ui_theme: d.ui_theme,
     ui_corners: d.ui_corners,
+    context_bar_style: d.context_bar_style ?? 'subcell',
     tool_call_density: d.tool_call_density,
     file_diff_layout: d.file_diff_layout,
     activity_spacing_lines: d.activity_spacing_lines,
@@ -913,6 +914,22 @@ export function SettingsModal({
                       <option value="square">square</option>
                       <option value="rounded">rounded</option>
                       <option value="flat">flat</option>
+                    </select>
+                  </label>
+                )}
+                {isSettingVisible('context_bar_style') && (
+                  <label className="settings-field">
+                    Context bar style
+                    <select
+                      data-setting-key="context_bar_style"
+                      value={draft.context_bar_style ?? 'subcell'}
+                      onChange={(e) => patch({ context_bar_style: e.target.value })}
+                    >
+                      <option value="subcell">Smooth (▏▎▍▌▋▊▉█)</option>
+                      <option value="line">Line (━─)</option>
+                      <option value="block">Block (█░)</option>
+                      <option value="braille">Braille (⣿⣀)</option>
+                      <option value="ascii">ASCII ([#--])</option>
                     </select>
                   </label>
                 )}

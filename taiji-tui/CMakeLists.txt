@@ -352,6 +352,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_session_sidebar_hover_background.cpp
         tests/components/test_activity_log_failed_tool_background.cpp
         tests/components/test_status_footer.cpp
+        tests/components/test_context_panel.cpp
         tests/components/test_actor_state_sidebar.cpp
         tests/components/test_sidebar_sections.cpp
         tests/integration/test_sidebar_column.cpp

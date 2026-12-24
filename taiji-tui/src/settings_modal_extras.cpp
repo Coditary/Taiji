@@ -126,7 +126,8 @@ void SettingsModal::rebuild_fuzzy_filter() {
 
 bool SettingsModal::preview_needs_chat_layout(const Draft& applied, const Draft& next) {
     return applied.ui_locale != next.ui_locale || applied.tool_labels_locale != next.tool_labels_locale ||
-           applied.ui_corners != next.ui_corners || applied.tool_call_density != next.tool_call_density ||
+           applied.ui_corners != next.ui_corners || applied.context_bar_style != next.context_bar_style ||
+           applied.tool_call_density != next.tool_call_density ||
            applied.file_diff_layout != next.file_diff_layout ||
            applied.activity_spacing_lines != next.activity_spacing_lines ||
            applied.message_spacing_lines != next.message_spacing_lines ||
@@ -518,6 +519,8 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
             refresh_translated_content();
         } else if (fuzzy_target_enum_key_ == "ui_corners") {
             draft_.ui_corners = pick.model;
+        } else if (fuzzy_target_enum_key_ == "context_bar_style") {
+            draft_.context_bar_style = pick.model;
         } else if (fuzzy_target_enum_key_ == "tool_call_density") {
             draft_.tool_call_density = pick.model;
         } else if (fuzzy_target_enum_key_ == "file_diff_layout") {
@@ -715,6 +718,8 @@ bool SettingsModal::enum_option_index_and_count(const Row& row, int& out_index, 
             cur = draft_.ui_locale;
         } else if (row.enum_key == "ui_corners") {
             cur = draft_.ui_corners;
+        } else if (row.enum_key == "context_bar_style") {
+            cur = draft_.context_bar_style;
         } else if (row.enum_key == "tool_call_density") {
             cur = draft_.tool_call_density;
         } else if (row.enum_key == "file_diff_layout") {

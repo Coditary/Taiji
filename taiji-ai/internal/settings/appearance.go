@@ -11,6 +11,7 @@ type Appearance struct {
 	UILocale                       string `json:"ui_locale"`
 	UITheme                        string `json:"ui_theme"`
 	UICorners                      string `json:"ui_corners"`
+	ContextBarStyle                string `json:"context_bar_style"`
 	ToolCallDensity                string `json:"tool_call_density"`
 	FileDiffLayout                 string `json:"file_diff_layout"`
 	ActivitySpacingLines           int    `json:"activity_spacing_lines"`
@@ -53,6 +54,7 @@ func FillAppearance(ui taijicfg.UIConfig) Appearance {
 		UILocale:                       ui.LocaleOrDefault(),
 		UITheme:                        theme,
 		UICorners:                      corners,
+		ContextBarStyle:                ui.ContextBarStyleOrDefault(),
 		ToolCallDensity:                ui.ToolCallDensityOrDefault(),
 		FileDiffLayout:                 ui.FileDiffLayoutOrDefault(),
 		ActivitySpacingLines:           ui.ActivitySpacingLinesOrDefault(),
@@ -127,6 +129,7 @@ func ApplyAppearance(cfg *taijicfg.Config, p Appearance) {
 		corners = "square"
 	}
 	cfg.UI.CornerStyle = corners
+	cfg.UI.ContextBarStyle = taijicfg.NormalizeContextBarStyle(p.ContextBarStyle)
 	show := p.TurnMetricsShowActions
 	cfg.UI.TurnMetrics.ShowActions = &show
 	cfg.UI.ToolCallDensity = taijicfg.NormalizeToolCallDensity(p.ToolCallDensity)

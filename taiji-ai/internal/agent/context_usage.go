@@ -7,14 +7,61 @@ import (
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/memory"
+	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/rag"
 	"github.com/coditary/taiji/internal/router"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/skills"
+	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/tools/mcp"
 )
 
-// EstimateContextUsage approximates per-category context usage for the TUI breakdown.
+type promptParts struct {
+	system        string
+	rules         string
+	rag           string
+	memory        string
+	router        string
+	decisions     string
+	decisionCount int
+	skills        string
+	skillCount    int
+	mcp           string
+}
+
+func isMCPToolName(name string) bool {
+	if _, _, ok := tools.SplitNamespaced(name); ok {
+		return true
+	}
+	return strings.HasPrefix(name, "mcp__")
+}
+
+func estimateMessageSplit(messages []provider.Message) (chatTokens int, toolOutputsTokens int) {
+	for _, m := range messages {
+		if m.Role == provider.RoleTool {
+			t := session.EstimateTokens(m.Content) + session.EstimateTokens(string(m.Role)) + 4
+			if m.Name != "" {
+				t += session.EstimateTokens(m.Name)
+			}
+			if m.ToolCallID != "" {
+				t += session.EstimateTokens(m.ToolCallID)
+			}
+			toolOutputsTokens += t
+			continue
+		}
+		ct := session.EstimateTokens(m.Content) + session.EstimateTokens(string(m.Role)) + 4
+		if m.Name != "" {
+			ct += session.EstimateTokens(m.Name)
+		}
+		chatTokens += ct
+		for _, tc := range m.ToolCalls {
+			toolOutputsTokens += session.EstimateTokens(tc.Name) + session.EstimateTokens(tc.Args) + 4
+		}
+	}
+	return chatTokens, toolOutputsTokens
+}
+
+// EstimateContextUsage approximates per-category context usage for the UI breakdown.
 func EstimateContextUsage(req RunRequest, activeSkillNames []string) session.ContextUsageBreakdown {
 	agentRT := session.AgentRuntime{}
 	if req.Session != nil {
@@ -23,54 +70,71 @@ func EstimateContextUsage(req RunRequest, activeSkillNames []string) session.Con
 		agentRT = (&session.Session{}).AgentRuntimeForRun(req.Config)
 	}
 
-	core, mcpExtra, skillsExtra := systemPromptSections(req, agentRT, activeSkillNames)
+	parts := collectPromptParts(req, agentRT, activeSkillNames)
 
-	conversation := 0
+	chatTokens := 0
+	toolOutputsTokens := 0
 	if req.Session != nil {
-		conversation = session.EstimateMessagesTokens(req.Session.State.Messages)
+		chatTokens, toolOutputsTokens = estimateMessageSplit(req.Session.State.Messages)
 	}
 
 	toolsTokens := 0
+	builtinCount := 0
+	mcpTokens := session.EstimateTokens(parts.mcp)
+	mcpCount := 0
 	if req.Tools != nil {
 		defs := filterProviderTools(req.Tools, agentRT)
-		if raw, err := json.Marshal(defs); err == nil {
-			toolsTokens = session.EstimateTokens(string(raw))
-			if len(defs) > 0 {
-				toolsTokens += len(defs) * 12
+		var builtinDefs []provider.ToolDef
+		var mcpDefs []provider.ToolDef
+		for _, d := range defs {
+			if isMCPToolName(d.Name) {
+				mcpDefs = append(mcpDefs, d)
+			} else {
+				builtinDefs = append(builtinDefs, d)
+			}
+		}
+		builtinCount = len(builtinDefs)
+		mcpCount = len(mcpDefs)
+		if len(builtinDefs) > 0 {
+			if raw, err := json.Marshal(builtinDefs); err == nil {
+				toolsTokens = session.EstimateTokens(string(raw)) + len(builtinDefs)*12
+			}
+		}
+		if len(mcpDefs) > 0 {
+			if raw, err := json.Marshal(mcpDefs); err == nil {
+				mcpTokens += session.EstimateTokens(string(raw)) + len(mcpDefs)*12
 			}
 		}
 	}
-	mcpTokens := 0
-	if mcpExtra != "" {
-		mcpTokens = session.EstimateTokens(mcpExtra)
-	}
 
-	rulesTokens := 0
-	if appendix, err := loadAgentsAppendix(projectWorkspaceRoot(req)); err == nil && appendix != "" {
-		rulesTokens = session.EstimateTokens(appendix)
-	}
-
-	skillsTokens := session.EstimateTokens(skillsExtra)
-	systemTokens := session.EstimateTokens(core)
+	systemTokens := session.EstimateTokens(parts.system)
 	if systemTokens > 0 {
 		systemTokens += 4
-	}
-	if rulesTokens > 0 && systemTokens >= rulesTokens {
-		systemTokens -= rulesTokens
 	}
 
 	return session.ContextUsageBreakdown{
 		SystemTokens:       systemTokens,
-		ToolsTokens:        toolsTokens,
+		RulesTokens:        session.EstimateTokens(parts.rules),
+		RAGTokens:          session.EstimateTokens(parts.rag),
+		MemoryTokens:       session.EstimateTokens(parts.memory),
+		RouterTokens:       session.EstimateTokens(parts.router),
+		DecisionsTokens:    session.EstimateTokens(parts.decisions),
+		SkillsTokens:       session.EstimateTokens(parts.skills),
 		MCPTokens:          mcpTokens,
-		RulesTokens:        rulesTokens,
-		SkillsTokens:       skillsTokens,
-		ConversationTokens: conversation,
+		ToolsTokens:        toolsTokens,
+		ConversationTokens: chatTokens,
+		ToolOutputsTokens:  toolOutputsTokens,
+		BuiltinToolCount:   builtinCount,
+		MCPToolCount:       mcpCount,
+		SkillCount:         parts.skillCount,
+		DecisionCount:      parts.decisionCount,
 	}
 }
 
-func systemPromptSections(req RunRequest, agentRT session.AgentRuntime, activeSkillNames []string) (core string, mcpExtra string, skillsExtra string) {
+func collectPromptParts(req RunRequest, agentRT session.AgentRuntime, activeSkillNames []string) promptParts {
+	var p promptParts
 	cotMode := agentRT.ChainOfThought
+	var sysParts []string
 	systemPrompt := taijicfg.DefaultSystemPrompt()
 	if req.Config != nil {
 		if sp := strings.TrimSpace(req.Config.Agent.SystemPrompt); sp != "" {
@@ -82,58 +146,74 @@ func systemPromptSections(req RunRequest, agentRT session.AgentRuntime, activeSk
 			systemPrompt += appendix
 		}
 	}
-	systemPrompt += "\n\n" + taijicfg.MultiPersonaPromptAppendix()
+	sysParts = append(sysParts, systemPrompt)
+	sysParts = append(sysParts, taijicfg.MultiPersonaPromptAppendix())
 	if extra := strings.TrimSpace(agentRT.SystemPromptExtra); extra != "" {
-		systemPrompt += "\n\n" + extra
+		sysParts = append(sysParts, extra)
 	}
 	if preset := strings.TrimSpace(sessionPresentationPreset(req.Session)); preset != "" {
 		if appendix := presentationPromptAppendix(preset); appendix != "" {
-			systemPrompt += "\n\n" + appendix
+			sysParts = append(sysParts, appendix)
 		}
 	}
+	p.system = strings.Join(sysParts, "\n\n")
+
 	if appendix, err := loadAgentsAppendix(projectWorkspaceRoot(req)); err == nil && appendix != "" {
-		systemPrompt += "\n\n" + appendix
+		p.rules = appendix
 	}
 	if appendix := rag.SystemPromptAppendix(req.RAG); appendix != "" {
-		systemPrompt += "\n\n" + appendix
+		p.rag = appendix
 	}
 	if agentRT.MemoryEnabled {
 		if appendix := memory.SystemPromptAppendix(req.Memory); appendix != "" {
-			systemPrompt += "\n\n" + appendix
+			p.memory = appendix
 		}
 	}
-	systemPrompt += "\n\n" + router.SystemPromptAppendix()
+	if appendix := router.SystemPromptAppendix(); appendix != "" {
+		p.router = appendix
+	}
 	if agentRT.DecisionsEnabled && req.DecisionProfiles != nil {
+		if all, err := req.DecisionProfiles.LoadAll(); err == nil {
+			p.decisionCount = len(all)
+		}
 		if appendix, err := decisions.SystemPromptAppendix(req.DecisionProfiles); err == nil && appendix != "" {
-			systemPrompt += "\n\n" + appendix
+			p.decisions = appendix
 		}
 	}
-
-	core = systemPrompt
-
 	if appendix := mcp.SystemPromptAppendix(req.MCP); appendix != "" {
-		mcpExtra = appendix
+		p.mcp = appendix
 	}
-
 	if req.Skills != nil {
-		var parts []string
+		var skillParts []string
 		if appendix, err := skills.SystemPromptAppendix(req.Skills); err == nil && appendix != "" {
-			parts = append(parts, appendix)
+			skillParts = append(skillParts, appendix)
 		}
 		names := activeSkillNames
 		if len(names) == 0 {
 			names = req.SkillNames
 		}
-		if len(names) > 0 {
-			all, err := req.Skills.LoadAll()
-			if err == nil {
+		if all, err := req.Skills.LoadAll(); err == nil {
+			if len(names) > 0 {
+				p.skillCount = len(names)
 				if appendix := skills.BuildSystemAppendix(all, names); appendix != "" {
-					parts = append(parts, appendix)
+					skillParts = append(skillParts, appendix)
 				}
+			} else {
+				p.skillCount = len(all)
 			}
 		}
-		skillsExtra = strings.Join(parts, "\n\n")
+		p.skills = strings.Join(skillParts, "\n\n")
 	}
+	return p
+}
 
-	return core, mcpExtra, skillsExtra
+func systemPromptSections(req RunRequest, agentRT session.AgentRuntime, activeSkillNames []string) (core string, mcpExtra string, skillsExtra string) {
+	parts := collectPromptParts(req, agentRT, activeSkillNames)
+	var coreParts []string
+	for _, s := range []string{parts.system, parts.rules, parts.rag, parts.memory, parts.router, parts.decisions} {
+		if s != "" {
+			coreParts = append(coreParts, s)
+		}
+	}
+	return strings.Join(coreParts, "\n\n"), parts.mcp, parts.skills
 }

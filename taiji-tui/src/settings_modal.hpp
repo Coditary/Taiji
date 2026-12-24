@@ -126,6 +126,7 @@ class SettingsModal : public tuinator::Widget {
         std::string ui_theme = "dark";
         std::string ui_locale = "en";
         std::string ui_corners = "square";
+        std::string context_bar_style = "subcell";
         std::string tool_call_density = "subtree";
         std::string file_diff_layout = "stacked";
         int activity_spacing_lines = 1;

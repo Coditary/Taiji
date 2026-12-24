@@ -256,6 +256,10 @@
       "label": "Corner style",
       "hint": "Square or rounded frame, or flat fill without an outer border."
     },
+    "context_bar_style": {
+      "label": "Context bar style",
+      "hint": "Progress bar style shown under CONTEXT in the right sidebar."
+    },
     "ui_locale": {
       "label": "Interface language",
       "hint": "Language for settings labels and common UI text."
@@ -409,6 +413,13 @@
       "square": "Square",
       "rounded": "Rounded",
       "flat": "Flat"
+    },
+    "context_bar_style": {
+      "subcell": "Smooth (▏▎▍▌▋▊▉█)",
+      "line": "Line (━─)",
+      "block": "Block (█░)",
+      "braille": "Braille (⣿⣀)",
+      "ascii": "ASCII ([#--])"
     },
     "tool_call_density": {
       "inline": "Inline",

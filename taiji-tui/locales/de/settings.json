@@ -238,6 +238,10 @@
       "label": "Eckenstil",
       "hint": "Eckiger oder abgerundeter Rahmen, oder flach ohne Außenrahmen."
     },
+    "context_bar_style": {
+      "label": "Context-Balkenstil",
+      "hint": "Stil des Fortschrittsbalkens unter CONTEXT in der rechten Seitenleiste."
+    },
     "ui_locale": {
       "label": "Oberflächensprache",
       "hint": "Sprache für Einstellungsbeschriftungen und gemeinsame UI-Texte."
@@ -399,6 +403,13 @@
       "square": "Eckig",
       "rounded": "Abgerundet",
       "flat": "Flach"
+    },
+    "context_bar_style": {
+      "subcell": "Glatt (▏▎▍▌▋▊▉█)",
+      "line": "Linie (━─)",
+      "block": "Block (█░)",
+      "braille": "Braille (⣿⣀)",
+      "ascii": "ASCII ([#--])"
     },
     "tool_call_density": {
       "inline": "Inline",

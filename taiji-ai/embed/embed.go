@@ -1262,6 +1262,42 @@ func taiji_session_stats(handle C.uint64_t, out *C.taiji_session_stats_t) C.int 
 	return 1
 }
 
+//export taiji_context_breakdown
+func taiji_context_breakdown(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString("[]")
+	}
+
+	providerID := strings.TrimSpace(h.session.State.Provider)
+	if providerID == "" && h.cfg != nil {
+		providerID = strings.TrimSpace(h.cfg.DefaultProvider)
+	}
+	snap := h.session.ContextSnapshot(h.cfg, providerID)
+	req := agent.RunRequest{
+		Session: h.session,
+		Config:  h.cfg,
+	}
+	if rt, rtErr := h.getRuntime(); rtErr == nil && rt != nil {
+		req.Tools = rt.Tools
+		req.MCP = rt.MCP
+		req.Skills = rt.Skills
+		req.DecisionProfiles = rt.DecisionProfiles
+		req.RAG = rt.RAG
+		req.Memory = rt.Memory
+	}
+	activeSkills := skills.ActiveFromMessages(h.session.State.Messages)
+	br := agent.EstimateContextUsage(req, activeSkills)
+	items := session.BreakdownItems(br, snap.ContextTokens)
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(raw))
+}
+
 //export taiji_init_error
 func taiji_init_error() *C.char {
 	initErrMu.Lock()

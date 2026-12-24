@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 522,
+  "key_count": 529,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -121,6 +121,11 @@
       "options.chat_width.medium",
       "options.chat_width.narrow",
       "options.chat_width.wide",
+      "options.context_bar_style.ascii",
+      "options.context_bar_style.block",
+      "options.context_bar_style.braille",
+      "options.context_bar_style.line",
+      "options.context_bar_style.subcell",
       "options.file_diff_layout.side_by_side",
       "options.file_diff_layout.stacked",
       "options.mcp_tool_state.allowed",
@@ -210,6 +215,8 @@
       "rows.chat_width.label",
       "rows.code_block_wrap.hint",
       "rows.code_block_wrap.label",
+      "rows.context_bar_style.hint",
+      "rows.context_bar_style.label",
       "rows.context_window.hint",
       "rows.context_window.label",
       "rows.context_window_fixed.hint",
@@ -1020,6 +1027,31 @@
     },
     {
       "module": "settings",
+      "key": "options.context_bar_style.ascii",
+      "en": "ASCII ([#--])"
+    },
+    {
+      "module": "settings",
+      "key": "options.context_bar_style.block",
+      "en": "Block (█░)"
+    },
+    {
+      "module": "settings",
+      "key": "options.context_bar_style.braille",
+      "en": "Braille (⣿⣀)"
+    },
+    {
+      "module": "settings",
+      "key": "options.context_bar_style.line",
+      "en": "Line (━─)"
+    },
+    {
+      "module": "settings",
+      "key": "options.context_bar_style.subcell",
+      "en": "Smooth (▏▎▍▌▋▊▉█)"
+    },
+    {
+      "module": "settings",
       "key": "options.file_diff_layout.side_by_side",
       "en": "Side by side"
     },
@@ -1462,6 +1494,16 @@
       "module": "settings",
       "key": "rows.code_block_wrap.label",
       "en": "Code wrap"
+    },
+    {
+      "module": "settings",
+      "key": "rows.context_bar_style.hint",
+      "en": "Progress bar style shown under CONTEXT in the right sidebar."
+    },
+    {
+      "module": "settings",
+      "key": "rows.context_bar_style.label",
+      "en": "Context bar style"
     },
     {
       "module": "settings",

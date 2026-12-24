@@ -38,6 +38,7 @@ inline constexpr const char* kSearchModalInput = "search.modal.input";
 inline constexpr const char* kSearchModalResults = "search.modal.results";
 
 inline constexpr const char* kContextPanel = "context.panel";
+inline constexpr const char* kContextBreakdown = "context.breakdown";
 inline constexpr const char* kSidebarActorState = "sidebar.actor-state";
 inline constexpr const char* kSidebarCapabilities = "sidebar.capabilities";
 inline constexpr const char* kSidebarTools = "sidebar.tools";

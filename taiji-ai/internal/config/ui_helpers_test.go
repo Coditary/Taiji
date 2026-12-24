@@ -173,3 +173,27 @@ func TestUIConfigOptionalDefaults(t *testing.T) {
 		t.Fatal("legacy compact -> clustered")
 	}
 }
+
+func TestNormalizeContextBarStyle(t *testing.T) {
+	cases := map[string]string{
+		"":        "subcell",
+		"unknown": "subcell",
+		"subcell": "subcell",
+		"line":    "line",
+		"BLOCK":   "block",
+		"braille": "braille",
+		"ascii":   "ascii",
+		"smooth":  "subcell",
+	}
+	for in, want := range cases {
+		if got := NormalizeContextBarStyle(in); got != want {
+			t.Fatalf("NormalizeContextBarStyle(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if (UIConfig{}).ContextBarStyleOrDefault() != "subcell" {
+		t.Fatal("expected default subcell")
+	}
+	if (UIConfig{ContextBarStyle: "braille"}).ContextBarStyleOrDefault() != "braille" {
+		t.Fatal("expected braille")
+	}
+}

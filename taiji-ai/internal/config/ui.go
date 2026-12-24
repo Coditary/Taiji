@@ -12,6 +12,9 @@ type UIConfig struct {
 	Locale string `yaml:"locale,omitempty"`
 	// CornerStyle is "square", "rounded", or "flat" (fill only, no outline) for composer and user bubbles.
 	CornerStyle string `yaml:"corner_style,omitempty"`
+	// ContextBarStyle selects the right-sidebar context progress bar style:
+	// "subcell", "line", "block", "braille", or "ascii".
+	ContextBarStyle string `yaml:"context_bar_style,omitempty"`
 	// ToolCallDensity controls the TUI activity log: inline, subtree, clustered, or ignore.
 	ToolCallDensity string `yaml:"tool_call_density,omitempty"`
 	// FileDiffLayout is stacked (unified) or side_by_side for file change cards in the TUI.
@@ -270,6 +273,29 @@ func NormalizeUIShortcut(raw string) string {
 // CornersRoundedOrDefault reports whether framed UI chrome uses rounded box corners.
 func (c UIConfig) CornersRoundedOrDefault() bool {
 	return strings.EqualFold(strings.TrimSpace(c.CornerStyle), "rounded")
+}
+
+// ContextBarStyleOrDefault returns the normalized context progress bar style id.
+func (c UIConfig) ContextBarStyleOrDefault() string {
+	return NormalizeContextBarStyle(c.ContextBarStyle)
+}
+
+// NormalizeContextBarStyle maps settings values to a supported context bar style id.
+func NormalizeContextBarStyle(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "line", "rule", "thin":
+		return "line"
+	case "block", "shade", "blocks":
+		return "block"
+	case "braille", "dots":
+		return "braille"
+	case "ascii", "brackets", "hash":
+		return "ascii"
+	case "subcell", "smooth", "eighth", "":
+		return "subcell"
+	default:
+		return "subcell"
+	}
 }
 
 // UserMessageStyleOrDefault returns the normalized user message chrome id.

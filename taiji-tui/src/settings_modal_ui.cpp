@@ -1458,6 +1458,12 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             corners.enum_key = "ui_corners";
             corners.enum_values = {"square", "rounded", "flat"};
             rows.push_back(corners);
+            Row context_bar;
+            context_bar.label = "Context bar style";
+            context_bar.kind = Row::Kind::EnumCycle;
+            context_bar.enum_key = "context_bar_style";
+            context_bar.enum_values = {"subcell", "line", "block", "braille", "ascii"};
+            rows.push_back(context_bar);
 
             Row gap0;
             gap0.kind = Row::Kind::Gap;
@@ -2150,6 +2156,13 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                     (draft_.ui_corners == "rounded" || draft_.ui_corners == "flat") ? draft_.ui_corners : "square";
                 return ui_settings_option("ui_corners", corners, corners);
             }
+            if (row.enum_key == "context_bar_style") {
+                const std::string style = (draft_.context_bar_style == "line" || draft_.context_bar_style == "block" ||
+                                           draft_.context_bar_style == "braille" || draft_.context_bar_style == "ascii")
+                                              ? draft_.context_bar_style
+                                              : "subcell";
+                return ui_settings_option("context_bar_style", style, style);
+            }
             if (row.enum_key == "tool_call_density") {
                 return ui_settings_option("tool_call_density", draft_.tool_call_density, draft_.tool_call_density);
             }
@@ -2419,6 +2432,11 @@ std::string SettingsModal::enum_option_display_label(const Row& row, const std::
     if (row.enum_key == "ui_corners") {
         const std::string corners = (raw == "rounded" || raw == "flat") ? raw : "square";
         return ui_settings_option("ui_corners", corners, corners);
+    }
+    if (row.enum_key == "context_bar_style") {
+        const std::string style =
+            (raw == "line" || raw == "block" || raw == "braille" || raw == "ascii") ? raw : "subcell";
+        return ui_settings_option("context_bar_style", style, style);
     }
     if (row.enum_key == "tool_call_density") {
         return ui_settings_option("tool_call_density", raw, raw);
@@ -3177,6 +3195,14 @@ void SettingsModal::activate_row(int row, int direction) {
                 } else {
                     current = "square";
                 }
+            } else if (r.enum_key == "context_bar_style") {
+                field = &draft_.context_bar_style;
+                if (draft_.context_bar_style == "line" || draft_.context_bar_style == "block" ||
+                    draft_.context_bar_style == "braille" || draft_.context_bar_style == "ascii") {
+                    current = draft_.context_bar_style;
+                } else {
+                    current = "subcell";
+                }
             } else if (r.enum_key == "tool_call_density") {
                 field = &draft_.tool_call_density;
                 current = draft_.tool_call_density;
@@ -3337,7 +3363,8 @@ void SettingsModal::activate_row(int row, int direction) {
                 }
                 if ((r.enum_key == "ui_locale" || r.enum_key == "tool_labels_locale" || r.enum_key == "chat_width" ||
                      r.enum_key == "keybinding_style" || r.enum_key == "message_time_clock" ||
-                     r.enum_key == "ui_corners" || r.enum_key == "ui_theme" || r.enum_key == "user_message_style" ||
+                     r.enum_key == "ui_corners" || r.enum_key == "context_bar_style" ||
+                     r.enum_key == "ui_theme" || r.enum_key == "user_message_style" ||
                      r.enum_key == "assistant_message_style" || r.enum_key == "user_message_align" ||
                      r.enum_key == "assistant_message_align") &&
                     on_preview_) {

@@ -289,6 +289,13 @@ export interface GraphView {
   exit_hint?: string;
 }
 
+export interface ContextBreakdownItem {
+  id: string;
+  label: string;
+  tokens: number;
+  count?: number;
+}
+
 export interface ContextPanelSnapshot {
   context_tokens: number;
   context_window: number;
@@ -310,6 +317,7 @@ export interface ContextPanelSnapshot {
   agent_state_entries?: Record<string, Record<string, string>>;
   mcp_servers: MCPServerEntry[];
   tool_calls?: ToolCallEntry[];
+  context_breakdown?: ContextBreakdownItem[];
   capabilities?: CapabilitiesMeta;
   todos: TodoItem[];
   hud_line: string;
@@ -345,6 +353,7 @@ export interface SettingsAppearance {
   ui_locale: string;
   ui_theme: string;
   ui_corners: string;
+  context_bar_style?: string;
   tool_call_density: string;
   file_diff_layout: string;
   activity_spacing_lines: number;

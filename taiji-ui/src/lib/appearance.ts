@@ -1,4 +1,5 @@
 import type { SettingsAppearance, WebSettings } from '../types/protocol';
+import { normalizeContextBarStyle, type ContextBarStyle } from './contextBar';
 import { applyTaijiTheme } from './themes';
 
 export type ToolCallDensity = 'inline' | 'subtree' | 'clustered' | 'ignore';
@@ -16,12 +17,14 @@ export type MessageStyleId =
 export interface AppearancePrefs extends SettingsAppearance {
   tool_call_density: ToolCallDensity;
   ui_corners: string;
+  context_bar_style: ContextBarStyle;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePrefs = {
   ui_locale: 'en',
   ui_theme: 'dark',
   ui_corners: 'square',
+  context_bar_style: 'subcell',
   tool_call_density: 'subtree',
   file_diff_layout: 'stacked',
   activity_spacing_lines: 0,
@@ -157,6 +160,7 @@ export function mergeAppearance(partial: Partial<WebSettings> | Partial<Appearan
     ...DEFAULT_APPEARANCE,
     ...partial,
     ui_corners: normalizeCorners(partial.ui_corners),
+    context_bar_style: normalizeContextBarStyle(partial.context_bar_style),
     tool_call_density: normalizeToolCallDensity(partial.tool_call_density),
     user_message_style: partial.user_message_style
       ? normalizeMessageStyle(partial.user_message_style)
@@ -177,6 +181,7 @@ export function applyWebAppearance(partial: Partial<WebSettings> | Partial<Appea
   applyTaijiTheme(prefs.ui_theme);
 
   root.dataset.uiCorners = prefs.ui_corners;
+  root.dataset.contextBarStyle = prefs.context_bar_style;
   root.dataset.userMessageStyle = prefs.user_message_style;
   root.dataset.assistantMessageStyle = prefs.assistant_message_style;
   root.dataset.userMessageAlign = prefs.user_message_align;

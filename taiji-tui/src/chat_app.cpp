@@ -1049,6 +1049,9 @@ void ChatApp::set_root() {
         apply_message_time_prefs(draft.message_timestamps, draft.message_time_clock);
         apply_sticky_user_message_pref(draft.sticky_user_message);
         ui_apply_corners_pref(draft.ui_corners);
+        if (context_panel_ != nullptr) {
+            context_panel_->set_bar_style(draft.context_bar_style);
+        }
         ui_apply_chat_message_prefs(draft.user_message_style, draft.user_message_align, draft.user_message_max_width_pct,
                                     draft.assistant_message_style, draft.assistant_message_align,
                                     draft.assistant_message_max_width_pct);
@@ -2339,6 +2342,13 @@ void ChatApp::refresh_appearance_prefs() {
         corners = "square";
     }
     ui_apply_corners_pref(corners);
+    if (context_panel_ != nullptr) {
+        std::string bar_style = json_extract_string(json, "context_bar_style");
+        if (bar_style.empty()) {
+            bar_style = "subcell";
+        }
+        context_panel_->set_bar_style(bar_style);
+    }
     ui_apply_chat_message_prefs(json_extract_string(json, "user_message_style"),
                                 json_extract_string(json, "user_message_align"),
                                 static_cast<int>(json_extract_int(json, "user_message_max_width_pct", 80)),
@@ -5074,6 +5084,56 @@ bool ChatApp::try_graph_hotkey(const tuinator::KeyPress& key) {
     return false;
 }
 
+namespace {
+
+std::vector<ContextPanel::BreakdownItem> parse_context_breakdown_json(const std::string& json) {
+    std::vector<ContextPanel::BreakdownItem> out;
+    int depth = 0;
+    std::size_t obj_start = std::string::npos;
+    bool in_str = false;
+    bool escaped = false;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const char ch = json[i];
+        if (in_str) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            in_str = true;
+            continue;
+        }
+        if (ch == '{') {
+            if (depth == 0) {
+                obj_start = i;
+            }
+            ++depth;
+        } else if (ch == '}' && depth > 0) {
+            --depth;
+            if (depth == 0 && obj_start != std::string::npos) {
+                const std::string obj = json.substr(obj_start, i - obj_start + 1);
+                ContextPanel::BreakdownItem item;
+                item.id = json_extract_string(obj, "id");
+                item.label = json_extract_string(obj, "label");
+                item.tokens = static_cast<int>(json_extract_int(obj, "tokens", 0));
+                item.count = static_cast<int>(json_extract_int(obj, "count", 0));
+                if (!item.label.empty() && item.tokens > 0) {
+                    out.push_back(std::move(item));
+                }
+                obj_start = std::string::npos;
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 void ChatApp::refresh_context_sidebar() {
     if (context_panel_ == nullptr) {
         return;
@@ -5085,6 +5145,7 @@ void ChatApp::refresh_context_sidebar() {
 
     if (taiji_handle_ == 0) {
         context_panel_->set_stats(0, 0, 0.0, 0.0);
+        context_panel_->set_breakdown({});
         context_panel_->set_use_speed_metric(false);
         refresh_graph_sidebar();
         return;
@@ -5102,12 +5163,20 @@ void ChatApp::refresh_context_sidebar() {
 
     taiji_session_stats_t stats{};
     if (taiji_session_stats(taiji_handle_, &stats) == 0) {
+        context_panel_->set_breakdown({});
         refresh_graph_sidebar();
         return;
     }
 
     context_panel_->set_stats(stats.context_tokens, stats.context_window, stats.context_used_pct,
                               stats.estimated_cost_usd);
+    if (char* raw_breakdown = taiji_context_breakdown(taiji_handle_); raw_breakdown != nullptr) {
+        const std::string json(raw_breakdown);
+        std::free(raw_breakdown);
+        context_panel_->set_breakdown(parse_context_breakdown_json(json));
+    } else {
+        context_panel_->set_breakdown({});
+    }
     refresh_graph_sidebar();
 }
 

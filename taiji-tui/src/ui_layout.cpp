@@ -58,6 +58,20 @@ std::string format_token_count_short(int tokens) {
     return buf;
 }
 
+std::string format_context_token_count(int tokens) {
+    char buf[24];
+    if (tokens >= 1'000'000) {
+        std::snprintf(buf, sizeof(buf), "%.1fM", static_cast<double>(tokens) / 1'000'000.0);
+    } else if (tokens >= 100'000 && tokens % 1000 == 0) {
+        std::snprintf(buf, sizeof(buf), "%dk", tokens / 1000);
+    } else if (tokens >= 1'000) {
+        std::snprintf(buf, sizeof(buf), "%.1fk", static_cast<double>(tokens) / 1'000.0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%d", tokens < 0 ? 0 : tokens);
+    }
+    return buf;
+}
+
 std::string format_cost_compact(double usd) {
     char buf[24];
     if (usd < 0.01) {

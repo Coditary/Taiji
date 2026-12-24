@@ -19,11 +19,39 @@ vertical_slots:
     rows:
       - row: 0
         left: "CONTEXT"
-        right: "<pct>%  <context_tokens> / <context_window>"
+        right: "<pct>%"
       - row: 1
-        format: "<tokens> Tok · <tok/s_or_cost> · <model_label> [thinking_mode]"
+        kind: progress_bar
+        setting: context_bar_style
+        styles: ["subcell", "line", "block", "braille", "ascii"]
+        default_style: "subcell"
+        thresholds:
+          warn_gt_pct: 80
+          danger_gt_pct: 95
+        segment_theme_tokens:
+          system: "quick-action-code"
+          rules: "logo-top"
+          rag: "quick-action-test"
+          memory: "logo-mid"
+          router: "status-idle"
+          decisions: "logo-bottom"
+          skills: "status-ok"
+          mcp: "git-branch-accent"
+          tools: "status-warn"
+          chat: "quick-action-git"
+          tool_outputs: "accent"
+      - row: 2
+        left: "<tokens> / <context_window> tok"
+        right: "$<cost>"
+        breakdown:
+          test_id: context.breakdown
+          trigger: click_data_row
+          items: ["system", "rules", "rag", "memory", "router", "decisions", "skills", "mcp", "tools", "chat", "tool_outputs"]
         rules:
-          - "Local providers or active TPS show '<tps> tok/s' (plus sparkline in TUI); cloud providers with cost show '$<cost>'."
+          - "Use compact lowercase units (e.g. '7.0k / 128k tok'; omit '/ <window>' when window is 0)."
+          - "Show cumulative session cost right-aligned only when cost > 0."
+          - "When breakdown items exist, color each proportional slice of row 1 from the active theme via segment_theme_tokens (no static hex colors) and keep warn/danger highlighting on row 0's '<pct>%'."
+          - "Clicking row 2 toggles a tree breakdown of all non-zero real context contributors with a theme-colored '●' dot and label matching row 1, optional counts (e.g. 'Tools (45)'), and right-aligned token counts; hovering does not expand it."
 
   - id: divider_top
     kind: divider

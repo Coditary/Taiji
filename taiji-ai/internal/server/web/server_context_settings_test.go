@@ -58,7 +58,8 @@ func TestContextPanelEndpointReturnsNonNullSlices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if snap.ActiveSkills == nil || snap.AvailableSkills == nil || snap.Decisions == nil ||
-		snap.LSP == nil || snap.Agents == nil || snap.MCPServers == nil || snap.Todos == nil {
+		snap.LSP == nil || snap.Agents == nil || snap.MCPServers == nil || snap.Todos == nil ||
+		snap.ContextBreakdown == nil {
 		t.Fatalf("decoded nil slice: %+v", snap)
 	}
 	if snap.AgentStates == nil {

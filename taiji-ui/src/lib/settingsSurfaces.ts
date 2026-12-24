@@ -78,6 +78,7 @@ export const SETTINGS_SURFACE_MAP: Record<string, SurfaceFieldMeta> = {
   // Personal Ergonomics & Accessibility (NEVER override per project or chat)
   ui_locale: { ownerSurface: 'personal', overrideSurfaces: [] },
   ui_corners: { ownerSurface: 'personal', overrideSurfaces: [] },
+  context_bar_style: { ownerSurface: 'personal', overrideSurfaces: [] },
   reduce_motion: { ownerSurface: 'personal', overrideSurfaces: [] },
   code_block_wrap: { ownerSurface: 'personal', overrideSurfaces: [] },
   message_time_clock: { ownerSurface: 'personal', overrideSurfaces: [] },

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
+	"github.com/coditary/taiji/internal/agent"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/events"
 	"github.com/coditary/taiji/internal/modelref"
@@ -74,6 +75,7 @@ type ContextPanelSnapshot struct {
 	AgentStateEntries map[string]map[string]string `json:"agent_state_entries"`
 	MCPServers        []MCPServerEntry             `json:"mcp_servers"`
 	ToolCalls         []ToolCallEntry              `json:"tool_calls"`
+	ContextBreakdown  []session.ContextUsageItem   `json:"context_breakdown"`
 	Capabilities      CapabilitiesMeta             `json:"capabilities"`
 	Todos             []builtin.TodoItem           `json:"todos"`
 	HUDLine          string              `json:"hud_line"`
@@ -91,6 +93,7 @@ func emptyContextPanel() ContextPanelSnapshot {
 		AgentStateEntries: map[string]map[string]string{},
 		MCPServers:        []MCPServerEntry{},
 		ToolCalls:         []ToolCallEntry{},
+		ContextBreakdown:  []session.ContextUsageItem{},
 		Capabilities:      CapabilitiesMeta{ToolsPolicy: "ASK", MCPPolicy: "ASK", SkillsPolicy: "AUTO", DecisionsPolicy: "ASK"},
 		Todos:             []builtin.TodoItem{},
 	}
@@ -197,6 +200,17 @@ func BuildContextPanelSnapshot(rt *runtime.Runtime, projectRoot string, sess *se
 		}
 	}
 	out.ToolCalls = summarizeToolCalls(evts, rt.Tools, cfg, sess.State.Settings)
+	br := agent.EstimateContextUsage(agent.RunRequest{
+		Session:          sess,
+		Config:           cfg,
+		Tools:            rt.Tools,
+		MCP:              rt.MCP,
+		Skills:           rt.Skills,
+		DecisionProfiles: rt.DecisionProfiles,
+		RAG:              rt.RAG,
+		Memory:           rt.Memory,
+	}, out.ActiveSkills)
+	out.ContextBreakdown = session.BreakdownItems(br, out.ContextTokens)
 	out.Capabilities = CapabilitiesMeta{
 		ToolsPolicy:     resolveDefaultToolPolicy(cfg),
 		MCPPolicy:       "ASK",
@@ -271,6 +285,16 @@ func BuildChatOnlyContextPanelSnapshot(rt *runtime.Runtime, sess *session.Sessio
 	}
 	out.ProviderLabel = providerID
 	out.ThinkingMode = strings.TrimSpace(sess.State.Settings.ChainOfThought)
+	br := agent.EstimateContextUsage(agent.RunRequest{
+		Session: sess,
+		Config:  cfg,
+	}, nil)
+	sanitized := session.ContextUsageBreakdown{
+		SystemTokens:       br.SystemTokens,
+		ConversationTokens: br.ConversationTokens,
+		ToolOutputsTokens:  br.ToolOutputsTokens,
+	}
+	out.ContextBreakdown = session.BreakdownItems(sanitized, out.ContextTokens)
 	return out
 }
 

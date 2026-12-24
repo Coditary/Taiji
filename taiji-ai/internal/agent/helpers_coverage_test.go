@@ -137,6 +137,36 @@ func TestEstimateContextUsage(t *testing.T) {
 	if br.ToolsTokens <= 0 {
 		t.Fatalf("tools tokens=%d", br.ToolsTokens)
 	}
+	if br.BuiltinToolCount != 1 {
+		t.Fatalf("builtin tool count=%d, want 1", br.BuiltinToolCount)
+	}
+}
+
+func TestEstimateContextUsageSplitsToolOutputsAndMCP(t *testing.T) {
+	root := t.TempDir()
+	s, err := session.New(root, "s2", "dummy", "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.State.Messages = []provider.Message{
+		{Role: provider.RoleUser, Content: "Check the file."},
+		{Role: provider.RoleAssistant, Content: "Reading.", ToolCalls: []provider.ToolCall{{ID: "c1", Name: "list_dir", Args: `{"path":"."}`}}},
+		{Role: provider.RoleTool, ToolCallID: "c1", Name: "list_dir", Content: "a.go\nb.go\nc.go\nd.go\ne.go"},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(builtin.ListDir{})
+	cfg := &taijicfg.Config{Root: root, Agent: taijicfg.AgentConfig{SystemPrompt: "Custom."}}
+	br := EstimateContextUsage(RunRequest{
+		Session: s,
+		Config:  cfg,
+		Tools:   reg,
+	}, nil)
+	if br.ConversationTokens <= 0 {
+		t.Fatalf("chat tokens=%d", br.ConversationTokens)
+	}
+	if br.ToolOutputsTokens <= 0 {
+		t.Fatalf("tool outputs tokens=%d", br.ToolOutputsTokens)
+	}
 }
 
 func TestRecentUserTextAndPackAllowList(t *testing.T) {

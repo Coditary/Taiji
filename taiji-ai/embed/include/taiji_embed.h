@@ -74,6 +74,7 @@ char* taiji_template_mentions(uint64_t handle);
 char* taiji_decisions_list(uint64_t handle);
 char* taiji_active_skills(uint64_t handle);
 int taiji_session_stats(uint64_t handle, taiji_session_stats_t* out);
+char* taiji_context_breakdown(uint64_t handle);
 int taiji_last_turn_metrics(uint64_t handle, taiji_turn_metrics_t* out);
 char* taiji_format_turn_metrics(uint64_t handle, taiji_turn_metrics_t* metrics, int32_t max_width);
 int taiji_turn_metrics_show_actions(uint64_t handle);

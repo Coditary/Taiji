@@ -7,6 +7,15 @@ import {
   type AgentLiveState,
   type AgentTreeInput,
 } from '../lib/agentTree';
+import { useAppearance } from '../lib/appearanceContext';
+import {
+  formatBreakdownLabel,
+  formatContextBarRuns,
+  formatContextCost,
+  formatContextDataLine,
+  formatContextTokens,
+  getContextItemColor,
+} from '../lib/contextBar';
 import type { ConnectionState } from '../lib/ws';
 import { formatUiVersionLabel } from '../lib/uiBuild';
 import type { ContextPanelSnapshot } from '../types/protocol';
@@ -23,12 +32,6 @@ interface ContextPanelProps {
   onCycleToolPermission?: (toolName: string, nextEffect: 'allow' | 'ask' | 'deny') => void;
   version?: string;
   uiBuild?: string;
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
 }
 
 function permissionDot(badge?: string): { glyph: string; tone: string; label: string } {
@@ -131,23 +134,25 @@ export function ContextPanel({
   version,
   uiBuild,
 }: ContextPanelProps) {
+  const appearance = useAppearance();
+  const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const pct = snapshot?.context_used_pct ?? 0;
-  const barClass =
-    pct > 95 ? 'ctx-progress is-danger' : pct > 80 ? 'ctx-progress is-warn' : 'ctx-progress';
-
-  const modelLine = useMemo(() => {
-    if (!snapshot) return '';
-    const speed =
-      snapshot.tokens_per_sec > 0
-        ? `${snapshot.tokens_per_sec.toFixed(1)} tok/s`
-        : snapshot.is_local_provider
-          ? '0.0 tok/s'
-          : snapshot.estimated_cost_usd > 0
-            ? `$${snapshot.estimated_cost_usd < 0.01 ? snapshot.estimated_cost_usd.toFixed(4) : snapshot.estimated_cost_usd.toFixed(3)}`
-            : '0.0 tok/s';
-    const think = snapshot.thinking_mode ? ` ${snapshot.thinking_mode}` : '';
-    return `${formatTokens(snapshot.context_tokens)} Tok · ${speed} · ${snapshot.model_label || snapshot.provider_label}${think}`;
-  }, [snapshot]);
+  const breakdownItems = snapshot?.context_breakdown ?? [];
+  const breakdownOpen = breakdownItems.length > 0 && breakdownExpanded;
+  const barTone = pct > 95 ? 'is-danger' : pct > 80 ? 'is-warn' : 'is-ok';
+  const barWidth = 30;
+  const barRuns = useMemo(
+    () => formatContextBarRuns(pct, barWidth, appearance.context_bar_style, breakdownItems),
+    [pct, appearance.context_bar_style, breakdownItems],
+  );
+  const dataLine = useMemo(
+    () => (snapshot ? formatContextDataLine(snapshot.context_tokens, snapshot.context_window) : ''),
+    [snapshot],
+  );
+  const costLabel = useMemo(
+    () => (snapshot ? formatContextCost(snapshot.estimated_cost_usd) : ''),
+    [snapshot],
+  );
 
   const agentRows = useMemo(() => {
     const merged = new Map<string, AgentTreeInput>();
@@ -254,17 +259,83 @@ export function ContextPanel({
         </button>
       </div>
       {snapshot && (
-        <>
+        <div className="ctx-summary">
           <div className="ctx-metrics-row">
             <span className="ctx-heading">CONTEXT</span>
-            <span className="ctx-secondary">
-              {pct.toFixed(0)}% {formatTokens(snapshot.context_tokens)} /{' '}
-              {formatTokens(snapshot.context_window)}
+            <span className={`ctx-secondary ctx-metrics-pct ${barTone}`}>
+              {Math.round(Math.max(0, Math.min(100, pct)))}%
             </span>
           </div>
-          <div className="ctx-model-line">{modelLine}</div>
-          <div className={barClass} style={{ width: `${Math.min(100, pct)}%` }} />
-        </>
+          <div
+            className={`ctx-progress-bar ${barTone}`}
+            role="progressbar"
+            aria-valuenow={Math.round(Math.max(0, Math.min(100, pct)))}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Context usage"
+          >
+            {barRuns.prefix && <span className="ctx-bar-bracket">{barRuns.prefix}</span>}
+            {barRuns.runs.map((run, idx) => (
+              <span
+                key={idx}
+                className="ctx-bar-fill"
+                style={run.color ? { color: run.color } : undefined}
+              >
+                {run.text}
+              </span>
+            ))}
+            {barRuns.empty && <span className="ctx-bar-empty">{barRuns.empty}</span>}
+            {barRuns.suffix && <span className="ctx-bar-bracket">{barRuns.suffix}</span>}
+          </div>
+          <div className="ctx-data-wrap">
+            <div className="ctx-data-row">
+              {breakdownItems.length > 0 ? (
+                <button
+                  type="button"
+                  className="ctx-data-tokens ctx-data-toggle"
+                  data-testid="context.breakdown"
+                  aria-expanded={breakdownOpen}
+                  onClick={() => setBreakdownExpanded((v) => !v)}
+                >
+                  <span className="ctx-data-caret">{breakdownOpen ? '▾' : '▸'}</span>
+                  <span>{dataLine}</span>
+                </button>
+              ) : (
+                <span className="ctx-data-tokens">{dataLine}</span>
+              )}
+              {costLabel && <span className="ctx-data-cost">{costLabel}</span>}
+            </div>
+            {breakdownOpen && (
+              <div className="ctx-breakdown-popover" role="region" aria-label="Context breakdown">
+                {breakdownItems.map((item, idx) => {
+                  const isLast = idx === breakdownItems.length - 1;
+                  const itemColor = getContextItemColor(item.id);
+                  return (
+                    <div key={item.id} className="ctx-breakdown-row">
+                      <span className="ctx-breakdown-main">
+                        <span className="ctx-breakdown-branch">{isLast ? '└─' : '├─'}</span>
+                        <span
+                          className="ctx-breakdown-dot"
+                          aria-hidden
+                          style={itemColor ? { color: itemColor } : undefined}
+                        >
+                          ●
+                        </span>
+                        <span
+                          className="ctx-breakdown-label"
+                          style={itemColor ? { color: itemColor } : undefined}
+                        >
+                          {formatBreakdownLabel(item)}
+                        </span>
+                      </span>
+                      <span className="ctx-breakdown-tokens">{formatContextTokens(item.tokens)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <div className="ctx-scroll">

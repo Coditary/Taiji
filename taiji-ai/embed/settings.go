@@ -59,6 +59,7 @@ type settingsPayload struct {
 	UITheme                        string `json:"ui_theme"`
 	UILocale                       string `json:"ui_locale"`
 	UICorners                      string `json:"ui_corners"`
+	ContextBarStyle                string `json:"context_bar_style"`
 	ToolCallDensity                string `json:"tool_call_density"`
 	FileDiffLayout                 string `json:"file_diff_layout"`
 	ActivitySpacingLines           int    `json:"activity_spacing_lines"`
@@ -400,6 +401,7 @@ func fillAppearancePrefs(h *runtimeHandle, out *settingsPayload) {
 		corners = "square"
 	}
 	out.UICorners = corners
+	out.ContextBarStyle = ui.ContextBarStyleOrDefault()
 	out.TurnMetricsShowActions = ui.TurnMetrics.ShowActionsOrDefault()
 	out.ToolCallDensity = ui.ToolCallDensityOrDefault()
 	out.FileDiffLayout = ui.FileDiffLayoutOrDefault()
@@ -476,6 +478,7 @@ func applyAppearancePrefs(cfg *taijicfg.Config, payload settingsPayload) {
 		corners = "square"
 	}
 	cfg.UI.CornerStyle = corners
+	cfg.UI.ContextBarStyle = taijicfg.NormalizeContextBarStyle(payload.ContextBarStyle)
 	show := payload.TurnMetricsShowActions
 	cfg.UI.TurnMetrics.ShowActions = &show
 	cfg.UI.ToolCallDensity = taijicfg.NormalizeToolCallDensity(payload.ToolCallDensity)

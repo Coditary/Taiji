@@ -39,6 +39,7 @@ export function webSettingsToDraft(
     ui_locale: s.ui_locale,
     ui_theme: s.ui_theme,
     ui_corners: s.ui_corners,
+    context_bar_style: s.context_bar_style ?? 'subcell',
     tool_call_density: s.tool_call_density,
     file_diff_layout: s.file_diff_layout,
     activity_spacing_lines: s.activity_spacing_lines,

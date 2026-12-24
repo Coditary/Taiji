@@ -82,6 +82,7 @@ export const SETTING_PREVIEW_ZONE: Record<string, PreviewZone> = {
   ui_locale: 'global.chrome',
   ui_theme: 'global.chrome',
   ui_corners: 'global.chrome',
+  context_bar_style: 'global.chrome',
   tool_call_density: 'chat.tool_activity',
   activity_spacing_lines: 'chat.tool_activity',
   activity_show_pipeline_title: 'chat.tool_activity',
