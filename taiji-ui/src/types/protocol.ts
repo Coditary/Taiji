@@ -236,6 +236,7 @@ export interface NamedItem {
 export interface AgentEntry {
   id: string;
   persona?: string;
+  parent_id?: string;
   persistent?: boolean;
   status?: string;
 }
@@ -243,6 +244,20 @@ export interface AgentEntry {
 export interface MCPServerEntry {
   name: string;
   connected: boolean;
+}
+
+export interface ToolCallEntry {
+  name: string;
+  count: number;
+  permission?: string;
+}
+
+export interface CapabilitiesMeta {
+  tools_policy?: string;
+  mcp_policy?: string;
+  mcp_tool_count?: number;
+  skills_policy?: string;
+  decisions_policy?: string;
 }
 
 export interface TodoItem {
@@ -292,7 +307,10 @@ export interface ContextPanelSnapshot {
   lsp: NamedItem[];
   agents: AgentEntry[];
   agent_states: Record<string, string>;
+  agent_state_entries?: Record<string, Record<string, string>>;
   mcp_servers: MCPServerEntry[];
+  tool_calls?: ToolCallEntry[];
+  capabilities?: CapabilitiesMeta;
   todos: TodoItem[];
   hud_line: string;
   graph?: GraphView | null;

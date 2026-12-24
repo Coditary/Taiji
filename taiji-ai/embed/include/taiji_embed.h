@@ -106,6 +106,7 @@ int taiji_question_reject(uint64_t handle, char* request_id);
 char* taiji_settings_get(uint64_t handle, char* scope);
 char* taiji_settings_get_local(uint64_t handle, char* scope);
 int taiji_settings_apply(uint64_t handle, char* json_payload);
+int taiji_set_tool_permission(uint64_t handle, char* tool_name, char* effect);
 char* taiji_stt_toggle(uint64_t handle);
 char* taiji_tts_speak(uint64_t handle, char* text, char* key);
 void taiji_tts_stop(uint64_t handle);

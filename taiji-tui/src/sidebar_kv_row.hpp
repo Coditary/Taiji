@@ -3,6 +3,8 @@
 #include <tuinator/tuinator.hpp>
 
 #include <string>
+#include <utility>
+#include <vector>
 
 class SidebarKvRow : public tuinator::Widget {
   public:
@@ -13,6 +15,9 @@ class SidebarKvRow : public tuinator::Widget {
     void set_empty_value(std::string text);
     void set_detail(std::string detail);
     const std::string& detail() const { return detail_; }
+    void set_scope_label(std::string label);
+    void set_scoped_title_pattern(std::string pattern);
+    std::string heading() const;
     void set_collapse_when_empty(bool collapse);
     bool folded() const { return is_folded(); }
 
@@ -26,9 +31,12 @@ class SidebarKvRow : public tuinator::Widget {
   private:
     bool is_folded() const;
     int entry_count() const;
+    std::vector<std::pair<std::string, std::string>> parsed_entries() const;
 
     tuinator::Theme theme_;
     std::string title_;
+    std::string scope_label_;
+    std::string scoped_title_pattern_;
     std::string empty_value_;
     std::string detail_;
     bool collapse_when_empty_ = true;

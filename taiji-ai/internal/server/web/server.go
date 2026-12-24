@@ -151,6 +151,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/questions/{requestId}/reply", s.handleQuestionReply)
 	s.mux.HandleFunc("POST /api/v1/questions/{requestId}/reject", s.handleQuestionReject)
 	s.mux.HandleFunc("GET /api/v1/sessions/{sessionId}/context", s.handleContextPanel)
+	s.mux.HandleFunc("POST /api/v1/sessions/{sessionId}/tools/permission", s.handleSetToolPermission)
 	s.mux.HandleFunc("GET /api/v1/sessions/{sessionId}/agents/{agentId}/transcript", s.handleAgentTranscript)
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleSettingsGet)
 	s.mux.HandleFunc("POST /api/v1/settings", s.handleSettingsPost)

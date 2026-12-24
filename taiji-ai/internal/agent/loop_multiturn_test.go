@@ -442,12 +442,17 @@ func TestDelegateCopiesTheChatAndKeepsOrDropsTheFollowUp(t *testing.T) {
 	sess.State.Settings.Model = "chat-model"
 	ctx := withSystemPrefix(session.WithActiveSession(context.Background(), sess), "parent system")
 	var notes []string
+	var parents []string
 	ctx = WithEventEmitter(ctx, func(ev events.Event) {
 		if ev.Type != events.TypeSubAgent {
 			return
 		}
 		status, _ := ev.Data["status"].(string)
+		parentID, _ := ev.Data["parent_id"].(string)
 		notes = append(notes, ev.Text+":"+status)
+		if parentID != "" {
+			parents = append(parents, ev.Text+"<-"+parentID)
+		}
 	})
 	rec := &recordingProvider{id: "chatprov"}
 	reg := tools.NewRegistry()
@@ -478,6 +483,12 @@ func TestDelegateCopiesTheChatAndKeepsOrDropsTheFollowUp(t *testing.T) {
 	kept, ok := sess.State.Settings.FindSubAgent("Taiji:1")
 	if !ok || !kept.Persistent || !messageText(kept.Messages, provider.RoleAssistant, "done") {
 		t.Fatalf("kept=%+v ok=%v", kept, ok)
+	}
+	if kept.ParentID != "Taiji" {
+		t.Fatalf("kept.ParentID=%q want Taiji", kept.ParentID)
+	}
+	if !strings.Contains(strings.Join(parents, ","), "Taiji:1<-Taiji") {
+		t.Fatalf("parents=%v missing Taiji:1<-Taiji", parents)
 	}
 
 	out, err = tool.Run(ctx, map[string]any{"prompt": "temp task", "agent": "laya"})

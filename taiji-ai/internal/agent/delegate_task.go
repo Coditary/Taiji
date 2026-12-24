@@ -115,6 +115,11 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		persona = "Taiji"
 	}
 
+	active := "Taiji"
+	if sess != nil {
+		active = sess.State.Settings.ActiveAgentID()
+	}
+
 	var history []provider.Message
 	var agent session.SubAgent
 	opened := false
@@ -127,22 +132,21 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 			return "", fmt.Errorf("sub-agent %s is not available", continueID)
 		}
 		agent = found
+		if agent.ParentID == "" {
+			agent.ParentID = active
+		}
 		history = append([]provider.Message(nil), found.Messages...)
 		persona = found.Persona
 	} else if sess != nil {
 		history = append([]provider.Message(nil), sess.State.Messages...)
-		agent = sess.State.Settings.OpenSubAgent(persona, persistent, history)
+		agent = sess.State.Settings.OpenSubAgentWithParent(persona, active, persistent, history)
 		opened = true
 		persona = agent.Persona
 	} else {
-		agent = session.SubAgent{ID: persona + ":1", Persona: persona, Persistent: persistent}
+		agent = session.SubAgent{ID: persona + ":1", Persona: persona, ParentID: active, Persistent: persistent}
 	}
 
 	goal := prompt
-	active := "Taiji"
-	if sess != nil {
-		active = sess.State.Settings.ActiveAgentID()
-	}
 	if continueID == "" && persona != active {
 		if extra := session.PersonaPrompt(t.cfg.WorkDir, persona); extra != "" {
 			goal = extra + "\n\n" + prompt
@@ -233,6 +237,7 @@ func emitSubAgent(ctx context.Context, agent session.SubAgent, status string) {
 		Data: map[string]any{
 			"id":         agent.ID,
 			"persona":    agent.Persona,
+			"parent_id":  agent.ParentID,
 			"status":     status,
 			"persistent": agent.Persistent || status == "idle",
 		},

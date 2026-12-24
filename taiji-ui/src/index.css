@@ -2506,29 +2506,217 @@ html[data-asst-msg-fill='false'] .asst-bubble {
   font-size: 0.72rem;
 }
 
+.ctx-subsections {
+  display: flex;
+  flex-direction: column;
+  padding-left: 0.75rem;
+}
+
+.ctx-section-nested {
+  border-bottom: none;
+  padding: 0.1rem 0;
+}
+
+.ctx-section-nested .ctx-section-head,
+.ctx-section-nested.ctx-section-empty {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  padding: 0.18rem 0.2rem;
+}
+
+.ctx-section-nested .ctx-section-body {
+  padding: 0.05rem 0.2rem 0.2rem 0.85rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  padding-right: 0.35rem;
+}
+
+.ctx-section-nested .ctx-section-body:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ctx-row.is-dim {
+  color: var(--secondary-text);
+}
+
+.ctx-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.ctx-tool-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-tool-count {
+  color: var(--secondary-text);
+  font-size: 0.68rem;
+}
+
+.ctx-section-nested.ctx-section-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ctx-cap-badge {
+  flex-shrink: 0;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--secondary-text);
+}
+
+.ctx-cap-badge.is-ok {
+  color: var(--status-ok);
+}
+
+.ctx-cap-badge.is-warn {
+  color: var(--status-warn, var(--accent));
+}
+
+.ctx-cap-badge.is-deny {
+  color: var(--danger);
+}
+
+.ctx-cap-btn {
+  background: transparent;
+  border: none;
+  padding: 0 0.15rem;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+
+.ctx-cap-btn:hover,
+.ctx-cap-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  border-radius: 2px;
+}
+
 .ctx-row.ctx-ok {
   color: var(--status-ok);
 }
 
 .ctx-agent-btn {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
   width: 100%;
   text-align: left;
   background: transparent;
   border: none;
-  color: var(--status-ok);
+  border-left: 2px solid transparent;
+  color: var(--text);
   cursor: pointer;
-  padding: 0.15rem 0;
+  padding: 0.16rem 0.25rem 0.16rem 0.35rem;
   font-size: 0.72rem;
 }
 
 .ctx-agent-btn.is-selected {
-  color: var(--accent);
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
 }
 
-.ctx-agent-btn.is-running {
+.ctx-agent-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.ctx-agent-tree {
+  color: var(--secondary-text);
+  flex-shrink: 0;
+}
+
+.ctx-agent-glyph {
+  margin-right: 0.3rem;
+  flex-shrink: 0;
+}
+
+.ctx-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-agent-status {
+  flex-shrink: 0;
+  font-size: 0.64rem;
+  letter-spacing: 0.03em;
+  color: var(--status-idle);
+}
+
+.ctx-agent-glyph.is-status-idle {
+  color: var(--status-ok);
+}
+
+.ctx-agent-status.is-status-idle {
+  color: var(--status-idle);
+}
+
+.ctx-agent-glyph.is-status-running,
+.ctx-agent-status.is-status-running {
   color: var(--git-branch);
+}
+
+.ctx-agent-btn.is-status-running .ctx-agent-glyph {
   animation: pulse 1.2s ease-in-out infinite;
+}
+
+.ctx-agent-glyph.is-status-waiting,
+.ctx-agent-status.is-status-waiting {
+  color: var(--status-warn, var(--accent));
+}
+
+.ctx-agent-glyph.is-status-done,
+.ctx-agent-status.is-status-done {
+  color: var(--status-ok);
+}
+
+.ctx-agent-glyph.is-status-error,
+.ctx-agent-status.is-status-error {
+  color: var(--danger);
+}
+
+.ctx-state-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.ctx-state-kv {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
+  column-gap: 0.7rem;
+  align-items: baseline;
+  font-size: 0.72rem;
+}
+
+.ctx-state-key {
+  color: var(--secondary-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-state-val {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ctx-todo-in_progress {

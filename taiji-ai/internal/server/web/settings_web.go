@@ -732,6 +732,61 @@ func (s *Server) handleContextPanel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
+type setToolPermissionRequest struct {
+	ProjectRoot string `json:"project_root"`
+	ToolName    string `json:"tool_name"`
+	Effect      string `json:"effect"`
+}
+
+func (s *Server) handleSetToolPermission(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	sessionID := r.PathValue("sessionId")
+	var req setToolPermissionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "invalid json body", Code: "bad_request"})
+		return
+	}
+	toolName := strings.TrimSpace(req.ToolName)
+	effect := strings.ToLower(strings.TrimSpace(req.Effect))
+	if toolName == "" || (effect != "allow" && effect != "ask" && effect != "deny") {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: "tool_name and effect (allow|ask|deny) are required", Code: "bad_request"})
+		return
+	}
+	diskRoot, _, err := s.resolveWorkspaceRoot(principalFromContext(r.Context()), req.ProjectRoot, false)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, APIError{Error: err.Error(), Code: "forbidden"})
+		return
+	}
+	sess, err := session.Load(diskRoot, sessionID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, APIError{Error: err.Error(), Code: "not_found"})
+		return
+	}
+	var cfg *taijicfg.Config
+	var toolReg *tools.Registry
+	if s.rt != nil {
+		cfg = s.rt.Config
+		toolReg = s.rt.Tools
+	}
+	if err := settings.SetToolPermission(cfg, toolReg, &sess.State.Settings, toolName, effect); err != nil {
+		writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "save_failed"})
+		return
+	}
+	if cfg != nil {
+		if err := cfg.Save(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "save_failed"})
+			return
+		}
+	}
+	if err := sess.Save(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, APIError{Error: err.Error(), Code: "save_failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, BuildContextPanelSnapshot(s.rt, diskRoot, sess))
+}
+
 func (s *Server) handleAgentTranscript(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return

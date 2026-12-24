@@ -1,11 +1,26 @@
 #include "sidebar_kv_row.hpp"
 
 #include "ui_layout.hpp"
+#include "ui_locale.hpp"
 #include "ui_theme.hpp"
 
 #include <tuinator/render/text.hpp>
 
+#include <algorithm>
 #include <variant>
+
+namespace {
+
+std::string trim_copy(const std::string& s) {
+    const std::size_t start = s.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) {
+        return {};
+    }
+    const std::size_t end = s.find_last_not_of(" \t\r\n");
+    return s.substr(start, end - start + 1);
+}
+
+} // namespace
 
 SidebarKvRow::SidebarKvRow(tuinator::Theme theme, std::string title)
     : theme_(std::move(theme)), title_(std::move(title)) {}
@@ -15,6 +30,24 @@ void SidebarKvRow::set_title(std::string title) {
         return;
     }
     title_ = std::move(title);
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void SidebarKvRow::set_scope_label(std::string label) {
+    if (scope_label_ == label) {
+        return;
+    }
+    scope_label_ = std::move(label);
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void SidebarKvRow::set_scoped_title_pattern(std::string pattern) {
+    if (scoped_title_pattern_ == pattern) {
+        return;
+    }
+    scoped_title_pattern_ = std::move(pattern);
     mark_dirty();
     mark_layout_dirty();
 }
@@ -56,44 +89,73 @@ bool SidebarKvRow::is_folded() const {
     return collapse_when_empty_ && detail_.empty();
 }
 
-int SidebarKvRow::entry_count() const {
+std::vector<std::pair<std::string, std::string>> SidebarKvRow::parsed_entries() const {
+    std::vector<std::pair<std::string, std::string>> out;
     if (detail_.empty()) {
-        return 0;
+        return out;
     }
-    int count = 0;
     std::size_t start = 0;
     while (start <= detail_.size()) {
         const std::size_t end = detail_.find('\n', start);
         const std::size_t line_end = end == std::string::npos ? detail_.size() : end;
         if (line_end > start) {
-            int pieces = 1;
-            for (std::size_t pos = start; (pos = detail_.find(" · ", pos)) != std::string::npos && pos < line_end;) {
-                ++pieces;
-                pos += 3;
+            const std::string line = detail_.substr(start, line_end - start);
+            std::size_t seg_start = 0;
+            while (seg_start <= line.size()) {
+                const std::size_t sep = line.find(" · ", seg_start);
+                const std::size_t seg_end = sep == std::string::npos ? line.size() : sep;
+                const std::string seg = trim_copy(line.substr(seg_start, seg_end - seg_start));
+                if (!seg.empty()) {
+                    const std::size_t colon = seg.find(':');
+                    if (colon != std::string::npos) {
+                        out.emplace_back(trim_copy(seg.substr(0, colon)), trim_copy(seg.substr(colon + 1)));
+                    } else {
+                        out.emplace_back(seg, std::string{});
+                    }
+                }
+                if (sep == std::string::npos) {
+                    break;
+                }
+                seg_start = sep + 3;
             }
-            count += pieces;
         }
         if (end == std::string::npos) {
             break;
         }
         start = end + 1;
     }
-    return count;
+    return out;
+}
+
+int SidebarKvRow::entry_count() const {
+    return static_cast<int>(parsed_entries().size());
+}
+
+std::string SidebarKvRow::heading() const {
+    const int count = entry_count();
+    if (count == 0 || scope_label_.empty()) {
+        return title_;
+    }
+    const std::string pattern = scoped_title_pattern_.empty() ? "STATE · {agent}" : scoped_title_pattern_;
+    const std::string scoped = ui_format(pattern, "agent", scope_label_);
+    if (is_folded()) {
+        return scoped;
+    }
+    return scoped + " (" + std::to_string(count) + ")";
 }
 
 tuinator::Size SidebarKvRow::preferred_size() const {
-    if (entry_count() == 0 || is_folded()) {
+    const auto entries = parsed_entries();
+    if (entries.empty() || is_folded()) {
         return {12, 1};
     }
-    int detail_lines = 0;
-    if (detail_.empty()) {
-        detail_lines = 1;
-    } else {
-        detail_lines = 1;
-        for (char ch : detail_) {
-            if (ch == '\n') {
-                ++detail_lines;
-            }
+    if (!scope_label_.empty()) {
+        return {12, 1 + static_cast<int>(entries.size())};
+    }
+    int detail_lines = 1;
+    for (char ch : detail_) {
+        if (ch == '\n') {
+            ++detail_lines;
         }
     }
     return {12, 1 + detail_lines};
@@ -121,7 +183,8 @@ void SidebarKvRow::paint(tuinator::PaintContext& ctx) const {
     label.foreground_rgb = ui_text();
     label = ui_resolve_sidebar_text(ctx, *this, label);
 
-    if (entry_count() == 0) {
+    const auto entries = parsed_entries();
+    if (entries.empty()) {
         ctx.canvas.draw_text({pad, 0}, title_, title_style);
         if (bounds_.height > 1) {
             tuinator::Style fill = ui_sidebar_panel_style();
@@ -132,14 +195,53 @@ void SidebarKvRow::paint(tuinator::PaintContext& ctx) const {
     const char* chevron = is_folded() ? "▸" : "▾";
     ctx.canvas.draw_text({pad, 0}, chevron, muted);
     const int title_x = pad + tuinator::text_display_width(chevron) + 1;
-    ctx.canvas.draw_text({title_x, 0}, title_, title_style);
+    const std::string count_str = std::to_string(entries.size());
+    const int right_reserve = is_folded() ? (tuinator::text_display_width(count_str) + 1) : 0;
+    const int title_max = std::max(0, bounds_.width - title_x - pad - right_reserve);
+    const std::string shown = heading();
+    const std::size_t title_bytes = tuinator::text_byte_length_for_width(shown, title_max);
+    if (title_bytes > 0) {
+        ctx.canvas.draw_text({title_x, 0}, shown.substr(0, title_bytes), title_style);
+    }
     if (is_folded()) {
-        const std::string count = std::to_string(entry_count());
-        const int count_w = tuinator::text_display_width(count);
-        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count, muted);
+        const int count_w = tuinator::text_display_width(count_str);
+        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count_str, muted);
         if (bounds_.height > 1) {
             tuinator::Style fill = ui_sidebar_panel_style();
             ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', fill);
+        }
+        return;
+    }
+
+    if (!scope_label_.empty()) {
+        int max_key_w = 0;
+        int max_val_w = 0;
+        for (const auto& kv : entries) {
+            max_key_w = std::max(max_key_w, tuinator::text_display_width(kv.first));
+            max_val_w = std::max(max_val_w, tuinator::text_display_width(kv.second));
+        }
+        const int inner_w = std::max(0, bounds_.width - pad * 2);
+        const int key_col_w = std::min(max_key_w, std::max(4, inner_w / 2));
+        const int val_gap = (key_col_w + max_val_w + 2 <= inner_w) ? 2 : 1;
+        const int val_x = pad + key_col_w + val_gap;
+        const int val_max = std::max(0, bounds_.width - pad - val_x);
+
+        int y = 1;
+        for (const auto& kv : entries) {
+            if (y >= bounds_.height) {
+                break;
+            }
+            const std::size_t key_bytes = tuinator::text_byte_length_for_width(kv.first, key_col_w);
+            if (key_bytes > 0) {
+                ctx.canvas.draw_text({pad, y}, kv.first.substr(0, key_bytes), muted);
+            }
+            if (!kv.second.empty() && val_max > 0) {
+                const std::size_t val_bytes = tuinator::text_byte_length_for_width(kv.second, val_max);
+                if (val_bytes > 0) {
+                    ctx.canvas.draw_text({val_x, y}, kv.second.substr(0, val_bytes), label);
+                }
+            }
+            ++y;
         }
         return;
     }

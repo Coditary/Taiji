@@ -88,6 +88,8 @@ import (
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/server/web"
 	"github.com/coditary/taiji/internal/session"
+	"github.com/coditary/taiji/internal/settings"
+	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/skills"
 	"github.com/coditary/taiji/internal/stt"
 	"github.com/coditary/taiji/internal/tools/builtin"
@@ -2353,6 +2355,42 @@ func taiji_settings_apply(handle C.uint64_t, jsonPayload *C.char) C.int {
 	}
 	if err := applySettingsPayload(h, payload); err != nil {
 		return 0
+	}
+	return 1
+}
+
+//export taiji_set_tool_permission
+func taiji_set_tool_permission(handle C.uint64_t, toolName *C.char, effect *C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.cfg == nil {
+		return 0
+	}
+	name := strings.TrimSpace(C.GoString(toolName))
+	eff := strings.ToLower(strings.TrimSpace(C.GoString(effect)))
+	if name == "" || (eff != "allow" && eff != "ask" && eff != "deny") {
+		return 0
+	}
+	h.rtMu.RLock()
+	rt := h.rt
+	h.rtMu.RUnlock()
+	var reg *tools.Registry
+	if rt != nil {
+		reg = rt.Tools
+	}
+	var st *session.Settings
+	if h.session != nil {
+		st = &h.session.State.Settings
+	}
+	if err := settings.SetToolPermission(h.cfg, reg, st, name, eff); err != nil {
+		return 0
+	}
+	if err := h.cfg.Save(); err != nil {
+		return 0
+	}
+	if h.session != nil {
+		_ = h.session.Save()
 	}
 	return 1
 }

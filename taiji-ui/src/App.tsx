@@ -35,6 +35,11 @@ import { ChatInspectorDrawer } from './components/ChatInspectorDrawer';
 import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { AgentTranscriptModal } from './components/AgentTranscriptModal';
 import { buildModelPickerItems, findCurrentModelIndex } from './lib/modelPicker';
+import {
+  applyAgentEventToStatuses,
+  createEmptyAgentLiveState,
+  type AgentLiveState,
+} from './lib/agentTree';
 import type { ContextPanelSnapshot } from './types/protocol';
 import { headerCrumbLabel, sessionDisplayName } from './lib/sessionName';
 import { applyWebAppearance, DEFAULT_APPEARANCE, type AppearancePrefs } from './lib/appearance';
@@ -109,6 +114,12 @@ export function App() {
   const [modelPickerActiveIndex, setModelPickerActiveIndex] = useState(0);
   const [contextPanel, setContextPanel] = useState<ContextPanelSnapshot | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [liveAgentState, setLiveAgentState] = useState<AgentLiveState>(() => createEmptyAgentLiveState());
+  const primaryAgentIdRef = useRef('');
+  useEffect(() => {
+    const firstRoot = contextPanel?.agents?.find((ag) => !ag.parent_id)?.id ?? contextPanel?.agents?.[0]?.id ?? '';
+    if (firstRoot) primaryAgentIdRef.current = firstRoot;
+  }, [contextPanel?.agents]);
   const [transcriptAgent, setTranscriptAgent] = useState<string | null>(null);
   const [transcriptText, setTranscriptText] = useState('');
   const [transcriptLoading, setTranscriptLoading] = useState(false);
@@ -320,6 +331,16 @@ export function App() {
         }
         case 'turn_start': {
           setRunning(true);
+          const primaryId = primaryAgentIdRef.current;
+          if (primaryId) {
+            setLiveAgentState((prev) => ({
+              ...prev,
+              statuses: {
+                ...prev.statuses,
+                [primaryId]: { kind: 'running', label: 'THINKING' },
+              },
+            }));
+          }
           setInFlight({
             run_id: msg.payload.run_id,
             goal: msg.payload.goal,
@@ -364,6 +385,9 @@ export function App() {
         }
         case 'event': {
           const ev = msg.payload;
+          setLiveAgentState((prev) =>
+            applyAgentEventToStatuses(prev, primaryAgentIdRef.current, ev),
+          );
           setInFlight((prev) =>
             prev
               ? { ...prev, events: [...(prev.events ?? []), ev] }
@@ -379,6 +403,16 @@ export function App() {
         }
         case 'question_asked': {
           const req = msg.payload;
+          const primaryId = primaryAgentIdRef.current;
+          if (primaryId) {
+            setLiveAgentState((prev) => ({
+              ...prev,
+              statuses: {
+                ...prev.statuses,
+                [primaryId]: { kind: 'waiting', label: 'WAITING' },
+              },
+            }));
+          }
           setPendingQuestions((prev) =>
             prev.some((q) => q.id === req.id) ? prev : [...prev, req],
           );
@@ -386,12 +420,39 @@ export function App() {
         }
         case 'question_resolved': {
           const id = msg.payload.request_id;
+          const primaryId = primaryAgentIdRef.current;
+          if (primaryId) {
+            setLiveAgentState((prev) => ({
+              ...prev,
+              statuses: {
+                ...prev.statuses,
+                [primaryId]: { kind: 'running', label: 'THINKING' },
+              },
+            }));
+          }
           setPendingQuestions((prev) => prev.filter((q) => q.id !== id));
           break;
         }
         case 'turn_done': {
           const done = msg.payload;
           setRunning(false);
+          const primaryId = primaryAgentIdRef.current;
+          if (primaryId) {
+            setLiveAgentState((prev) => {
+              const nextChildren = { ...prev.activeChildren };
+              delete nextChildren[primaryId];
+              return {
+                ...prev,
+                activeChildren: nextChildren,
+                statuses: {
+                  ...prev.statuses,
+                  [primaryId]: done.ok
+                    ? { kind: 'done', label: 'DONE' }
+                    : { kind: 'error', label: 'ERROR' },
+                },
+              };
+            });
+          }
           setInFlight((prev) => {
             const committed: ChatTurn = {
               user: prev?.goal ?? '',
@@ -641,6 +702,7 @@ export function App() {
     setRunning(false);
     setPendingQuestions([]);
     setContextPanel(null);
+    setLiveAgentState(createEmptyAgentLiveState());
     setSettingsOpen(false);
     setError(null);
     setAuthLoading(true);
@@ -815,6 +877,7 @@ export function App() {
       setActiveSession(sessionId);
       setSessionName(sessionDisplayName(sidebar, projectRoot, sessionId));
       setInFlight(null);
+      setLiveAgentState(createEmptyAgentLiveState());
       ensureWsClient().connect(projectRoot, sessionId);
       void refreshContext(projectRoot, sessionId);
       void refreshAppearance(projectRoot, sessionId);
@@ -1625,12 +1688,23 @@ export function App() {
         snapshot={contextPanel}
         connection={connection}
         selectedAgentId={selectedAgentId}
+        liveAgents={liveAgentState}
         open={contextDrawerOpen}
         onClose={() => setContextDrawerOpen(false)}
         onSelectAgent={setSelectedAgentId}
         onAgentDoubleClick={(id) => {
           if (isAdmin) void openAgentTranscript(id);
         }}
+        onCycleToolPermission={
+          isAdmin && activeProject && activeSession
+            ? (toolName, nextEffect) => {
+                void api
+                  .setToolPermission(activeProject, activeSession, toolName, nextEffect)
+                  .then((snap) => setContextPanel(snap))
+                  .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+              }
+            : undefined
+        }
         version={health?.version}
         uiBuild={health?.ui_build}
       />

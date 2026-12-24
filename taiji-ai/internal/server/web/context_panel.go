@@ -4,12 +4,14 @@ import (
 	"sort"
 	"strings"
 
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/events"
 	"github.com/coditary/taiji/internal/modelref"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/skills"
+	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/tools/builtin"
 )
 
@@ -23,6 +25,7 @@ type NamedItem struct {
 type AgentEntry struct {
 	ID         string `json:"id"`
 	Persona    string `json:"persona,omitempty"`
+	ParentID   string `json:"parent_id,omitempty"`
 	Persistent bool   `json:"persistent,omitempty"`
 	Status     string `json:"status,omitempty"`
 }
@@ -31,6 +34,22 @@ type AgentEntry struct {
 type MCPServerEntry struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
+}
+
+// ToolCallEntry summarizes how often a tool was called in the current session.
+type ToolCallEntry struct {
+	Name       string `json:"name"`
+	Count      int    `json:"count"`
+	Permission string `json:"permission,omitempty"`
+}
+
+// CapabilitiesMeta summarizes right-sidebar capability counts and policy badges.
+type CapabilitiesMeta struct {
+	ToolsPolicy     string `json:"tools_policy,omitempty"`
+	MCPPolicy       string `json:"mcp_policy,omitempty"`
+	MCPToolCount    int    `json:"mcp_tool_count,omitempty"`
+	SkillsPolicy    string `json:"skills_policy,omitempty"`
+	DecisionsPolicy string `json:"decisions_policy,omitempty"`
 }
 
 // ContextPanelSnapshot is the right-sidebar aggregate payload.
@@ -50,10 +69,13 @@ type ContextPanelSnapshot struct {
 	AvailableSkills  []NamedItem         `json:"available_skills"`
 	Decisions        []NamedItem         `json:"decisions"`
 	LSP              []NamedItem         `json:"lsp"`
-	Agents           []AgentEntry        `json:"agents"`
-	AgentStates      map[string]string   `json:"agent_states"`
-	MCPServers       []MCPServerEntry    `json:"mcp_servers"`
-	Todos            []builtin.TodoItem  `json:"todos"`
+	Agents            []AgentEntry                 `json:"agents"`
+	AgentStates       map[string]string            `json:"agent_states"`
+	AgentStateEntries map[string]map[string]string `json:"agent_state_entries"`
+	MCPServers        []MCPServerEntry             `json:"mcp_servers"`
+	ToolCalls         []ToolCallEntry              `json:"tool_calls"`
+	Capabilities      CapabilitiesMeta             `json:"capabilities"`
+	Todos             []builtin.TodoItem           `json:"todos"`
 	HUDLine          string              `json:"hud_line"`
 	Graph            *session.GraphView  `json:"graph,omitempty"`
 }
@@ -64,10 +86,13 @@ func emptyContextPanel() ContextPanelSnapshot {
 		AvailableSkills: []NamedItem{},
 		Decisions:       []NamedItem{},
 		LSP:             []NamedItem{},
-		Agents:          []AgentEntry{},
-		AgentStates:     map[string]string{},
-		MCPServers:      []MCPServerEntry{},
-		Todos:           []builtin.TodoItem{},
+		Agents:            []AgentEntry{},
+		AgentStates:       map[string]string{},
+		AgentStateEntries: map[string]map[string]string{},
+		MCPServers:        []MCPServerEntry{},
+		ToolCalls:         []ToolCallEntry{},
+		Capabilities:      CapabilitiesMeta{ToolsPolicy: "ASK", MCPPolicy: "ASK", SkillsPolicy: "AUTO", DecisionsPolicy: "ASK"},
+		Todos:             []builtin.TodoItem{},
 	}
 }
 
@@ -163,6 +188,22 @@ func BuildContextPanelSnapshot(rt *runtime.Runtime, projectRoot string, sess *se
 		out.MCPServers = []MCPServerEntry{}
 	}
 
+	mcpToolCount := 0
+	if rt != nil && rt.Tools != nil {
+		for _, tool := range rt.Tools.List() {
+			if _, _, ok := tools.SplitNamespaced(tool.Name()); ok || strings.HasPrefix(tool.Name(), "mcp__") {
+				mcpToolCount++
+			}
+		}
+	}
+	out.ToolCalls = summarizeToolCalls(evts, rt.Tools, cfg, sess.State.Settings)
+	out.Capabilities = CapabilitiesMeta{
+		ToolsPolicy:     resolveDefaultToolPolicy(cfg),
+		MCPPolicy:       "ASK",
+		MCPToolCount:    mcpToolCount,
+		SkillsPolicy:    "AUTO",
+		DecisionsPolicy: "ASK",
+	}
 	out.Todos = builtin.ListTodos(sess.State.ID)
 	out.HUDLine = builtin.FormatSessionHUDLine(builtin.GetSessionHUD(sess.State.ID))
 
@@ -170,6 +211,7 @@ func BuildContextPanelSnapshot(rt *runtime.Runtime, projectRoot string, sess *se
 	st.EnsureAgents()
 	out.Agents = collectAgentEntries(st)
 	out.AgentStates = buildAgentStatesMap(st)
+	out.AgentStateEntries = buildAgentStateEntriesMap(st)
 
 	gv := sess.BuildGraphView(projectRoot)
 	if gv.Active {
@@ -232,6 +274,130 @@ func BuildChatOnlyContextPanelSnapshot(rt *runtime.Runtime, sess *session.Sessio
 	return out
 }
 
+func resolveDefaultToolPolicy(cfg *taijicfg.Config) string {
+	if cfg == nil {
+		return "ASK"
+	}
+	policy := "ASK"
+	for _, rule := range cfg.Permissions {
+		if strings.TrimSpace(rule.Action) == "*" {
+			switch strings.ToLower(strings.TrimSpace(rule.Effect)) {
+			case "allow":
+				policy = "ALW"
+			case "deny":
+				policy = "DNY"
+			default:
+				policy = "ASK"
+			}
+		}
+	}
+	return policy
+}
+
+func resolveToolPermissionBadge(cfg *taijicfg.Config, st session.Settings, toolName string) string {
+	name := strings.TrimSpace(toolName)
+	for _, deny := range st.BuiltinToolsDeny {
+		if strings.TrimSpace(deny) == name {
+			return "DNY"
+		}
+	}
+	matched := ""
+	if cfg != nil {
+		for _, rule := range cfg.Permissions {
+			action := strings.TrimSpace(rule.Action)
+			if action == "*" || action == name {
+				eff := strings.ToLower(strings.TrimSpace(rule.Effect))
+				switch eff {
+				case "allow":
+					if strings.TrimSpace(rule.Resource) == "*" {
+						matched = "ALW*"
+					} else {
+						matched = "ALW"
+					}
+				case "deny":
+					matched = "DNY"
+				case "ask":
+					matched = "ASK"
+				}
+			}
+		}
+	}
+	if matched != "" {
+		return matched
+	}
+	for _, allow := range st.BuiltinToolsAllow {
+		if strings.TrimSpace(allow) == name {
+			return "ALW"
+		}
+	}
+	switch name {
+	case "read_file", "list_dir", "grep", "glob_search", "workspace_find", "file_outline", "git_inspect", "rag_search", "read_lints":
+		return "ALW"
+	case "delete_file":
+		return "DNY"
+	default:
+		return "ASK"
+	}
+}
+
+func summarizeToolCalls(evts []events.Event, reg *tools.Registry, cfg *taijicfg.Config, st session.Settings) []ToolCallEntry {
+	available := tools.ListBuiltinToolNames(reg)
+	availableSet := make(map[string]struct{}, len(available))
+	for _, name := range available {
+		availableSet[name] = struct{}{}
+	}
+	counts := map[string]int{}
+	for _, ev := range evts {
+		if ev.Type != events.TypeToolCall {
+			continue
+		}
+		name := strings.TrimSpace(ev.ToolName)
+		if name == "" || name == "turn_route" {
+			continue
+		}
+		if len(availableSet) > 0 {
+			if _, ok := availableSet[name]; !ok {
+				continue
+			}
+		}
+		counts[name]++
+	}
+	if len(available) == 0 && len(counts) == 0 {
+		return []ToolCallEntry{}
+	}
+	seen := map[string]struct{}{}
+	var out []ToolCallEntry
+	add := func(name string) {
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		out = append(out, ToolCallEntry{
+			Name:       name,
+			Count:      counts[name],
+			Permission: resolveToolPermissionBadge(cfg, st, name),
+		})
+	}
+	for _, name := range available {
+		add(name)
+	}
+	if len(available) == 0 {
+		for name := range counts {
+			add(name)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Count > 0) != (out[j].Count > 0) {
+			return out[i].Count > 0
+		}
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
 func namedFromDecision(p decisions.Profile) NamedItem {
 	return NamedItem{Name: p.Name, Description: p.Description}
 }
@@ -239,7 +405,7 @@ func namedFromDecision(p decisions.Profile) NamedItem {
 func collectAgentEntries(st session.Settings) []AgentEntry {
 	seen := map[string]struct{}{}
 	var out []AgentEntry
-	add := func(id, persona string, persistent bool) {
+	add := func(id, persona, parentID string, persistent bool, status string) {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return
@@ -248,14 +414,28 @@ func collectAgentEntries(st session.Settings) []AgentEntry {
 			return
 		}
 		seen[id] = struct{}{}
-		out = append(out, AgentEntry{ID: id, Persona: persona, Persistent: persistent})
+		status = strings.TrimSpace(status)
+		if status == "" {
+			status = "idle"
+		}
+		out = append(out, AgentEntry{
+			ID:         id,
+			Persona:    persona,
+			ParentID:   strings.TrimSpace(parentID),
+			Persistent: persistent,
+			Status:     status,
+		})
 	}
-	add(st.ActiveAgentID(), "", false)
+	add(st.ActiveAgentID(), "", "", false, "idle")
 	for _, actor := range st.CouncilActors {
-		add(actor, actor, false)
+		add(actor, actor, "", false, "idle")
 	}
 	for _, sa := range st.SubAgents {
-		add(sa.ID, sa.Persona, sa.Persistent)
+		stLabel := strings.TrimSpace(sa.Status)
+		if stLabel == "" {
+			stLabel = "done"
+		}
+		add(sa.ID, sa.Persona, sa.ParentID, sa.Persistent, stLabel)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	if out == nil {
@@ -275,6 +455,25 @@ func buildAgentStatesMap(st session.Settings) map[string]string {
 	}
 	if out == nil {
 		return map[string]string{}
+	}
+	return out
+}
+
+func buildAgentStateEntriesMap(st session.Settings) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, ag := range collectAgentEntries(st) {
+		state := st.AgentStates[ag.ID]
+		if len(state) == 0 && ag.ID == st.ActiveAgentID() {
+			state = st.ActorState
+		}
+		if len(state) == 0 {
+			continue
+		}
+		copied := make(map[string]string, len(state))
+		for k, v := range state {
+			copied[k] = v
+		}
+		out[ag.ID] = copied
 	}
 	return out
 }

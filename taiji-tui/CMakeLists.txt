@@ -249,6 +249,7 @@ set(TAIJI_TUI_SOURCES
     src/context_panel.cpp
     src/graph_panel.cpp
     src/sidebar_kv_row.cpp
+    src/sidebar_capabilities_section.cpp
     src/sidebar_section_list.cpp
     src/sidebar_section_column.cpp
     src/mcp_server_list.cpp

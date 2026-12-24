@@ -73,6 +73,32 @@ void McpServerList::set_status_line(std::string text) {
     mark_layout_dirty();
 }
 
+void McpServerList::set_header_badge(std::string badge, std::string kind) {
+    if (header_badge_ == badge && header_badge_kind_ == kind) {
+        return;
+    }
+    header_badge_ = std::move(badge);
+    header_badge_kind_ = std::move(kind);
+    mark_dirty();
+}
+
+void McpServerList::set_default_collapsed(bool collapsed) {
+    if (collapsed_ == collapsed) {
+        return;
+    }
+    collapsed_ = collapsed;
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void McpServerList::set_tool_count(int count) {
+    if (tool_count_ == count) {
+        return;
+    }
+    tool_count_ = count;
+    mark_dirty();
+}
+
 tuinator::Size McpServerList::preferred_size() const {
     if (servers_.empty() || collapsed_) {
         return {12, 1};
@@ -114,11 +140,29 @@ void McpServerList::paint(tuinator::PaintContext& ctx) const {
     if (title.empty()) {
         title = "MCP";
     }
-    if (!collapsed_ && !servers_.empty()) {
-        const std::string pattern = ui_shell("sidebar.mcp_title_count");
-        title = ui_format(pattern.empty() ? "MCP ({count})" : pattern, "count", std::to_string(servers_.size()));
+    if (!servers_.empty()) {
+        if (tool_count_ > 0) {
+            title += " (" + std::to_string(servers_.size()) + " · " + std::to_string(tool_count_) + ")";
+        } else {
+            title += " (" + std::to_string(servers_.size()) + ")";
+        }
     }
     ctx.canvas.fill_rect({0, 0, bounds_.width, 1}, ' ', mcp_row_fill_style());
+    const int right_edge = bounds_.width - pad;
+    int badge_reserve = 0;
+    if (!header_badge_.empty()) {
+        const int bw = tuinator::text_display_width(header_badge_);
+        const int bx = std::max(pad, right_edge - bw);
+        tuinator::Style bstyle;
+        bstyle.foreground_rgb = header_badge_kind_ == "ok"     ? ui_status_ok()
+                                : header_badge_kind_ == "deny" ? ui_danger()
+                                : header_badge_kind_ == "warn" ? ui_status_warn()
+                                                               : ui_secondary_text();
+        bstyle.background_rgb = ui_sidebar_bg();
+        bstyle = ui_resolve_panel_text(bstyle, ui_sidebar_bg());
+        ctx.canvas.draw_text({bx, 0}, header_badge_, bstyle);
+        badge_reserve = bw + 1;
+    }
     if (servers_.empty()) {
         ctx.canvas.draw_text({pad, 0}, title, heading);
         if (bounds_.height > 1) {
@@ -129,11 +173,17 @@ void McpServerList::paint(tuinator::PaintContext& ctx) const {
     const char* chevron = collapsed_ ? "▸" : "▾";
     ctx.canvas.draw_text({pad, 0}, chevron, muted);
     const int title_x = pad + tuinator::text_display_width(chevron) + 1;
-    ctx.canvas.draw_text({title_x, 0}, title, heading);
+    const int title_max = std::max(0, right_edge - title_x - badge_reserve);
+    const std::size_t tbytes = tuinator::text_byte_length_for_width(title, title_max);
+    if (tbytes > 0) {
+        ctx.canvas.draw_text({title_x, 0}, title.substr(0, tbytes), heading);
+    }
     if (collapsed_) {
-        const std::string count = std::to_string(servers_.size());
-        const int count_w = tuinator::text_display_width(count);
-        ctx.canvas.draw_text({std::max(title_x, bounds_.width - pad - count_w), 0}, count, muted);
+        if (badge_reserve == 0) {
+            const std::string count = std::to_string(servers_.size());
+            const int count_w = tuinator::text_display_width(count);
+            ctx.canvas.draw_text({std::max(title_x, right_edge - count_w), 0}, count, muted);
+        }
         if (bounds_.height > 1) {
             ctx.canvas.fill_rect({0, 1, bounds_.width, bounds_.height - 1}, ' ', mcp_row_fill_style());
         }
@@ -197,15 +247,16 @@ bool McpServerList::handle_event(const tuinator::Event& event) {
         return bounds_.contains(mouse->position);
     }
 
-    if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release && local.y == 0 &&
-        !servers_.empty()) {
+    const bool activation =
+        mouse->action == tuinator::MouseAction::Release || mouse->action == tuinator::MouseAction::Click;
+    if (mouse->button == tuinator::MouseButton::Left && activation && local.y == 0 && !servers_.empty()) {
         collapsed_ = !collapsed_;
         mark_dirty();
         mark_layout_dirty();
         return true;
     }
 
-    if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release && row >= 0) {
+    if (mouse->button == tuinator::MouseButton::Left && activation && row >= 0) {
         if (selected_row_ != row) {
             selected_row_ = row;
             mark_dirty();

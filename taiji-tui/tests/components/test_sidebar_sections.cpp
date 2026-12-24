@@ -5,6 +5,7 @@
 #include <tuinator/testing/widget_query.hpp>
 
 #include "chat_app.hpp"
+#include "mcp_server_list.hpp"
 #include "sidebar_divider.hpp"
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_column.hpp"
@@ -253,15 +254,31 @@ TAIJI_TUI_TEST(sidebar_splits_skills_decisions_lsp_and_agents_into_sections) {
     SidebarSectionList* skills = section(app, taiji::ui::test_id::kSidebarSkills);
     SidebarSectionList* decisions = section(app, taiji::ui::test_id::kSidebarDecisions);
     SidebarSectionList* lsp = section(app, taiji::ui::test_id::kSidebarLsp);
+    SidebarSectionList* tools = section(app, taiji::ui::test_id::kSidebarTools);
     SidebarSectionList* agents = section(app, taiji::ui::test_id::kSidebarAgents);
+    tuinator::Widget* caps = tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarCapabilities);
+    tuinator::Widget* mcp = tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarMcp);
+    TAIJI_TUI_CHECK(caps != nullptr);
+    TAIJI_TUI_CHECK(tools != nullptr);
+    TAIJI_TUI_CHECK(mcp != nullptr);
     TAIJI_TUI_CHECK(skills != nullptr);
     TAIJI_TUI_CHECK(decisions != nullptr);
     TAIJI_TUI_CHECK(lsp != nullptr);
     TAIJI_TUI_CHECK(agents != nullptr);
+    if (!caps || !tools || !mcp || !skills || !decisions || !lsp || !agents) {
+        return;
+    }
 
-    TAIJI_TUI_CHECK(skills->heading() == "SKILLS");
+    TAIJI_TUI_CHECK(tools->heading().rfind("Tools (", 0) == 0);
+    TAIJI_TUI_CHECK(tools->items().size() > 10);
+    TAIJI_TUI_CHECK(skills->heading().rfind("Skills", 0) == 0);
+    for (const std::string& sk : skills->items()) {
+        TAIJI_TUI_CHECK(sk.find("Verfügbare Skills") == std::string::npos);
+        TAIJI_TUI_CHECK(sk.find("Keine ") == std::string::npos);
+        TAIJI_TUI_CHECK(sk.find("Skills werden") == std::string::npos);
+    }
     TAIJI_TUI_CHECK(skills->empty_text() == "none");
-    TAIJI_TUI_CHECK(decisions->heading() == "DECISIONS");
+    TAIJI_TUI_CHECK(decisions->heading() == "Decisions");
     TAIJI_TUI_CHECK(decisions->empty_text() == "none");
     TAIJI_TUI_CHECK(lsp->heading() == "LSP");
     TAIJI_TUI_CHECK(lsp->empty_text() == "inactive");
@@ -271,13 +288,158 @@ TAIJI_TUI_TEST(sidebar_splits_skills_decisions_lsp_and_agents_into_sections) {
 
     tuinator::Widget* root = app.root();
     TAIJI_TUI_CHECK(root != nullptr);
-    TAIJI_TUI_CHECK(divider_between(*root, *skills, *decisions));
-    TAIJI_TUI_CHECK(divider_between(*root, *decisions, *lsp));
-    TAIJI_TUI_CHECK(divider_between(*root, *lsp, *agents));
+    TAIJI_TUI_CHECK(divider_between(*root, *caps, *agents));
     tuinator::Widget* actor_state =
         tuinator::testing::find_by_selector(*root, taiji::ui::test_id::kSidebarActorState);
     TAIJI_TUI_CHECK(actor_state != nullptr);
+    if (!actor_state) {
+        return;
+    }
     TAIJI_TUI_CHECK(divider_between(*root, *agents, *actor_state));
+
+    // CAPABILITIES starts collapsed; clicking its heading reveals Tools, MCP, LSP, Skills, Decisions with policy badges.
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    TAIJI_TUI_CHECK(memory.snapshot().find("CAPABILITIES") != std::string::npos);
+    TAIJI_TUI_CHECK(memory.snapshot().find("Decisions") == std::string::npos);
+    tuinator::MouseEvent press;
+    press.position = {caps->bounds().x + 2, caps->bounds().y};
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.left_pressed = true;
+    app.dispatch_event(press);
+    tuinator::MouseEvent release = press;
+    release.action = tuinator::MouseAction::Release;
+    release.left_pressed = false;
+    app.dispatch_event(release);
+    app.present();
+    const std::string expanded = memory.snapshot();
+    TAIJI_TUI_CHECK(expanded.find("Tools") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("MCP") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("LSP") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("Skills") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("Decisions") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("●") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("◐") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("ASK") == std::string::npos);
+    TAIJI_TUI_CHECK(expanded.find("AUTO") == std::string::npos);
+
+    // MCP, Decisions, Skills, and LSP expand when clicked (even when Click arrives instead of Release).
+    if (auto* mcp_widget = dynamic_cast<McpServerList*>(mcp)) {
+        mcp_widget->set_servers({"fs", "git"});
+        app.present();
+        const bool was_collapsed = mcp_widget->collapsed();
+        tuinator::MouseEvent click;
+        click.position = {mcp_widget->bounds().x + 2, mcp_widget->bounds().y};
+        click.button = tuinator::MouseButton::Left;
+        click.action = tuinator::MouseAction::Click;
+        app.dispatch_event(click);
+        app.present();
+        TAIJI_TUI_CHECK(mcp_widget->collapsed() != was_collapsed);
+    }
+
+    // Expanding a large Tools list stays capped and scrolls with the mouse wheel.
+    std::vector<std::string> many_tools;
+    for (int i = 0; i < 40; ++i) {
+        many_tools.push_back("tool_" + std::to_string(i));
+    }
+    tools->set_items(many_tools);
+    tools->set_max_visible_rows(8);
+    tools->set_default_collapsed(false);
+    TAIJI_TUI_CHECK(tools->preferred_size().height == 9);
+    app.present();
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_0") != std::string::npos);
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_39") == std::string::npos);
+
+    tuinator::MouseEvent wheel;
+    wheel.position = {tools->bounds().x + 2, tools->bounds().y + 2};
+    wheel.action = tuinator::MouseAction::WheelDown;
+    for (int i = 0; i < 20; ++i) {
+        app.dispatch_event(wheel);
+    }
+    app.present();
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_0") == std::string::npos);
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_39") != std::string::npos);
+
+    // Keyboard navigation works without a mouse wheel (Home, Down, j, PageDown, End, Up).
+    app.focus_widget(tools);
+    tuinator::KeyPress home_key;
+    home_key.key = tuinator::Key::Home;
+    app.dispatch_event(home_key);
+    app.present();
+    TAIJI_TUI_CHECK(tools->selected_index() == 0);
+    TAIJI_TUI_CHECK(tools->scroll_offset() == 0);
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_0") != std::string::npos);
+
+    tuinator::KeyPress down_key;
+    down_key.key = tuinator::Key::Down;
+    for (int i = 0; i < 10; ++i) {
+        app.dispatch_event(down_key);
+    }
+    app.present();
+    TAIJI_TUI_CHECK(tools->selected_index() == 10);
+    TAIJI_TUI_CHECK(tools->scroll_offset() > 0);
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_10") != std::string::npos);
+
+    tuinator::KeyPress j_key;
+    j_key.character = 'j';
+    j_key.text = "j";
+    app.dispatch_event(j_key);
+    TAIJI_TUI_CHECK(tools->selected_index() == 11);
+
+    tuinator::KeyPress end_key;
+    end_key.key = tuinator::Key::End;
+    app.dispatch_event(end_key);
+    app.present();
+    TAIJI_TUI_CHECK(tools->selected_index() == 39);
+    TAIJI_TUI_CHECK(memory.snapshot().find("tool_39") != std::string::npos);
+
+    tuinator::KeyPress up_key;
+    up_key.key = tuinator::Key::Up;
+    app.dispatch_event(up_key);
+    TAIJI_TUI_CHECK(tools->selected_index() == 38);
+
+    // Enter, Shift+Enter, Right/Left, and h/l cycle item permissions via callback.
+    int cycle_calls = 0;
+    int last_delta = 0;
+    int last_idx = -1;
+    tools->set_on_item_cycle([&](int idx, int delta) {
+        ++cycle_calls;
+        last_idx = idx;
+        last_delta = delta;
+    });
+
+    tuinator::KeyPress enter_key;
+    enter_key.key = tuinator::Key::Enter;
+    app.dispatch_event(enter_key);
+    TAIJI_TUI_CHECK(cycle_calls == 1 && last_idx == 38 && last_delta == 1);
+
+    tuinator::KeyPress shift_enter;
+    shift_enter.key = tuinator::Key::Enter;
+    shift_enter.shift = true;
+    app.dispatch_event(shift_enter);
+    TAIJI_TUI_CHECK(cycle_calls == 2 && last_idx == 38 && last_delta == -1);
+
+    tuinator::KeyPress right_key;
+    right_key.key = tuinator::Key::Right;
+    app.dispatch_event(right_key);
+    TAIJI_TUI_CHECK(cycle_calls == 3 && last_delta == 1);
+
+    tuinator::KeyPress left_key;
+    left_key.key = tuinator::Key::Left;
+    app.dispatch_event(left_key);
+    TAIJI_TUI_CHECK(cycle_calls == 4 && last_delta == -1);
+
+    tuinator::KeyPress l_key;
+    l_key.character = 'l';
+    l_key.text = "l";
+    app.dispatch_event(l_key);
+    TAIJI_TUI_CHECK(cycle_calls == 5 && last_delta == 1);
+
+    tuinator::KeyPress h_key;
+    h_key.character = 'h';
+    h_key.text = "h";
+    app.dispatch_event(h_key);
+    TAIJI_TUI_CHECK(cycle_calls == 6 && last_delta == -1);
 
     chat.apply_switched_session_settings_for_test(
         R"({"template_display_name":"Laya","council_actors":["Taiji","Laya"]})");

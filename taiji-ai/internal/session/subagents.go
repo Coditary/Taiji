@@ -12,12 +12,28 @@ import (
 type SubAgent struct {
 	ID         string             `json:"id" yaml:"id"`
 	Persona    string             `json:"persona" yaml:"persona"`
+	ParentID   string             `json:"parent_id,omitempty" yaml:"parent_id,omitempty"`
 	Persistent bool               `json:"persistent" yaml:"persistent"`
+	Status     string             `json:"status,omitempty" yaml:"status,omitempty"`
 	Messages   []provider.Message `json:"messages,omitempty" yaml:"messages,omitempty"`
+}
+
+// SubAgentMeta is the lightweight metadata exposed to UI clients without transcripts.
+type SubAgentMeta struct {
+	ID         string `json:"id"`
+	Persona    string `json:"persona,omitempty"`
+	ParentID   string `json:"parent_id,omitempty"`
+	Persistent bool   `json:"persistent,omitempty"`
+	Status     string `json:"status,omitempty"`
 }
 
 // OpenSubAgent reserves the next follow id and keeps the copied transcript.
 func (s *Settings) OpenSubAgent(persona string, persistent bool, history []provider.Message) SubAgent {
+	return s.OpenSubAgentWithParent(persona, "", persistent, history)
+}
+
+// OpenSubAgentWithParent reserves the next follow id with an explicit parent agent id.
+func (s *Settings) OpenSubAgentWithParent(persona, parentID string, persistent bool, history []provider.Message) SubAgent {
 	if s.SubAgentSeq == nil {
 		s.SubAgentSeq = map[string]int{}
 	}
@@ -29,7 +45,9 @@ func (s *Settings) OpenSubAgent(persona string, persistent bool, history []provi
 	agent := SubAgent{
 		ID:         fmt.Sprintf("%s:%d", persona, s.SubAgentSeq[persona]),
 		Persona:    persona,
+		ParentID:   strings.TrimSpace(parentID),
 		Persistent: persistent,
+		Status:     "running",
 		Messages:   cloneMessages(history),
 	}
 	s.SubAgents = append(s.SubAgents, agent)
@@ -63,9 +81,35 @@ func (s *Settings) KeepSubAgent(id string, messages []provider.Message) {
 			s.SubAgents = append(s.SubAgents[:i], s.SubAgents[i+1:]...)
 			return
 		}
+		s.SubAgents[i].Status = "done"
 		s.SubAgents[i].Messages = cloneMessages(messages)
 		return
 	}
+}
+
+// PersistentSubAgentMetas lists metadata for persistent sub-agents visible in sidebars.
+func (s *Settings) PersistentSubAgentMetas() []SubAgentMeta {
+	if s == nil {
+		return nil
+	}
+	var out []SubAgentMeta
+	for _, agent := range s.SubAgents {
+		if !agent.Persistent {
+			continue
+		}
+		status := strings.TrimSpace(agent.Status)
+		if status == "" {
+			status = "done"
+		}
+		out = append(out, SubAgentMeta{
+			ID:         agent.ID,
+			Persona:    agent.Persona,
+			ParentID:   agent.ParentID,
+			Persistent: agent.Persistent,
+			Status:     status,
+		})
+	}
+	return out
 }
 
 // DropSubAgent removes a follow id, for example when its run failed.

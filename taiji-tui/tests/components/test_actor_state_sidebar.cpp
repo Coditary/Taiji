@@ -333,3 +333,87 @@ TAIJI_TUI_TEST(agent_click_opens_a_read_only_view_and_typing_stays_out) {
     TAIJI_TUI_CHECK(prompt->value() == "z");
     TAIJI_TUI_CHECK(chat.agent_transcript_body() == "laya wrote this");
 }
+
+/// AGENTS renders subagents as a tree with live right-aligned status badges and selected orange bar.
+TAIJI_TUI_TEST(agents_section_renders_tree_statuses_and_scoped_state) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji\nResearcher:1 · mode: deep_search · target: sway-err.log · matches: 14 · next_step: summarize_errors\nReviewer:1","subagent_ids":["Researcher:1","Reviewer:1"],"subagents":[{"id":"Researcher:1","persona":"Researcher","parent_id":"Taiji","persistent":true,"status":"idle"},{"id":"Reviewer:1","persona":"Reviewer","parent_id":"Taiji","persistent":true,"status":"done"}]})");
+    app.present();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    SidebarKvRow* state = actor_state_row(app);
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(state != nullptr);
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("AGENTS (3)") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("IDLE") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("├─") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("└─") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("DONE") != std::string::npos);
+
+    // Start Researcher:1 and emit a grep tool call tagged with subagent_id.
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Researcher:1","data":{"id":"Researcher:1","parent_id":"Taiji","status":"running"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"tool_call","tool_name":"grep","data":{"subagent_id":"Researcher:1"}})");
+    chat.poll_updates();
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("WAITING") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("TOOL:rg") != std::string::npos);
+
+    // Select Researcher:1 (row 2 under heading) and verify orange bar + scoped STATE header + aligned rows.
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 4, agents->bounds().y + 2};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("▎") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("STATE · Researcher:1 (4)") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("deep_search") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("sway-err.log") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("summarize_errors") != std::string::npos);
+
+    // Finish Researcher:1 -> DONE, parent back to IDLE when no worker run is active.
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Researcher:1","data":{"id":"Researcher:1","parent_id":"Taiji","status":"idle"}})");
+    chat.poll_updates();
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("TOOL:rg") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("DONE") != std::string::npos);
+}
+
+/// Replaying a finished chat's historical events must not leave the primary agent stuck in THINKING.
+TAIJI_TUI_TEST(finished_chat_with_stale_running_subagent_is_not_stuck_thinking) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Researcher:1"],"subagents":[{"id":"Researcher:1","persona":"Researcher","parent_id":"Taiji","persistent":true,"status":"running"}]})");
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("THINKING") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("IDLE") != std::string::npos);
+}

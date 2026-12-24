@@ -23,6 +23,7 @@
 #include "session_todo_panel.hpp"
 #include "settings_modal.hpp"
 #include "sidebar_footer.hpp"
+#include "sidebar_capabilities_section.hpp"
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_list.hpp"
 #include "status_footer.hpp"
@@ -128,6 +129,7 @@ class ChatApp {
         bool is_ask_user = false;
         std::string skill_name;
         std::string decision_driver;
+        std::string subagent_id;
         std::string mcp_server;
         int64_t duration_ms = -1;
     };
@@ -202,7 +204,9 @@ class ChatApp {
     void show_agent_transcript(int index);
     std::string transcript_for_agent(const std::string& id) const;
     std::string visible_chat_transcript(const std::string& id) const;
-    void note_subagent(const std::string& id, const std::string& status);
+    void note_subagent(const std::string& id, const std::string& status, const std::string& parent_id = "");
+    void update_agent_live_status(const std::string& id, const std::string& kind, const std::string& text);
+    void refresh_parent_waiting_state(const std::string& parent_id);
     void show_actor_state_for_settings(const std::string& settings_json);
     void refresh_actor_state_from_backend();
     void refresh_session_nav();
@@ -242,6 +246,8 @@ class ChatApp {
     void open_model_picker();
     void open_thinking_picker();
     void refresh_mcp_sidebar();
+    void refresh_tools_sidebar();
+    void cycle_tool_permission(int index, int delta);
     void refresh_skills_sidebar();
     void refresh_decisions_sidebar();
     void refresh_agents_sidebar(const std::string& settings_json);
@@ -304,7 +310,7 @@ class ChatApp {
     static void on_done(int ok, const char* error, const char* answer, void* user_data);
     static void on_event(const char* event_json, void* user_data);
     static bool parse_tool_event(const std::string& json, std::size_t turn_index, ToolEventUpdate& update);
-    void apply_tool_event(const ToolEventUpdate& update);
+    void apply_tool_event(const ToolEventUpdate& update, bool update_live_agent_status = true);
 
     tuinator::Application& app_;
     tuinator::Theme theme_;
@@ -357,9 +363,12 @@ class ChatApp {
     ContextPanel* context_panel_ = nullptr;
     GraphPanel* graph_panel_ = nullptr;
     McpServerList* mcp_list_ = nullptr;
+    SidebarCapabilitiesSection* capabilities_section_ = nullptr;
+    SidebarSectionList* tools_section_ = nullptr;
     SidebarSectionList* skills_section_ = nullptr;
     SidebarSectionList* decisions_section_ = nullptr;
     SidebarSectionList* lsp_section_ = nullptr;
+    std::unordered_map<std::string, int> session_tool_counts_;
     SidebarSectionList* agents_section_ = nullptr;
     SidebarKvRow* actor_state_row_ = nullptr;
     std::string agent_state_summary_;
@@ -423,9 +432,15 @@ class ChatApp {
     struct SubAgentNote {
         std::string id;
         std::string status;
+        std::string parent_id;
     };
     std::vector<SubAgentNote> pending_subagent_notes_;
     std::vector<std::string> live_subagent_ids_;
+    std::string active_primary_agent_id_;
+    std::unordered_map<std::string, std::string> agent_parents_;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> agent_live_status_;
+    std::unordered_map<std::string, std::string> agent_active_tool_;
+    std::unordered_map<std::string, std::vector<std::string>> agent_active_children_;
     std::unordered_map<std::string, std::string> agent_transcripts_for_test_;
     class AgentTranscriptView* agent_transcript_ = nullptr;
     bool has_pending_stream_reset_ = false;

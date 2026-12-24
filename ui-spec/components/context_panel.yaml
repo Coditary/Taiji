@@ -34,29 +34,58 @@ vertical_slots:
     reorderable: true
     # Default top-to-bottom section order
     sections:
-      - id: skills
-        test_id: sidebar.skills
-        title: "SKILLS"
+      - id: capabilities
+        test_id: sidebar.capabilities
+        title: "CAPABILITIES"
         collapsible: true
-        item_prefix: "●"
+        default_collapsed: true
+        children:
+          - id: tools
+            test_id: sidebar.tools
+            title: "Tools"
+            collapsible: true
+            item_prefix: "●"
 
-      - id: decisions
-        test_id: sidebar.decisions
-        title: "DECISIONS"
-        collapsible: true
-        item_prefix: "●"
+          - id: mcp
+            test_id: sidebar.mcp
+            title: "MCP"
+            collapsible: true
+            item_prefix: "●"
+            pulse_dot_when_active: true
 
-      - id: lsp
-        test_id: sidebar.lsp
-        title: "LSP"
-        collapsible: true
-        note: "Title-only placeholder when empty."
+          - id: lsp
+            test_id: sidebar.lsp
+            title: "LSP"
+            collapsible: true
+            note: "Title-only placeholder when empty."
+
+          - id: skills
+            test_id: sidebar.skills
+            title: "Skills"
+            collapsible: true
+            item_prefix: "●"
+
+          - id: decisions
+            test_id: sidebar.decisions
+            title: "Decisions"
+            collapsible: true
+            item_prefix: "●"
 
       - id: agents
         test_id: sidebar.agents
         title: "AGENTS"
         collapsible: true
         selectable: true
+        tree_children: true
+        status_badge: true
+        selected_indicator: "left_accent_bar"
+        status_values: ["IDLE", "THINKING", "TOOL:<short>", "WAITING", "DONE", "ERROR"]
+        status_glyphs:
+          idle: "●"
+          running: "⠋"
+          waiting: "◐"
+          done: "✓"
+          error: "×"
         interactions:
           click: select_agent_for_state_panel
           double_click: open_agent_transcript_modal
@@ -64,15 +93,10 @@ vertical_slots:
       - id: actor_state
         test_id: sidebar.actor-state
         title: "AGENT STATE"
+        scoped_title: "STATE · <selected_agent_id> (<count>)"
+        layout: "two_column_key_value"
         collapse_when_empty: true
         source: "agent_states[selected_agent_id]"
-
-      - id: mcp
-        test_id: sidebar.mcp
-        title: "MCP"
-        collapsible: true
-        item_prefix: "●"
-        pulse_dot_when_active: true
 
       - id: todos
         test_id: session.todo-panel

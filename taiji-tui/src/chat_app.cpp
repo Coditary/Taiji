@@ -868,6 +868,10 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
         }
         update.skill_name = json_extract_string(json, "skill_name");
         update.mcp_server = json_extract_string(json, "mcp_server");
+        const std::string data_json = json_extract_value(json, "data");
+        if (!data_json.empty()) {
+            update.subagent_id = json_extract_string(data_json, "subagent_id");
+        }
         return true;
     }
     if (type == "observation") {
@@ -898,6 +902,9 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
         }
         if (update.is_decision && !data_json.empty()) {
             update.decision_driver = json_extract_string(data_json, "driver");
+        }
+        if (!data_json.empty()) {
+            update.subagent_id = json_extract_string(data_json, "subagent_id");
         }
         update.mcp_server = json_extract_string(json, "mcp_server");
         if (update.diff.empty()) {
@@ -1499,36 +1506,70 @@ void ChatApp::set_root() {
 
     sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
+    auto tools = std::make_unique<SidebarSectionList>(theme_);
+    tools->set_test_id(taiji::ui::test_id::kSidebarTools);
+    tools->set_hide_item_glyph(true);
+    tools->set_max_visible_rows(8);
+    tools->set_default_collapsed(true);
+    tools->set_on_item_cycle([this](int index, int delta) { cycle_tool_permission(index, delta); });
+    tools_section_ = tools.get();
+
+    auto mcp_list = std::make_unique<McpServerList>(theme_);
+    mcp_list->set_test_id(taiji::ui::test_id::kSidebarMcp);
+    mcp_list->set_header_badge("◐", "warn");
+    mcp_list->set_default_collapsed(true);
+    mcp_list_ = mcp_list.get();
+
+    auto lsp = std::make_unique<SidebarSectionList>(theme_);
+    lsp->set_test_id(taiji::ui::test_id::kSidebarLsp);
+    lsp->set_max_visible_rows(8);
+    lsp->set_default_collapsed(true);
+    lsp_section_ = lsp.get();
+
     auto skills = std::make_unique<SidebarSectionList>(theme_);
     skills->set_test_id(taiji::ui::test_id::kSidebarSkills);
+    skills->set_header_badge("●", "ok");
+    skills->set_hide_item_glyph(true);
+    skills->set_max_visible_rows(8);
+    skills->set_default_collapsed(true);
     skills_section_ = skills.get();
 
     auto decisions = std::make_unique<SidebarSectionList>(theme_);
     decisions->set_test_id(taiji::ui::test_id::kSidebarDecisions);
+    decisions->set_header_badge("◐", "warn");
+    decisions->set_max_visible_rows(8);
+    decisions->set_default_collapsed(true);
     decisions_section_ = decisions.get();
 
-    auto lsp = std::make_unique<SidebarSectionList>(theme_);
-    lsp->set_test_id(taiji::ui::test_id::kSidebarLsp);
-    lsp_section_ = lsp.get();
+    auto capabilities = std::make_unique<SidebarCapabilitiesSection>(theme_);
+    capabilities->set_test_id(taiji::ui::test_id::kSidebarCapabilities);
+    capabilities_section_ = capabilities.get();
+    capabilities->add_subsection(std::move(tools));
+    capabilities->add_subsection(std::move(mcp_list));
+    capabilities->add_subsection(std::move(lsp));
+    capabilities->add_subsection(std::move(skills));
+    capabilities->add_subsection(std::move(decisions));
 
     auto agents = std::make_unique<SidebarSectionList>(theme_);
     agents->set_test_id(taiji::ui::test_id::kSidebarAgents);
+    agents->set_selected_accent_bar(true);
     agents->set_on_item_selected([this](int index) { select_sidebar_agent(index); });
     agents->set_on_item_double_clicked([this](int index) { show_agent_transcript(index); });
     agents_section_ = agents.get();
 
     auto actor_row = std::make_unique<SidebarKvRow>(theme_, "AGENT STATE");
     actor_row->set_test_id(taiji::ui::test_id::kSidebarActorState);
+    actor_row->set_scoped_title_pattern(ui_shell("sidebar.agent_state_scoped").empty()
+                                            ? "STATE · {agent}"
+                                            : ui_shell("sidebar.agent_state_scoped"));
     actor_state_row_ = actor_row.get();
     actor_state_row_->set_empty_value(ui_shell("sidebar.empty_none").empty() ? "none" : ui_shell("sidebar.empty_none"));
     actor_state_row_->set_collapse_when_empty(true);
 
     apply_sidebar_section_labels();
+    refresh_tools_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
-
-    auto mcp_list = std::make_unique<McpServerList>(theme_);
-    mcp_list_ = mcp_list.get();
     refresh_mcp_sidebar();
 
     auto todos_panel = std::make_unique<SessionTodoPanel>(theme_);
@@ -1537,12 +1578,9 @@ void ChatApp::set_root() {
 
     auto section_column = std::make_unique<SidebarSectionColumn>(theme_);
     section_column->set_flex(1);
-    section_column->add_section("skills", std::move(skills));
-    section_column->add_section("decisions", std::move(decisions));
-    section_column->add_section("lsp", std::move(lsp));
+    section_column->add_section("capabilities", std::move(capabilities));
     section_column->add_section("agents", std::move(agents));
     section_column->add_section("actor-state", std::move(actor_row));
-    section_column->add_section("mcp", std::move(mcp_list));
     section_column->add_section("todos", std::move(todos_panel));
     section_column->set_order_path(sidebar_section_order_path());
     sidebar_body->add_child(std::move(section_column));
@@ -3032,6 +3070,10 @@ void ChatApp::run_job(std::size_t turn_index, const std::string& goal) {
     has_active_turn_ = true;
     active_turn_index_ = turn_index;
     worker_busy_ = true;
+    if (!active_primary_agent_id_.empty()) {
+        update_agent_live_status(active_primary_agent_id_, "running", "THINKING");
+        publish_agent_state("");
+    }
     ensure_turn_widgets(turn_index + 1);
     if (turn_index < turn_views_.size()) {
         TurnView& view = turn_views_[turn_index];
@@ -3231,14 +3273,24 @@ void ChatApp::apply_sidebar_section_labels() {
         const std::string value = ui_shell(key);
         return value.empty() ? std::string(fallback) : value;
     };
+    if (capabilities_section_ != nullptr) {
+        capabilities_section_->set_title(text("sidebar.capabilities_section", "CAPABILITIES"));
+        capabilities_section_->set_count_pattern(
+            text("sidebar.capabilities_section_count", "CAPABILITIES ({count})"));
+    }
+    if (tools_section_ != nullptr) {
+        tools_section_->set_title(text("sidebar.tools_section", "Tools"));
+        tools_section_->set_count_pattern(text("sidebar.tools_section_count", "Tools ({count})"));
+        tools_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
     if (skills_section_ != nullptr) {
-        skills_section_->set_title(text("sidebar.skills_section", "SKILLS"));
-        skills_section_->set_count_pattern(text("sidebar.skills_section_count", "SKILLS ({count})"));
+        skills_section_->set_title(text("sidebar.skills", "Skills"));
+        skills_section_->set_count_pattern(text("sidebar.skills", "Skills") + " ({count})");
         skills_section_->set_empty_text(text("sidebar.empty_none", "none"));
     }
     if (decisions_section_ != nullptr) {
-        decisions_section_->set_title(text("sidebar.decisions_section", "DECISIONS"));
-        decisions_section_->set_count_pattern(text("sidebar.decisions_section_count", "DECISIONS ({count})"));
+        decisions_section_->set_title(text("sidebar.decisions", "Decisions"));
+        decisions_section_->set_count_pattern(text("sidebar.decisions", "Decisions") + " ({count})");
         decisions_section_->set_empty_text(text("sidebar.empty_none", "none"));
     }
     if (lsp_section_ != nullptr) {
@@ -3252,14 +3304,231 @@ void ChatApp::apply_sidebar_section_labels() {
     }
     if (actor_state_row_ != nullptr) {
         actor_state_row_->set_title(text("sidebar.agent_state", "AGENT STATE"));
+        actor_state_row_->set_scoped_title_pattern(text("sidebar.agent_state_scoped", "STATE · {agent}"));
     }
+}
+
+void ChatApp::refresh_tools_sidebar() {
+    if (tools_section_ == nullptr) {
+        return;
+    }
+    std::string default_policy = "ASK";
+    std::vector<std::pair<std::string, std::string>> perm_rules;
+    std::vector<std::string> allow_list;
+    std::vector<std::string> deny_list;
+    std::vector<std::string> available_tools;
+    if (taiji_handle_ != 0) {
+        char scope_buf[] = "chat";
+        if (char* raw = taiji_settings_get(taiji_handle_, scope_buf)) {
+            const std::string settings_json(raw);
+            std::free(raw);
+            available_tools = json_string_array(json_extract_value(settings_json, "builtin_tools_available"));
+            allow_list = json_string_array(json_extract_value(settings_json, "builtin_tools_allow"));
+            deny_list = json_string_array(json_extract_value(settings_json, "builtin_tools_deny"));
+            const std::vector<std::string> perm_actions =
+                json_string_array(json_extract_value(settings_json, "permissions_action"));
+            const std::vector<std::string> perm_resources =
+                json_string_array(json_extract_value(settings_json, "permissions_resource"));
+            const std::vector<std::string> perm_effects =
+                json_string_array(json_extract_value(settings_json, "permissions_effect"));
+            const std::size_t perm_n =
+                std::min({perm_actions.size(), perm_resources.size(), perm_effects.size()});
+            for (std::size_t i = 0; i < perm_n; ++i) {
+                const std::string& action = perm_actions[i];
+                const std::string& resource = perm_resources[i];
+                const std::string& effect = perm_effects[i];
+                std::string badge = "ASK";
+                if (effect == "deny") {
+                    badge = "DNY";
+                } else if (effect == "allow") {
+                    badge = (resource == "*") ? "ALW*" : "ALW";
+                }
+                if (action == "*") {
+                    default_policy = (effect == "deny") ? "DNY" : (effect == "allow" ? "ALW" : "ASK");
+                }
+                if (!action.empty() && (resource.empty() || resource == "*")) {
+                    perm_rules.emplace_back(action, badge);
+                }
+            }
+        }
+    }
+    const auto dot_for_policy = [](const std::string& p) -> std::pair<std::string, std::string> {
+        if (p == "DNY" || p == "deny") {
+            return {"○", "deny"};
+        }
+        if (p == "ALW" || p == "ALW*" || p == "allow" || p == "AUTO") {
+            return {"●", "ok"};
+        }
+        return {"◐", "warn"};
+    };
+    const auto resolve_badge = [&](const std::string& tool_name) -> std::pair<std::string, std::string> {
+        if (std::find(deny_list.begin(), deny_list.end(), tool_name) != deny_list.end()) {
+            return {"○", "deny"};
+        }
+        std::string matched;
+        for (const auto& [action, badge] : perm_rules) {
+            if (action == "*" || action == tool_name) {
+                matched = badge;
+            }
+        }
+        if (!matched.empty()) {
+            return dot_for_policy(matched);
+        }
+        if (std::find(allow_list.begin(), allow_list.end(), tool_name) != allow_list.end()) {
+            return {"●", "ok"};
+        }
+        if (tool_name == "read_file" || tool_name == "list_dir" || tool_name == "grep" ||
+            tool_name == "glob_search" || tool_name == "workspace_find" || tool_name == "file_outline" ||
+            tool_name == "git_inspect" || tool_name == "rag_search" || tool_name == "read_lints") {
+            return {"●", "ok"};
+        }
+        if (tool_name == "delete_file") {
+            return {"○", "deny"};
+        }
+        return {"◐", "warn"};
+    };
+
+    const auto [default_glyph, default_kind] = dot_for_policy(default_policy);
+    tools_section_->set_header_badge(default_glyph, default_kind);
+
+    std::vector<std::pair<std::string, int>> entries;
+    if (!available_tools.empty()) {
+        entries.reserve(available_tools.size());
+        for (const std::string& name : available_tools) {
+            if (name.empty() || name == "turn_route") {
+                continue;
+            }
+            const auto it = session_tool_counts_.find(name);
+            entries.emplace_back(name, it == session_tool_counts_.end() ? 0 : it->second);
+        }
+    } else {
+        for (const auto& [name, count] : session_tool_counts_) {
+            if (name.empty() || name == "turn_route") {
+                continue;
+            }
+            entries.emplace_back(name, count);
+        }
+    }
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        if ((a.second > 0) != (b.second > 0)) {
+            return a.second > 0;
+        }
+        if (a.second != b.second) {
+            return a.second > b.second;
+        }
+        return a.first < b.first;
+    });
+    std::vector<SidebarListItem> rich;
+    rich.reserve(entries.size());
+    for (const auto& [name, count] : entries) {
+        SidebarListItem item;
+        item.id = name;
+        const std::string short_name = (name == "grep") ? "rg" : (name == "shell" ? "bash" : name);
+        item.label = (count > 0) ? (short_name + " ·" + std::to_string(count)) : short_name;
+        const auto [badge, kind] = resolve_badge(name);
+        item.status_text = badge;
+        item.status_kind = kind;
+        rich.push_back(std::move(item));
+    }
+    tools_section_->set_rich_items(std::move(rich));
+    if (capabilities_section_ != nullptr) {
+        capabilities_section_->mark_dirty();
+        capabilities_section_->mark_layout_dirty();
+    }
+}
+
+void ChatApp::cycle_tool_permission(int index, int delta) {
+    if (tools_section_ == nullptr || taiji_handle_ == 0 || index < 0 ||
+        index >= static_cast<int>(tools_section_->rich_items().size())) {
+        return;
+    }
+    const SidebarListItem& item = tools_section_->rich_items()[static_cast<std::size_t>(index)];
+    const std::string tool_name = item.id;
+    int cur = 1; // ask
+    if (item.status_kind == "ok") {
+        cur = 0; // allow
+    } else if (item.status_kind == "deny") {
+        cur = 2; // deny
+    }
+    const int next = (cur + (delta >= 0 ? 1 : 2)) % 3;
+    const char* effect = (next == 0) ? "allow" : (next == 1 ? "ask" : "deny");
+    const char* label = (next == 0) ? "Allow" : (next == 1 ? "Ask" : "Deny");
+    std::string name_buf = tool_name;
+    std::string eff_buf = effect;
+    if (taiji_set_tool_permission(taiji_handle_, name_buf.data(), eff_buf.data()) != 0) {
+        refresh_tools_sidebar();
+        tools_section_->set_selected_index(index);
+        set_footer_status(tool_name + " → " + label);
+        app_.repaint_all();
+    }
+}
+
+std::vector<std::string> parse_bullet_item_names(const std::string& text) {
+    std::vector<std::string> names;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const std::size_t line_end = text.find('\n', pos);
+        const std::string line = text.substr(pos, line_end == std::string::npos ? std::string::npos : line_end - pos);
+        pos = line_end == std::string::npos ? text.size() : line_end + 1;
+        if (line.rfind("- ", 0) != 0) {
+            continue;
+        }
+        const std::size_t colon = line.find(':', 2);
+        std::string name = line.substr(2, colon == std::string::npos ? std::string::npos : colon - 2);
+        const std::size_t first = name.find_first_not_of(" \t\r");
+        if (first == std::string::npos) {
+            continue;
+        }
+        const std::size_t last = name.find_last_not_of(" \t\r");
+        name = name.substr(first, last - first + 1);
+        if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) {
+            names.push_back(std::move(name));
+        }
+    }
+    return names;
 }
 
 void ChatApp::refresh_skills_sidebar() {
     if (skills_section_ == nullptr) {
         return;
     }
-    skills_section_->set_items(fetch_active_skill_names(taiji_handle_));
+    const std::vector<std::string> active = fetch_active_skill_names(taiji_handle_);
+    std::vector<std::string> all;
+    if (taiji_handle_ != 0) {
+        char* raw = taiji_skills_list(taiji_handle_);
+        if (raw != nullptr) {
+            all = parse_bullet_item_names(raw);
+            std::free(raw);
+        }
+    }
+    std::vector<SidebarListItem> rich;
+    for (const std::string& name : active) {
+        SidebarListItem item;
+        item.id = name;
+        item.label = name;
+        item.status_text = "●";
+        item.status_kind = "ok";
+        rich.push_back(std::move(item));
+    }
+    for (const std::string& name : all) {
+        if (std::find(active.begin(), active.end(), name) != active.end()) {
+            continue;
+        }
+        SidebarListItem item;
+        item.id = name;
+        item.label = name;
+        item.status_text = "○";
+        item.status_kind = "idle";
+        rich.push_back(std::move(item));
+    }
+    skills_section_->set_rich_items(std::move(rich));
+    if (!all.empty()) {
+        skills_section_->set_heading_override(
+            (ui_shell("sidebar.skills").empty() ? "Skills" : ui_shell("sidebar.skills")) + " (" +
+            std::to_string(active.size()) + "/" + std::to_string(all.size()) + ")");
+    } else {
+        skills_section_->set_heading_override("");
+    }
 }
 
 void ChatApp::refresh_todos_sidebar() {
@@ -3289,23 +3558,8 @@ void ChatApp::refresh_decisions_sidebar() {
     if (taiji_handle_ != 0) {
         char* raw = taiji_decisions_list(taiji_handle_);
         if (raw != nullptr) {
-            const std::string text = raw;
+            names = parse_bullet_item_names(raw);
             std::free(raw);
-            std::size_t pos = 0;
-            while (pos < text.size()) {
-                const std::size_t line_end = text.find('\n', pos);
-                const std::string line =
-                    text.substr(pos, line_end == std::string::npos ? std::string::npos : line_end - pos);
-                pos = line_end == std::string::npos ? text.size() : line_end + 1;
-                if (line.rfind("- ", 0) != 0) {
-                    continue;
-                }
-                const std::string name =
-                    line.substr(2, line.find(':') == std::string::npos ? std::string::npos : line.find(':') - 2);
-                if (!name.empty()) {
-                    names.push_back(name);
-                }
-            }
         }
     }
     decisions_section_->set_items(std::move(names));
@@ -3331,10 +3585,10 @@ std::vector<AgentStateLine> agent_state_lines(const std::string& summary) {
         const std::size_t split = line.find(sep);
         if (split != std::string::npos) {
             const std::string head = line.substr(0, split);
-            if (head.find(':') == std::string::npos) {
+            if (head.find(": ") == std::string::npos) {
                 lines.push_back({head, line.substr(split + sep.size())});
             }
-        } else if (!line.empty() && line.find(':') == std::string::npos) {
+        } else if (!line.empty() && line.find(": ") == std::string::npos) {
             lines.push_back({line, ""});
         }
         if (end == std::string::npos) {
@@ -3355,6 +3609,83 @@ void add_unique_name(std::vector<std::string>& names, const std::string& name) {
         }
     }
     names.push_back(name);
+}
+
+std::string shorten_agent_tool_name(const std::string& raw) {
+    if (raw == "grep") {
+        return "rg";
+    }
+    if (raw == "read_file") {
+        return "read";
+    }
+    if (raw == "edit_file") {
+        return "edit";
+    }
+    if (raw == "write_file") {
+        return "write";
+    }
+    if (raw == "batch_edit") {
+        return "bedit";
+    }
+    if (raw == "shell") {
+        return "sh";
+    }
+    if (raw == "glob_search") {
+        return "glob";
+    }
+    if (raw == "workspace_find") {
+        return "find";
+    }
+    if (raw == "list_dir") {
+        return "ls";
+    }
+    if (raw == "git_inspect") {
+        return "git";
+    }
+    if (raw == "web_search") {
+        return "web";
+    }
+    if (raw == "web_fetch") {
+        return "fetch";
+    }
+    if (raw == "rag_search") {
+        return "rag";
+    }
+    if (raw == "run_tests") {
+        return "test";
+    }
+    if (raw == "delegate_task") {
+        return "del";
+    }
+    if (raw == "file_outline") {
+        return "outl";
+    }
+    if (raw == "ask_user") {
+        return "ask";
+    }
+    if (raw.size() > 8) {
+        return raw.substr(0, 8);
+    }
+    return raw;
+}
+
+std::pair<std::string, std::string> normalize_agent_status(const std::string& raw_status) {
+    if (raw_status.rfind("tool:", 0) == 0) {
+        return {"running", "TOOL:" + shorten_agent_tool_name(raw_status.substr(5))};
+    }
+    if (raw_status == "running" || raw_status == "thinking") {
+        return {"running", "THINKING"};
+    }
+    if (raw_status == "waiting") {
+        return {"waiting", "WAITING"};
+    }
+    if (raw_status == "done") {
+        return {"done", "DONE"};
+    }
+    if (raw_status == "error") {
+        return {"error", "ERROR"};
+    }
+    return {"idle", "IDLE"};
 }
 
 } // namespace
@@ -4188,6 +4519,9 @@ void ChatApp::tick_ui_animations() {
     if (mcp_list_ != nullptr) {
         mcp_list_->tick(kPollIntervalMs);
     }
+    if (agents_section_ != nullptr && agents_section_->has_running_item()) {
+        agents_section_->tick(kPollIntervalMs);
+    }
     if (empty_state_ != nullptr && empty_state_->is_visible()) {
         empty_state_->tick(kPollIntervalMs);
     }
@@ -4807,36 +5141,65 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
         const std::string display = json_extract_string(settings_json, "template_display_name");
         if (!display.empty()) {
             add_unique_name(names, display);
+            if (active_primary_agent_id_.empty()) {
+                active_primary_agent_id_ = display;
+            }
         } else {
-            add_unique_name(names, json_extract_string(settings_json, "template_id"));
+            const std::string tid = json_extract_string(settings_json, "template_id");
+            add_unique_name(names, tid);
+            if (!tid.empty() && active_primary_agent_id_.empty()) {
+                active_primary_agent_id_ = tid;
+            }
         }
         for (const std::string& actor : json_string_array(json_extract_value(settings_json, "council_actors"))) {
             add_unique_name(names, actor);
         }
     }
+    if (active_primary_agent_id_.empty() && !names.empty()) {
+        active_primary_agent_id_ = names.front();
+    }
     for (const std::string& id : live_subagent_ids_) {
         add_unique_name(names, id);
     }
     if (agents_section_ != nullptr && (!names.empty() || !settings_json.empty())) {
-        agents_section_->set_items(names);
+        std::vector<SidebarListItem> rich;
+        rich.reserve(names.size());
+        for (const std::string& id : names) {
+            SidebarListItem item;
+            item.id = id;
+            item.label = id;
+            if (const auto pit = agent_parents_.find(id); pit != agent_parents_.end()) {
+                item.parent_id = pit->second;
+            }
+            if (const auto sit = agent_live_status_.find(id); sit != agent_live_status_.end()) {
+                item.status_kind = sit->second.first;
+                item.status_text = sit->second.second;
+            } else {
+                item.status_kind = "idle";
+                item.status_text = "IDLE";
+            }
+            rich.push_back(std::move(item));
+        }
+        agents_section_->set_rich_items(std::move(rich));
+        const std::vector<std::string>& ordered = agents_section_->items();
         int selected = 0;
         if (!selected_agent_id_.empty()) {
             selected = -1;
-            for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-                if (names[static_cast<std::size_t>(i)] == selected_agent_id_) {
+            for (int i = 0; i < static_cast<int>(ordered.size()); ++i) {
+                if (ordered[static_cast<std::size_t>(i)] == selected_agent_id_) {
                     selected = i;
                     break;
                 }
             }
             if (selected < 0) {
-                selected = names.empty() ? -1 : 0;
+                selected = ordered.empty() ? -1 : 0;
             }
-        } else if (names.empty()) {
+        } else if (ordered.empty()) {
             selected = -1;
         }
         agents_section_->set_selected_index(selected);
-        if (selected >= 0 && selected < static_cast<int>(names.size())) {
-            selected_agent_id_ = names[static_cast<std::size_t>(selected)];
+        if (selected >= 0 && selected < static_cast<int>(ordered.size())) {
+            selected_agent_id_ = ordered[static_cast<std::size_t>(selected)];
         }
     }
 
@@ -4852,15 +5215,66 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
         }
     }
     if (actor_state_row_ != nullptr) {
+        actor_state_row_->set_scope_label(selected_agent_id_);
         actor_state_row_->set_detail(detail);
         actor_state_row_->mark_dirty();
     }
 }
 
-void ChatApp::note_subagent(const std::string& id, const std::string& status) {
+void ChatApp::update_agent_live_status(const std::string& id, const std::string& kind, const std::string& text) {
     if (id.empty()) {
         return;
     }
+    agent_live_status_[id] = {kind, text};
+}
+
+void ChatApp::refresh_parent_waiting_state(const std::string& parent_id) {
+    if (parent_id.empty()) {
+        return;
+    }
+    const auto cit = agent_active_children_.find(parent_id);
+    const bool has_running_child = cit != agent_active_children_.end() && !cit->second.empty();
+    if (has_running_child) {
+        update_agent_live_status(parent_id, "waiting", "WAITING");
+        return;
+    }
+    const auto tit = agent_active_tool_.find(parent_id);
+    if (tit != agent_active_tool_.end() && !tit->second.empty()) {
+        update_agent_live_status(parent_id, "running", "TOOL:" + shorten_agent_tool_name(tit->second));
+        return;
+    }
+    if (worker_busy_ && parent_id == active_primary_agent_id_) {
+        update_agent_live_status(parent_id, "running", "THINKING");
+        return;
+    }
+    update_agent_live_status(parent_id, "idle", "IDLE");
+}
+
+void ChatApp::note_subagent(const std::string& id, const std::string& status, const std::string& parent_id) {
+    if (id.empty()) {
+        return;
+    }
+    if (!parent_id.empty()) {
+        agent_parents_[id] = parent_id;
+    }
+    const std::string effective_parent =
+        !parent_id.empty() ? parent_id : (agent_parents_.count(id) ? agent_parents_[id] : std::string{});
+
+    auto remove_active_child = [&](const std::string& p) {
+        if (p.empty()) {
+            return;
+        }
+        auto it = agent_active_children_.find(p);
+        if (it == agent_active_children_.end()) {
+            return;
+        }
+        auto& vec = it->second;
+        vec.erase(std::remove(vec.begin(), vec.end(), id), vec.end());
+        if (vec.empty()) {
+            agent_active_children_.erase(it);
+        }
+    };
+
     if (status == "gone") {
         std::vector<std::string> kept;
         for (const std::string& existing : live_subagent_ids_) {
@@ -4869,14 +5283,59 @@ void ChatApp::note_subagent(const std::string& id, const std::string& status) {
             }
         }
         live_subagent_ids_ = std::move(kept);
+        agent_active_tool_.erase(id);
+        agent_live_status_.erase(id);
+        remove_active_child(effective_parent);
+        agent_parents_.erase(id);
+        refresh_parent_waiting_state(effective_parent);
         return;
     }
+    bool exists = false;
     for (const std::string& existing : live_subagent_ids_) {
         if (existing == id) {
-            return;
+            exists = true;
+            break;
         }
     }
-    live_subagent_ids_.push_back(id);
+    if (!exists) {
+        live_subagent_ids_.push_back(id);
+    }
+
+    if (status.rfind("tool:", 0) == 0) {
+        const std::string tool_name = status.substr(5);
+        agent_active_tool_[id] = tool_name;
+        const auto norm = normalize_agent_status(status);
+        update_agent_live_status(id, norm.first, norm.second);
+        if (!effective_parent.empty()) {
+            auto& vec = agent_active_children_[effective_parent];
+            if (std::find(vec.begin(), vec.end(), id) == vec.end()) {
+                vec.push_back(id);
+            }
+            refresh_parent_waiting_state(effective_parent);
+        }
+        return;
+    }
+    if (status == "running" || status == "thinking") {
+        agent_active_tool_.erase(id);
+        update_agent_live_status(id, "running", "THINKING");
+        if (!effective_parent.empty()) {
+            auto& vec = agent_active_children_[effective_parent];
+            if (std::find(vec.begin(), vec.end(), id) == vec.end()) {
+                vec.push_back(id);
+            }
+            refresh_parent_waiting_state(effective_parent);
+        }
+        return;
+    }
+    if (status == "idle" || status == "done") {
+        agent_active_tool_.erase(id);
+        update_agent_live_status(id, "done", "DONE");
+        remove_active_child(effective_parent);
+        refresh_parent_waiting_state(effective_parent);
+        return;
+    }
+    const auto norm = normalize_agent_status(status);
+    update_agent_live_status(id, norm.first, norm.second);
 }
 
 void ChatApp::select_sidebar_agent(int index) {
@@ -4897,6 +5356,7 @@ void ChatApp::select_sidebar_agent(int index) {
         detail = agent_state_summary_;
     }
     if (actor_state_row_ != nullptr) {
+        actor_state_row_->set_scope_label(selected_agent_id_);
         actor_state_row_->set_detail(detail);
     }
 }
@@ -5182,6 +5642,7 @@ void ChatApp::reload_turns_from_backend() {
         turns_ = std::move(loaded);
         job_queue_.clear();
     }
+    session_tool_counts_.clear();
 
     std::size_t turn_count = 0;
     {
@@ -5204,7 +5665,10 @@ void ChatApp::reload_turns_from_backend() {
                 for (const std::string& event_json : activity_by_turn[idx]) {
                     ToolEventUpdate update;
                     if (ChatApp::parse_tool_event(event_json, idx, update)) {
-                        apply_tool_event(update);
+                        if (update.kind == ToolEventUpdate::Kind::ToolCall && !update.tool_name.empty()) {
+                            session_tool_counts_[update.tool_name]++;
+                        }
+                        apply_tool_event(update, false);
                     }
                 }
             }
@@ -5212,6 +5676,7 @@ void ChatApp::reload_turns_from_backend() {
             clear_turn_view(idx);
         }
     }
+    refresh_tools_sidebar();
     request_chat_layout_refresh();
     sync_empty_state();
     flush_chat_layout(true);
@@ -5873,6 +6338,18 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
     worker_busy_ = false;
     hide_question_prompt();
     pending_ask_user_args_.erase(turn_index);
+    if (worker_visible && !active_primary_agent_id_.empty()) {
+        agent_active_tool_.erase(active_primary_agent_id_);
+        agent_active_children_.erase(active_primary_agent_id_);
+        if (ok) {
+            update_agent_live_status(active_primary_agent_id_, "done", "DONE");
+        } else if (is_cancellation_error(error)) {
+            update_agent_live_status(active_primary_agent_id_, "idle", "IDLE");
+        } else {
+            update_agent_live_status(active_primary_agent_id_, "error", "ERROR");
+        }
+        publish_agent_state("");
+    }
 
     const std::string finished_session_id = worker_session_id_;
     const std::string finished_session_label = worker_session_label_;
@@ -5943,7 +6420,7 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
     pump_worker();
 }
 
-void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
+void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_agent_status) {
     ensure_turn_widgets(update.turn_index + 1);
     if (update.turn_index >= turn_views_.size()) {
         return;
@@ -5952,11 +6429,30 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
     if (view.activity == nullptr) {
         return;
     }
+    const bool live_status = update_live_agent_status && worker_busy_ && is_worker_session_visible();
     switch (update.kind) {
-    case ToolEventUpdate::Kind::ToolCall:
+    case ToolEventUpdate::Kind::ToolCall: {
+        if (update_live_agent_status && !update.tool_name.empty()) {
+            session_tool_counts_[update.tool_name]++;
+            refresh_tools_sidebar();
+        }
+        const std::string agent_id = update.subagent_id.empty() ? active_primary_agent_id_ : update.subagent_id;
         if (update.is_ask_user || update.tool_name == "ask_user") {
             pending_ask_user_args_[update.turn_index] = update.args;
+            if (live_status && !agent_id.empty()) {
+                update_agent_live_status(agent_id, "waiting", "WAITING");
+                publish_agent_state("");
+            }
             break;
+        }
+        if (live_status && !agent_id.empty()) {
+            agent_active_tool_[agent_id] = update.tool_name;
+            if (update.tool_name == "delegate_task") {
+                update_agent_live_status(agent_id, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(agent_id, "running", "TOOL:" + shorten_agent_tool_name(update.tool_name));
+            }
+            publish_agent_state("");
         }
         view.activity->start_tool(update.tool_name, update.args, update.is_mcp, update.is_skill,
                                   update.skill_name, update.mcp_server, update.is_decision,
@@ -5989,7 +6485,19 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
             refresh_status_footer();
         }
         break;
-    case ToolEventUpdate::Kind::Observation:
+    }
+    case ToolEventUpdate::Kind::Observation: {
+        const std::string agent_id = update.subagent_id.empty() ? active_primary_agent_id_ : update.subagent_id;
+        if (live_status && !agent_id.empty()) {
+            agent_active_tool_.erase(agent_id);
+            const auto cit = agent_active_children_.find(agent_id);
+            if (cit != agent_active_children_.end() && !cit->second.empty()) {
+                update_agent_live_status(agent_id, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(agent_id, "running", "THINKING");
+            }
+            publish_agent_state("");
+        }
         if (update.is_ask_user || update.tool_name == "ask_user") {
             std::string args;
             if (auto it = pending_ask_user_args_.find(update.turn_index); it != pending_ask_user_args_.end()) {
@@ -6013,6 +6521,7 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update) {
             refresh_status_footer();
         }
         break;
+    }
     case ToolEventUpdate::Kind::ThinkDelta:
         view.activity->append_thinking(update.text);
         break;
@@ -6186,7 +6695,7 @@ bool ChatApp::apply_pending_updates() {
     if (!subagent_notes.empty()) {
         changed = true;
         for (const SubAgentNote& note : subagent_notes) {
-            note_subagent(note.id, note.status);
+            note_subagent(note.id, note.status, note.parent_id);
         }
         publish_agent_state("");
     }
@@ -6535,8 +7044,31 @@ void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
         pending_subagent_notes_.clear();
     }
     live_subagent_ids_.clear();
+    agent_parents_.clear();
+    agent_live_status_.clear();
+    agent_active_tool_.clear();
+    agent_active_children_.clear();
+    active_primary_agent_id_.clear();
+    const bool session_actively_running = worker_busy_ && is_worker_session_visible();
+    for (const std::string& obj : json_extract_object_array(settings_json, "subagents")) {
+        const std::string id = json_extract_string(obj, "id");
+        const std::string parent_id = json_extract_string(obj, "parent_id");
+        const std::string st = json_extract_string(obj, "status");
+        if (id.empty()) {
+            continue;
+        }
+        add_unique_name(live_subagent_ids_, id);
+        if (!parent_id.empty()) {
+            agent_parents_[id] = parent_id;
+        }
+        const std::string effective_st =
+            (!session_actively_running && (st == "running" || st == "thinking")) ? std::string("idle") : st;
+        agent_live_status_[id] = normalize_agent_status(effective_st);
+    }
     for (const std::string& id : json_string_array(json_extract_value(settings_json, "subagent_ids"))) {
-        note_subagent(id, "idle");
+        if (std::find(live_subagent_ids_.begin(), live_subagent_ids_.end(), id) == live_subagent_ids_.end()) {
+            add_unique_name(live_subagent_ids_, id);
+        }
     }
     refresh_actor_state_sidebar(settings_json);
     refresh_agents_sidebar(settings_json);
@@ -6625,11 +7157,29 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
         }
     }
     if (json_extract_string(json, "type") == "subagent") {
+        const std::string data_json = json_extract_value(json, "data");
         const std::string id = json_extract_string(json, "text");
-        const std::string status = json_extract_string(json, "status");
+        const std::string status = data_json.empty() ? json_extract_string(json, "status")
+                                                     : json_extract_string(data_json, "status");
+        const std::string parent_id = data_json.empty() ? json_extract_string(json, "parent_id")
+                                                        : json_extract_string(data_json, "parent_id");
         std::lock_guard<std::mutex> lock(self->state_mu_);
-        self->pending_subagent_notes_.push_back({id, status.empty() ? "running" : status});
+        self->pending_subagent_notes_.push_back({id, status.empty() ? "running" : status, parent_id});
         return;
+    }
+    {
+        const std::string ev_type = json_extract_string(json, "type");
+        if (ev_type == "tool_call" || ev_type == "observation") {
+            const std::string data_json = json_extract_value(json, "data");
+            const std::string sub_id = data_json.empty() ? std::string{} : json_extract_string(data_json, "subagent_id");
+            if (!sub_id.empty()) {
+                const std::string tool_name = json_extract_string(json, "tool_name");
+                const std::string next_status =
+                    ev_type == "tool_call" ? ("tool:" + tool_name) : std::string("running");
+                std::lock_guard<std::mutex> lock(self->state_mu_);
+                self->pending_subagent_notes_.push_back({sub_id, next_status, ""});
+            }
+        }
     }
     if (json_extract_string(json, "type") == "stt_partial") {
         const std::string partial = json_extract_string(json, "text");

@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 517,
+  "key_count": 522,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -416,8 +416,11 @@
       "session_menu.open",
       "sidebar.agent_laya",
       "sidebar.agent_state",
+      "sidebar.agent_state_scoped",
       "sidebar.agents_section",
       "sidebar.agents_section_count",
+      "sidebar.capabilities_section",
+      "sidebar.capabilities_section_count",
       "sidebar.chats",
       "sidebar.connected",
       "sidebar.decisions",
@@ -444,6 +447,8 @@
       "sidebar.todos_empty",
       "sidebar.todos_section",
       "sidebar.todos_section_count",
+      "sidebar.tools_section",
+      "sidebar.tools_section_count",
       "status.agent_failed_prefix",
       "status.agent_still_starting",
       "status.answer_question",
@@ -2480,6 +2485,11 @@
     },
     {
       "module": "shell",
+      "key": "sidebar.agent_state_scoped",
+      "en": "STATE · {agent}"
+    },
+    {
+      "module": "shell",
       "key": "sidebar.agents_section",
       "en": "AGENTS"
     },
@@ -2487,6 +2497,16 @@
       "module": "shell",
       "key": "sidebar.agents_section_count",
       "en": "AGENTS ({count})"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.capabilities_section",
+      "en": "CAPABILITIES"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.capabilities_section_count",
+      "en": "CAPABILITIES ({count})"
     },
     {
       "module": "shell",
@@ -2617,6 +2637,16 @@
       "module": "shell",
       "key": "sidebar.todos_section_count",
       "en": "TODOS ({count})"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.tools_section",
+      "en": "Tools"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.tools_section_count",
+      "en": "Tools ({count})"
     },
     {
       "module": "shell",

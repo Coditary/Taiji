@@ -123,7 +123,8 @@ type settingsPayload struct {
 	StreamPacing        string            `json:"stream_pacing,omitempty"`
 	CouncilEnabled      bool              `json:"council_enabled,omitempty"`
 	CouncilActors       []string          `json:"council_actors,omitempty"`
-	SubAgentIDs         []string          `json:"subagent_ids,omitempty"`
+	SubAgentIDs         []string               `json:"subagent_ids,omitempty"`
+	SubAgents           []session.SubAgentMeta `json:"subagents,omitempty"`
 
 	BuiltinToolsAvailable []string `json:"builtin_tools_available,omitempty"`
 	BuiltinToolsAllow     []string `json:"builtin_tools_allow,omitempty"`
@@ -278,6 +279,7 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		out.CouncilEnabled = st.CouncilEnabled
 		out.CouncilActors = append([]string(nil), st.CouncilActors...)
 		out.SubAgentIDs = st.PersistentSubAgentIDs()
+		out.SubAgents = st.PersistentSubAgentMetas()
 		out.BuiltinToolsAllow = append([]string(nil), st.BuiltinToolsAllow...)
 		out.BuiltinToolsDeny = append([]string(nil), st.BuiltinToolsDeny...)
 		appendDenyRulesForHiddenTools(&out)

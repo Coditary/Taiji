@@ -96,6 +96,51 @@ func SyncBuiltinDenyFromPermissions(st *session.Settings, rules []taijicfg.Permi
 	st.BuiltinToolsDeny = next
 }
 
+// SetToolPermission sets the effective wildcard permission ("allow", "ask", or "deny")
+// for a single tool, persists it globally, binds it live on the tool registry, and
+// syncs session allow/deny lists.
+func SetToolPermission(cfg *taijicfg.Config, toolReg *tools.Registry, st *session.Settings, toolName, effect string) error {
+	name := strings.TrimSpace(toolName)
+	eff := strings.ToLower(strings.TrimSpace(effect))
+	if name == "" {
+		return nil
+	}
+	if eff != "allow" && eff != "ask" && eff != "deny" {
+		return nil
+	}
+	var rules []PermissionRule
+	if cfg != nil {
+		for _, r := range cfg.Permissions {
+			if strings.TrimSpace(r.Action) == name && (strings.TrimSpace(r.Resource) == "" || strings.TrimSpace(r.Resource) == "*") {
+				continue
+			}
+			rules = append(rules, PermissionRule{
+				Action:   r.Action,
+				Resource: r.Resource,
+				Effect:   r.Effect,
+			})
+		}
+	}
+	rules = append(rules, PermissionRule{Action: name, Resource: "*", Effect: eff})
+	if err := ApplyPermissionRules(cfg, toolReg, rules); err != nil {
+		return err
+	}
+	if cfg != nil && st != nil {
+		SyncBuiltinDenyFromPermissions(st, cfg.Permissions)
+		var nextAllow []string
+		for _, a := range st.BuiltinToolsAllow {
+			if strings.TrimSpace(a) != name {
+				nextAllow = append(nextAllow, a)
+			}
+		}
+		if eff == "allow" {
+			nextAllow = append(nextAllow, name)
+		}
+		st.BuiltinToolsAllow = nextAllow
+	}
+	return nil
+}
+
 func NormalizeStringList(in []string) []string {
 	if in == nil {
 		return []string{}

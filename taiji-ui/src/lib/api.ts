@@ -313,6 +313,24 @@ export const api = {
     );
   },
 
+  setToolPermission: (
+    projectRoot: string,
+    sessionId: string,
+    toolName: string,
+    effect: 'allow' | 'ask' | 'deny',
+  ) =>
+    request<ContextPanelSnapshot>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/tools/permission`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          project_root: projectRoot,
+          tool_name: toolName,
+          effect,
+        }),
+      },
+    ),
+
   getAgentTranscript: (projectRoot: string, sessionId: string, agentId: string) => {
     const params = new URLSearchParams({ project_root: projectRoot });
     return request<{ agent_id: string; transcript: string }>(
