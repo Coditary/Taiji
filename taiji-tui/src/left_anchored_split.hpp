@@ -57,5 +57,7 @@ class LeftAnchoredSplit : public tuinator::Widget {
     int default_left_width_;
     int left_width_;
     bool dragging_ = false;
+    bool left_hovered_ = false;
+    bool right_hovered_ = false;
     std::function<void(int width)> on_left_resize_;
 };

@@ -60,5 +60,7 @@ class RightAnchoredSplit : public tuinator::Widget {
     int default_sidebar_width_;
     int sidebar_width_;
     bool dragging_ = false;
+    bool main_hovered_ = false;
+    bool sidebar_hovered_ = false;
     std::function<void(int width)> on_sidebar_resize_;
 };

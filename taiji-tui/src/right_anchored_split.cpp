@@ -211,15 +211,36 @@ tuinator::Widget* RightAnchoredSplit::hit_test(tuinator::Point point) {
 }
 
 bool RightAnchoredSplit::route_mouse_to_child(const tuinator::MouseEvent& mouse) {
+    const bool is_move = mouse.action == tuinator::MouseAction::Move;
+    const bool in_main = main_ != nullptr && main_->bounds().contains(mouse.position);
+    const bool in_sidebar = sidebar_ != nullptr && sidebar_->bounds().contains(mouse.position);
+
+    if (is_move) {
+        if (main_hovered_ && !in_main && main_ != nullptr) {
+            main_hovered_ = false;
+            main_->handle_event(mouse);
+        }
+        if (sidebar_hovered_ && !in_sidebar && sidebar_ != nullptr) {
+            sidebar_hovered_ = false;
+            sidebar_->handle_event(mouse);
+        }
+    }
+
     if (!bounds_.contains(mouse.position)) {
         return false;
     }
 
-    if (main_ != nullptr && main_->bounds().contains(mouse.position)) {
+    if (in_main) {
+        if (is_move) {
+            main_hovered_ = true;
+        }
         return main_->handle_event(mouse);
     }
 
-    if (sidebar_ != nullptr && sidebar_->bounds().contains(mouse.position)) {
+    if (in_sidebar) {
+        if (is_move) {
+            sidebar_hovered_ = true;
+        }
         return sidebar_->handle_event(mouse);
     }
 

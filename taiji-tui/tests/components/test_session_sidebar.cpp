@@ -1,10 +1,17 @@
+#include <tuinator/backend/memory_backend.hpp>
+#include <tuinator/core/application.hpp>
+#include <tuinator/render/canvas.hpp>
+#include <tuinator/render/paint_context.hpp>
 #include <tuinator/testing/app_driver.hpp>
 #include <tuinator/testing/widget_query.hpp>
 
+#include "left_anchored_split.hpp"
 #include "scenes/scenes.hpp"
 #include "session_sidebar.hpp"
 #include "support/test_harness.hpp"
+#include "ui_anim.hpp"
 #include "ui_test_ids.hpp"
+#include "ui_theme.hpp"
 
 TAIJI_TUI_TEST(session_sidebar_lists_fixture_sessions) {
     tuinator::testing::AppDriver driver({32, 14}, taiji::ui::test_scenes::make_session_sidebar());
@@ -399,4 +406,262 @@ TAIJI_TUI_TEST(session_sidebar_collapses_and_expands_sections) {
     TAIJI_TUI_CHECK(chats_reopened.find("Loose Chat") != std::string::npos);
     TAIJI_TUI_CHECK(chats_reopened.find("AlphaFolder") == std::string::npos);
     TAIJI_TUI_CHECK(chats_reopened.find("BetaProj") == std::string::npos);
+}
+
+namespace {
+
+void restore_sidebar_test_theme() {
+    static tuinator::Application anchor(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(anchor, "dark");
+}
+
+int find_cell_row(const tuinator::MemoryTerminalBackend& backend, const std::string& needle) {
+    const auto& rows = backend.cells();
+    for (int y = 0; y < static_cast<int>(rows.size()); ++y) {
+        std::string line;
+        for (const auto& cell : rows[static_cast<std::size_t>(y)]) {
+            line += cell.glyph.empty() ? std::string(1, static_cast<char>(cell.ch)) : cell.glyph;
+        }
+        if (line.find(needle) != std::string::npos) {
+            return y;
+        }
+    }
+    return -1;
+}
+
+void paint_sidebar_into(SessionSidebar& sidebar, tuinator::MemoryTerminalBackend& backend, int w, int h) {
+    sidebar.layout({0, 0, w, h});
+    backend.init();
+    backend.begin_frame();
+    tuinator::Canvas canvas(backend);
+    canvas.set_glyphs(ui_app_theme().glyphs);
+    tuinator::PaintContext ctx{canvas, ui_app_theme()};
+    sidebar.paint(ctx);
+    backend.end_frame();
+}
+
+} // namespace
+
+TAIJI_TUI_TEST(session_sidebar_active_bar_is_flush_left) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    const char* json = R"json({
+  "current_project": "user:chats",
+  "current_session": "c1",
+  "folders": [],
+  "projects": [],
+  "chats": [
+    { "id": "c1", "name": "ActiveChat", "created_at": "2026-12-23T12:00:00Z" },
+    { "id": "c2", "name": "OtherChat", "created_at": "2026-12-23T12:00:00Z" }
+  ]
+})json";
+    SessionSidebar sidebar(ui_app_theme(), nullptr, nullptr, nullptr);
+    sidebar.apply_list_json(json);
+
+    constexpr int kW = 36;
+    constexpr int kH = 16;
+    tuinator::MemoryTerminalBackend backend({kW, kH});
+    paint_sidebar_into(sidebar, backend, kW, kH);
+
+    const int active_y = find_cell_row(backend, "ActiveChat");
+    const int other_y = find_cell_row(backend, "OtherChat");
+    TAIJI_TUI_CHECK(active_y >= 0);
+    TAIJI_TUI_CHECK(other_y >= 0);
+    if (active_y < 0 || other_y < 0) {
+        restore_sidebar_test_theme();
+        return;
+    }
+
+    const auto& active_row = backend.cells()[static_cast<std::size_t>(active_y)];
+    const auto& other_row = backend.cells()[static_cast<std::size_t>(other_y)];
+    // Active indicator bar must be flush against the left edge (column 0), not floating inside padding.
+    TAIJI_TUI_CHECK(active_row[0].glyph == "▎");
+    TAIJI_TUI_CHECK(active_row[0].style.foreground_rgb.has_value());
+    TAIJI_TUI_CHECK(*active_row[0].style.foreground_rgb == ui_session_active_bar());
+    // Active row uses a very subtle tint derived from sidebar_bg + text (lighter than list_active_bg).
+    const tuinator::Rgb expected_active_bg = ui_lerp_rgb(ui_sidebar_bg(), ui_text(), 0.08);
+    TAIJI_TUI_CHECK(active_row[0].style.background_rgb.has_value());
+    TAIJI_TUI_CHECK(*active_row[0].style.background_rgb == expected_active_bg);
+    TAIJI_TUI_CHECK(active_row[4].style.background_rgb.has_value());
+    TAIJI_TUI_CHECK(*active_row[4].style.background_rgb == expected_active_bg);
+    TAIJI_TUI_CHECK(!(expected_active_bg == ui_sidebar_bg()));
+    TAIJI_TUI_CHECK(!(expected_active_bg == ui_list_active_bg()));
+    // Active and inactive chat names stay slightly indented (column 4: 2 chars less than the old column 6).
+    TAIJI_TUI_CHECK(active_row[4].glyph == "A");
+    TAIJI_TUI_CHECK(other_row[4].glyph == "O");
+
+    restore_sidebar_test_theme();
+}
+
+TAIJI_TUI_TEST(session_sidebar_clears_hover_when_pointer_leaves_horizontally_in_split) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    const char* json = R"json({
+  "current_project": "/home/demo/f1",
+  "current_session": "s1",
+  "folders": [{
+    "root": "/home/demo/f1",
+    "name": "Alpha",
+    "sessions": [
+      { "id": "s1", "name": "ActiveChat", "created_at": "2026-12-23T12:00:00Z" },
+      { "id": "s2", "name": "HoverChat", "created_at": "2026-12-23T12:00:00Z" }
+    ]
+  }],
+  "projects": [],
+  "chats": []
+})json";
+
+    class EmptyRightPane : public tuinator::Widget {
+      public:
+        tuinator::Size preferred_size() const override { return {20, 10}; }
+        void paint(tuinator::PaintContext&) const override {}
+    };
+
+    auto nav = std::make_unique<SessionSidebar>(ui_app_theme(), nullptr, nullptr, nullptr);
+    SessionSidebar* sidebar = nav.get();
+    sidebar->apply_list_json(json);
+    auto split = std::make_unique<LeftAnchoredSplit>(std::move(nav), std::make_unique<EmptyRightPane>(), 26);
+
+    tuinator::testing::AppDriver driver({72, 18}, std::move(split));
+    driver.present();
+
+    // Hover the folder header inside the left sidebar -> chevron and '+' appear.
+    driver.hover(taiji::ui::test_id::project_header("/home/demo/f1"));
+    driver.present();
+    const std::string hovered_folder = driver.snapshot_text();
+    TAIJI_TUI_CHECK(hovered_folder.find("▾") != std::string::npos);
+    TAIJI_TUI_CHECK(hovered_folder.find(u8"󰐕") != std::string::npos);
+
+    // Move horizontally into the right pane -> folder hover indicators must clear immediately.
+    tuinator::MouseEvent leave_to_right;
+    leave_to_right.position = {40, 4};
+    leave_to_right.action = tuinator::MouseAction::Move;
+    driver.root().handle_event(leave_to_right);
+    driver.present();
+    const std::string after_right_exit = driver.snapshot_text();
+    TAIJI_TUI_CHECK(after_right_exit.find("▾") == std::string::npos);
+    TAIJI_TUI_CHECK(after_right_exit.find(u8"󰐕") == std::string::npos);
+
+    // Hover a chat row -> background becomes badge_bg.
+    driver.hover(taiji::ui::test_id::session_row("s2"));
+    driver.present();
+    const auto hovered_style = driver.analyze_selector(taiji::ui::test_id::session_row("s2"));
+    TAIJI_TUI_CHECK(hovered_style.left_background.has_value());
+    TAIJI_TUI_CHECK(*hovered_style.left_background == ui_badge_bg());
+
+    // Move horizontally onto the divider column -> chat row hover background must clear.
+    tuinator::MouseEvent leave_to_divider;
+    leave_to_divider.position = {26, 4};
+    leave_to_divider.action = tuinator::MouseAction::Move;
+    driver.root().handle_event(leave_to_divider);
+    driver.present();
+    const auto unhovered_style = driver.analyze_selector(taiji::ui::test_id::session_row("s2"));
+    TAIJI_TUI_CHECK(unhovered_style.left_background.has_value());
+    TAIJI_TUI_CHECK(*unhovered_style.left_background == ui_sidebar_bg());
+
+    restore_sidebar_test_theme();
+}
+
+TAIJI_TUI_TEST(session_sidebar_rows_follow_live_theme_changes) {
+    tuinator::Application bootstrap(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(bootstrap, "dark");
+
+    // Simulate ChatApp constructing SessionSidebar once with the initial dark theme.
+    SessionSidebar sidebar(ui_app_theme(), nullptr, nullptr, nullptr);
+  const char* json = R"json({
+  "current_project": "user:chats",
+  "current_session": "c1",
+  "folders": [{
+    "root": "/home/demo/f1",
+    "name": "MyFolder",
+    "sessions": []
+  }],
+  "projects": [{
+    "root": "/home/demo/p1",
+    "name": "MyProject",
+    "sessions": []
+  }],
+  "chats": [
+    { "id": "c1", "name": "ActiveChat", "created_at": "2026-12-23T12:00:00Z" },
+    { "id": "c2", "name": "OtherChat", "created_at": "2026-12-23T12:00:00Z" }
+  ]
+})json";
+    sidebar.apply_list_json(json);
+
+    constexpr int kW = 36;
+    constexpr int kH = 22;
+
+    // Switch live to gruvbox_light without recreating SessionSidebar.
+    ui_apply_stylesheet(bootstrap, "gruvbox_light");
+    const tuinator::Rgb light_inactive = ui_lerp_rgb(ui_secondary_text(), ui_quick_action_code(), 0.55);
+    const tuinator::Rgb light_bar = ui_session_active_bar();
+    const tuinator::Rgb light_active_fg = ui_lerp_rgb(ui_list_active_fg(), ui_session_active_bar(), 0.45);
+    const tuinator::Rgb light_folder_icon = ui_status_warn();
+    const tuinator::Rgb light_project_icon = ui_git_branch_accent();
+    {
+        tuinator::MemoryTerminalBackend backend({kW, kH});
+        paint_sidebar_into(sidebar, backend, kW, kH);
+        const int active_y = find_cell_row(backend, "ActiveChat");
+        const int other_y = find_cell_row(backend, "OtherChat");
+        const int folder_y = find_cell_row(backend, "MyFolder");
+        const int project_y = find_cell_row(backend, "MyProject");
+        TAIJI_TUI_CHECK(active_y >= 0 && other_y >= 0 && folder_y >= 0 && project_y >= 0);
+        if (active_y >= 0 && other_y >= 0 && folder_y >= 0 && project_y >= 0) {
+            const auto& active_row = backend.cells()[static_cast<std::size_t>(active_y)];
+            const auto& other_row = backend.cells()[static_cast<std::size_t>(other_y)];
+            const auto& folder_row = backend.cells()[static_cast<std::size_t>(folder_y)];
+            const auto& project_row = backend.cells()[static_cast<std::size_t>(project_y)];
+            TAIJI_TUI_CHECK(other_row[4].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*other_row[4].style.foreground_rgb == light_inactive);
+            TAIJI_TUI_CHECK(!(*other_row[4].style.foreground_rgb == ui_text()));
+            TAIJI_TUI_CHECK(!(*other_row[4].style.foreground_rgb == light_active_fg));
+            TAIJI_TUI_CHECK(active_row[4].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*active_row[4].style.foreground_rgb == light_active_fg);
+            TAIJI_TUI_CHECK(!(*active_row[4].style.foreground_rgb == ui_list_active_fg()));
+            TAIJI_TUI_CHECK(active_row[0].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*active_row[0].style.foreground_rgb == light_bar);
+            TAIJI_TUI_CHECK(folder_row[2].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*folder_row[2].style.foreground_rgb == light_folder_icon);
+            TAIJI_TUI_CHECK(project_row[2].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*project_row[2].style.foreground_rgb == light_project_icon);
+        }
+    }
+
+    // Switch live to nord on the exact same instance and verify colors change to nord.
+    ui_apply_stylesheet(bootstrap, "nord");
+    const tuinator::Rgb nord_inactive = ui_lerp_rgb(ui_secondary_text(), ui_quick_action_code(), 0.55);
+    const tuinator::Rgb nord_active_fg = ui_lerp_rgb(ui_list_active_fg(), ui_session_active_bar(), 0.45);
+    const tuinator::Rgb nord_bar = ui_session_active_bar();
+    const tuinator::Rgb nord_folder_icon = ui_status_warn();
+    const tuinator::Rgb nord_project_icon = ui_git_branch_accent();
+    TAIJI_TUI_CHECK(!(nord_inactive == light_inactive));
+    {
+        tuinator::MemoryTerminalBackend backend({kW, kH});
+        paint_sidebar_into(sidebar, backend, kW, kH);
+        const int active_y = find_cell_row(backend, "ActiveChat");
+        const int other_y = find_cell_row(backend, "OtherChat");
+        const int folder_y = find_cell_row(backend, "MyFolder");
+        const int project_y = find_cell_row(backend, "MyProject");
+        TAIJI_TUI_CHECK(active_y >= 0 && other_y >= 0 && folder_y >= 0 && project_y >= 0);
+        if (active_y >= 0 && other_y >= 0 && folder_y >= 0 && project_y >= 0) {
+            const auto& active_row = backend.cells()[static_cast<std::size_t>(active_y)];
+            const auto& other_row = backend.cells()[static_cast<std::size_t>(other_y)];
+            const auto& folder_row = backend.cells()[static_cast<std::size_t>(folder_y)];
+            const auto& project_row = backend.cells()[static_cast<std::size_t>(project_y)];
+            TAIJI_TUI_CHECK(other_row[4].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*other_row[4].style.foreground_rgb == nord_inactive);
+            TAIJI_TUI_CHECK(active_row[4].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*active_row[4].style.foreground_rgb == nord_active_fg);
+            TAIJI_TUI_CHECK(active_row[0].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*active_row[0].style.foreground_rgb == nord_bar);
+            TAIJI_TUI_CHECK(folder_row[2].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*folder_row[2].style.foreground_rgb == nord_folder_icon);
+            TAIJI_TUI_CHECK(project_row[2].style.foreground_rgb.has_value());
+            TAIJI_TUI_CHECK(*project_row[2].style.foreground_rgb == nord_project_icon);
+        }
+    }
+
+    restore_sidebar_test_theme();
 }

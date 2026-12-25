@@ -42,13 +42,13 @@ TAIJI_TUI_TEST(session_sidebar_shows_active_new_chat_for_draft_and_live_title) {
     sidebar.apply_list_json(json);
 
     const std::string initial = render_sidebar(sidebar, 32, 22);
-    TAIJI_TUI_CHECK(initial.find("▎ New Chat") != std::string::npos);
+    TAIJI_TUI_CHECK(initial.find("▎   New Chat") != std::string::npos);
     TAIJI_TUI_CHECK(initial.find("Old Chat") != std::string::npos);
 
     sidebar.set_draft_title("Mein erster Gedanke");
     const std::string typing = render_sidebar(sidebar, 32, 22);
     TAIJI_TUI_CHECK(typing.find("Mein erster Gedanke") != std::string::npos);
-    TAIJI_TUI_CHECK(typing.find("▎ New Chat") == std::string::npos);
+    TAIJI_TUI_CHECK(typing.find("▎   New Chat") == std::string::npos);
 
     // Backend still has placeholder name before AI picks a title -> keep typed title.
     const std::string json_placeholder = R"({

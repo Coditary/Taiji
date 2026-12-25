@@ -66,7 +66,7 @@ vertical_slots:
       relative_age_format: ["now", "<N>m", "<N>h", "<N>d"]
       states:
         inactive: { active_bar: none }
-        active: { active_bar: "▎", full_row_bg: list_active_bg, bold_title: true }
+        active: { active_bar: "▎", full_row_bg: subtle_active_bg, bold_title: true }
         hovered: { full_row_bg: badge_bg, uniform_across_label_and_timestamp: true }
         generating: { status_glyph: braille_spinner }
         just_completed: { status_glyph: "✓", pulse_ms: 2800, color: status_ok }

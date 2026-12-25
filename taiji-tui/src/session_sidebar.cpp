@@ -127,6 +127,31 @@ std::vector<std::string> json_split_objects(const std::string& array_json) {
 
 constexpr const char* kProjectNewGlyph = u8"󰐕";
 constexpr int kSidebarPadX = 2;
+constexpr int kSessionIndentCols = 2;
+
+tuinator::Style live_label_style() {
+    tuinator::Style style = ui_app_theme().label;
+    if (!style.foreground_rgb.has_value()) {
+        style.foreground_rgb = ui_text();
+    }
+    return style;
+}
+
+tuinator::Rgb active_row_bg() {
+    return ui_lerp_rgb(ui_sidebar_bg(), ui_text(), 0.08);
+}
+
+tuinator::Rgb active_session_fg() {
+    return ui_lerp_rgb(ui_list_active_fg(), ui_session_active_bar(), 0.45);
+}
+
+tuinator::Rgb inactive_session_fg() {
+    return ui_lerp_rgb(ui_secondary_text(), ui_quick_action_code(), 0.55);
+}
+
+tuinator::Rgb section_header_fg() {
+    return ui_lerp_rgb(ui_section_heading(), ui_secondary_text(), 0.35);
+}
 
 std::string normalize_draft_title(const std::string& raw) {
     std::string out;
@@ -941,7 +966,7 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             pill_fill.background_rgb = pill_bg;
             ctx.canvas.fill_rect({pad, paint_y, pill_w, 1}, ' ', pill_fill);
 
-            tuinator::Style lbl_style = hovered ? theme_.label : ui_secondary_style(theme_);
+            tuinator::Style lbl_style = hovered ? live_label_style() : ui_secondary_style(theme_);
             lbl_style.background_rgb = pill_bg;
             const std::string text = truncate_label(row.label, pill_w);
             ctx.canvas.draw_text({pad + 1, paint_y}, text, ui_resolve_panel_text(lbl_style, pill_bg));
@@ -960,9 +985,9 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
 
         if (row.kind == Row::Kind::SectionHeader) {
             tuinator::Style row_fill = ui_sidebar_panel_style();
-            tuinator::Style heading_style = theme_.label;
+            tuinator::Style heading_style = live_label_style();
             heading_style.bold = true;
-            heading_style.foreground_rgb = ui_section_heading();
+            heading_style.foreground_rgb = section_header_fg();
             heading_style.background_rgb = ui_sidebar_bg();
             if (drag_active_ && row_index == drag_source_row_) {
                 heading_style.dim = true;
@@ -1022,25 +1047,29 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         }
 
         tuinator::Style row_fill = ui_sidebar_panel_style();
-        tuinator::Style style = theme_.label;
+        tuinator::Style style = live_label_style();
         style.background_rgb = ui_sidebar_bg();
         if (row.kind == Row::Kind::SectionHeader) {
             style.bold = true;
-            style.foreground_rgb = ui_section_heading();
+            style.foreground_rgb = section_header_fg();
             style.background_rgb = ui_sidebar_bg();
         } else if (row.kind == Row::Kind::ProjectHeader) {
             style.bold = true;
             style.foreground_rgb = ui_section_heading();
             style.background_rgb = ui_sidebar_bg();
         } else if (row.active) {
-            style = theme_.label;
+            style = live_label_style();
             style.bold = true;
-            style.foreground_rgb = ui_list_active_fg();
-            style.background_rgb = ui_list_active_bg();
-            row_fill.background_rgb = ui_list_active_bg();
+            style.foreground_rgb = active_session_fg();
+            const tuinator::Rgb active_bg = row_index == hovered_row_ ? ui_badge_bg() : active_row_bg();
+            style.background_rgb = active_bg;
+            row_fill.background_rgb = active_bg;
         } else if (row_index == hovered_row_) {
+            style.foreground_rgb = ui_text();
             style.background_rgb = ui_badge_bg();
             row_fill.background_rgb = ui_badge_bg();
+        } else if (row.kind == Row::Kind::Session) {
+            style.foreground_rgb = inactive_session_fg();
         }
         if (drag_active_ && row_index == drag_source_row_) {
             style.dim = true;
@@ -1051,7 +1080,7 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             style.underline = true;
         }
         if (session_complete_ms > 0) {
-            tuinator::Rgb base_bg = row.active ? ui_list_active_bg() : ui_sidebar_bg();
+            tuinator::Rgb base_bg = row.active ? active_row_bg() : ui_sidebar_bg();
             if (row_fill.background_rgb.has_value()) {
                 base_bg = *row_fill.background_rgb;
             }
@@ -1078,11 +1107,9 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         } else if (row.kind == Row::Kind::EmptyHint) {
             style.dim = true;
             style.foreground_rgb = ui_secondary_text();
-            text = "    " + row.label;
-        } else if (row.active) {
-            text = row.label;
+            text = "  " + row.label;
         } else {
-            text = "    " + row.label;
+            text = row.label;
         }
 
         const bool show_action =
@@ -1107,20 +1134,17 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
 
         const std::string suffix_draw = row.suffix;
         const int suffix_cols = suffix_draw.empty() ? 0 : tuinator::text_display_width(suffix_draw) + 1;
-        const int inactive_indent_cols = left_draw.empty() ? 4 : 0;
-        const int active_prefix_cols =
-            row.active ? tuinator::text_display_width("  ▎ ") + left_indicator_cols
-                       : (row.kind == Row::Kind::ProjectHeader ? 0 : inactive_indent_cols + left_indicator_cols);
+        const int prefix_cols = row.kind == Row::Kind::Session ? kSessionIndentCols + left_indicator_cols : 0;
         const int label_cols =
-            std::max(4, bounds_.width - pad * 2 - suffix_cols - new_btn_cols - active_prefix_cols);
-        if (row.kind == Row::Kind::Session && !row.active && !left_draw.empty()) {
+            std::max(4, bounds_.width - pad * 2 - suffix_cols - new_btn_cols - prefix_cols);
+        if (row.kind == Row::Kind::Session && !left_draw.empty()) {
             text = truncate_label(row.label, label_cols);
         } else {
             text = truncate_label(text, label_cols);
         }
 
         const auto resolve_row_text = [&](const tuinator::Style& s) {
-            if (session_complete_ms > 0 && row_fill.background_rgb.has_value()) {
+            if (row_fill.background_rgb.has_value()) {
                 return ui_resolve_panel_text(s, *row_fill.background_rgb);
             }
             return ui_resolve_sidebar_text(ctx, *this, s);
@@ -1128,24 +1152,44 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         const tuinator::Style draw_style = resolve_row_text(style);
         const tuinator::Style left_draw_style = resolve_row_text(left_style);
         if (row.active) {
-            tuinator::Style indent = draw_style;
-            ctx.canvas.draw_text({pad, paint_y}, "  ", indent);
             tuinator::Style bar = draw_style;
             bar.foreground_rgb = ui_session_active_bar();
             bar.bold = true;
-            const int bar_x = pad + tuinator::text_display_width("  ");
-            ctx.canvas.draw_text({bar_x, paint_y}, "▎", bar);
-            int label_x = bar_x + tuinator::text_display_width("▎") + 1;
+            ctx.canvas.draw_text({0, paint_y}, "▎", bar);
+            int label_x = pad + kSessionIndentCols;
             if (!left_draw.empty()) {
                 ctx.canvas.draw_text({label_x, paint_y}, left_draw, left_draw_style);
                 label_x += tuinator::text_display_width(left_draw) + 1;
             }
             ctx.canvas.draw_text({label_x, paint_y}, text, draw_style);
-        } else if (!left_draw.empty() && row.kind == Row::Kind::Session) {
-            int label_x = pad + inactive_indent_cols;
-            ctx.canvas.draw_text({label_x, paint_y}, left_draw, left_draw_style);
-            label_x += tuinator::text_display_width(left_draw) + 1;
+        } else if (row.kind == Row::Kind::Session) {
+            int label_x = pad + kSessionIndentCols;
+            if (!left_draw.empty()) {
+                ctx.canvas.draw_text({label_x, paint_y}, left_draw, left_draw_style);
+                label_x += tuinator::text_display_width(left_draw) + 1;
+            }
             ctx.canvas.draw_text({label_x, paint_y}, text, draw_style);
+        } else if (row.kind == Row::Kind::ProjectHeader) {
+            int cursor_x = pad;
+            const bool collapsed = is_project_collapsed(row.project_root);
+            if (row_index == hovered_row_) {
+                const char* chevron = collapsed ? "▸" : "▾";
+                tuinator::Style chevron_style = draw_style;
+                chevron_style.foreground_rgb = ui_secondary_text();
+                chevron_style.bold = false;
+                ctx.canvas.draw_text({cursor_x, paint_y}, chevron, resolve_row_text(chevron_style));
+                cursor_x += tuinator::text_display_width(chevron) + 1;
+            }
+            const char* icon = row.is_project ? kNfProject : (collapsed ? kNfFolder : kNfFolderOpen);
+            tuinator::Style icon_style = draw_style;
+            icon_style.foreground_rgb = row.is_project ? ui_git_branch_accent() : ui_status_warn();
+            icon_style.bold = false;
+            ctx.canvas.draw_text({cursor_x, paint_y}, icon, resolve_row_text(icon_style));
+            cursor_x += tuinator::text_display_width(icon) + 1;
+            const int name_max = std::max(0, bounds_.width - pad - new_btn_cols - cursor_x);
+            if (name_max > 0) {
+                ctx.canvas.draw_text({cursor_x, paint_y}, truncate_label(row.label, name_max), draw_style);
+            }
         } else {
             ctx.canvas.draw_text({pad, paint_y}, text, draw_style);
         }
@@ -1160,6 +1204,9 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         }
         if (!suffix_draw.empty()) {
             tuinator::Style suffix_style = ui_secondary_style(theme_);
+            if (row.active) {
+                suffix_style.foreground_rgb = ui_lerp_rgb(ui_secondary_text(), ui_text(), 0.25);
+            }
             if (style.background_rgb.has_value()) {
                 suffix_style.background_rgb = style.background_rgb;
             } else if (row_fill.background_rgb.has_value()) {
