@@ -2017,6 +2017,54 @@ void ChatApp::hide_question_prompt() {
     app_.repaint_all();
 }
 
+bool ChatApp::has_pending_question_for_agent(const std::string& id) const {
+    if (id.empty()) {
+        return false;
+    }
+    if (pending_agent_questions_.count(id) > 0) {
+        return true;
+    }
+    return !active_primary_agent_id_.empty() && id == active_primary_agent_id_ &&
+           pending_agent_questions_.count("") > 0;
+}
+
+void ChatApp::apply_restored_permission_prompt(QuestionPromptUpdate prompt) {
+    pending_agent_questions_[""] = prompt;
+    question_is_restored_ = true;
+    question_restored_action_ = prompt.questions.empty() ? std::string{} : prompt.questions[0].action;
+    show_question_prompt(prompt);
+    if (!active_primary_agent_id_.empty()) {
+        update_agent_live_status(active_primary_agent_id_, "waiting", "ASKING");
+    }
+    publish_agent_state("");
+}
+
+void ChatApp::apply_restored_permission_for_test(const std::string& request_id, const std::string& action,
+                                                 const std::string& resource, const std::string& target,
+                                                 const std::string& created_at) {
+    QuestionComposer::QuestionInfo q;
+    q.header = "Permission";
+    q.action = action;
+    q.resource = resource;
+    q.target = target;
+    q.created_at = created_at;
+    q.custom = false;
+    q.options = {
+        {"Allow", ""},
+        {"Allow always", ""},
+        {"Deny", ""},
+        {"Deny always", ""},
+    };
+    QuestionPromptUpdate prompt;
+    prompt.request_id = request_id;
+    prompt.questions.push_back(std::move(q));
+    apply_restored_permission_prompt(std::move(prompt));
+}
+
+void ChatApp::set_worker_busy_for_test(bool busy) {
+    worker_busy_ = busy;
+}
+
 void ChatApp::restore_pending_permission_from_backend() {
     if (taiji_handle_ == 0 || question_prompt_active_) {
         return;
@@ -2054,9 +2102,7 @@ void ChatApp::restore_pending_permission_from_backend() {
     QuestionPromptUpdate prompt;
     prompt.request_id = req_id;
     prompt.questions.push_back(std::move(q));
-    question_is_restored_ = true;
-    question_restored_action_ = prompt.questions[0].action;
-    show_question_prompt(prompt);
+    apply_restored_permission_prompt(std::move(prompt));
 }
 
 void ChatApp::submit_question_answers(const std::string& request_id,
@@ -2064,15 +2110,31 @@ void ChatApp::submit_question_answers(const std::string& request_id,
     const bool was_restored = question_is_restored_;
     const std::string restored_action = question_restored_action_;
     std::string owner_id;
+    bool found_owner = false;
     for (auto it = pending_agent_questions_.begin(); it != pending_agent_questions_.end(); ++it) {
         if (it->second.request_id == request_id) {
             owner_id = it->first;
+            found_owner = true;
             pending_agent_questions_.erase(it);
             break;
         }
     }
-    if (!owner_id.empty()) {
-        update_agent_live_status(owner_id, "running", "THINKING");
+    if (was_restored) {
+        pending_agent_questions_.erase("");
+    }
+    const std::string status_owner =
+        (was_restored || (found_owner && owner_id.empty())) ? active_primary_agent_id_ : owner_id;
+    if (!status_owner.empty()) {
+        if (was_restored) {
+            update_agent_live_status(status_owner, "idle", "IDLE");
+        } else {
+            const auto cit = agent_active_children_.find(status_owner);
+            if (cit != agent_active_children_.end() && !cit->second.empty()) {
+                update_agent_live_status(status_owner, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(status_owner, "running", "THINKING");
+            }
+        }
         publish_agent_state("");
     }
     if (taiji_handle_ == 0 || request_id.empty()) {
@@ -2130,6 +2192,21 @@ void ChatApp::submit_question_answers(const std::string& request_id,
 
 void ChatApp::reject_question_prompt(const std::string& request_id) {
     const bool was_restored = question_is_restored_;
+    std::string owner_id;
+    bool found_owner = false;
+    for (auto it = pending_agent_questions_.begin(); it != pending_agent_questions_.end(); ++it) {
+        if (it->second.request_id == request_id) {
+            owner_id = it->first;
+            found_owner = true;
+            pending_agent_questions_.erase(it);
+            break;
+        }
+    }
+    if (was_restored) {
+        pending_agent_questions_.erase("");
+    }
+    const std::string status_owner =
+        (was_restored || (found_owner && owner_id.empty())) ? active_primary_agent_id_ : owner_id;
     if (taiji_handle_ != 0 && !request_id.empty()) {
         if (was_restored) {
             taiji_session_resolve_pending_permission(
@@ -2141,6 +2218,19 @@ void ChatApp::reject_question_prompt(const std::string& request_id) {
     }
     if (session_nav_ != nullptr) {
         session_nav_->set_session_waiting_permission(current_session_id(), false);
+    }
+    if (!status_owner.empty()) {
+        if (was_restored || (owner_id.empty() && !worker_busy_)) {
+            update_agent_live_status(status_owner, "idle", "IDLE");
+        } else {
+            const auto cit = agent_active_children_.find(status_owner);
+            if (cit != agent_active_children_.end() && !cit->second.empty()) {
+                update_agent_live_status(status_owner, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(status_owner, "running", "THINKING");
+            }
+        }
+        publish_agent_state("");
     }
     hide_question_prompt();
     if (was_restored) {
@@ -3885,6 +3975,9 @@ std::pair<std::string, std::string> normalize_agent_status(const std::string& ra
     }
     if (raw_status == "waiting") {
         return {"waiting", "WAITING"};
+    }
+    if (raw_status == "asking") {
+        return {"waiting", "ASKING"};
     }
     if (raw_status == "done") {
         return {"done", "DONE"};
@@ -5681,7 +5774,10 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
                     item.parent_id = pit->second;
                 }
             }
-            if (const auto sit = agent_live_status_.find(id); sit != agent_live_status_.end()) {
+            if (has_pending_question_for_agent(id)) {
+                item.status_kind = "waiting";
+                item.status_text = "ASKING";
+            } else if (const auto sit = agent_live_status_.find(id); sit != agent_live_status_.end()) {
                 item.status_kind = sit->second.first;
                 item.status_text = sit->second.second;
             } else {
@@ -5740,6 +5836,10 @@ void ChatApp::update_agent_live_status(const std::string& id, const std::string&
 
 void ChatApp::refresh_parent_waiting_state(const std::string& parent_id) {
     if (parent_id.empty()) {
+        return;
+    }
+    if (has_pending_question_for_agent(parent_id)) {
+        update_agent_live_status(parent_id, "waiting", "ASKING");
         return;
     }
     const auto cit = agent_active_children_.find(parent_id);
@@ -5814,8 +5914,12 @@ void ChatApp::note_subagent(const std::string& id, const std::string& status, co
     if (status.rfind("tool:", 0) == 0) {
         const std::string tool_name = status.substr(5);
         agent_active_tool_[id] = tool_name;
-        const auto norm = normalize_agent_status(status);
-        update_agent_live_status(id, norm.first, norm.second);
+        if (has_pending_question_for_agent(id)) {
+            update_agent_live_status(id, "waiting", "ASKING");
+        } else {
+            const auto norm = normalize_agent_status(status);
+            update_agent_live_status(id, norm.first, norm.second);
+        }
         if (!effective_parent.empty()) {
             auto& vec = agent_active_children_[effective_parent];
             if (std::find(vec.begin(), vec.end(), id) == vec.end()) {
@@ -5826,7 +5930,7 @@ void ChatApp::note_subagent(const std::string& id, const std::string& status, co
         return;
     }
     if (status == "running" || status == "thinking") {
-        if (pending_agent_questions_.count(id) > 0) {
+        if (has_pending_question_for_agent(id)) {
             update_agent_live_status(id, "waiting", "ASKING");
             return;
         }
@@ -7496,6 +7600,7 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
 
     has_active_turn_ = false;
     worker_busy_ = false;
+    pending_agent_questions_.erase("");
     hide_question_prompt();
     pending_ask_user_args_.erase(turn_index);
     if (worker_visible && !active_primary_agent_id_.empty()) {
@@ -7632,10 +7737,12 @@ void ChatApp::route_subagent_tool_event(const ToolEventUpdate& update) {
     switch (update.kind) {
     case ToolEventUpdate::Kind::ToolCall:
         if (update.is_ask_user || update.tool_name == "ask_user") {
-            update_agent_live_status(sub_id, "waiting", "WAITING");
+            update_agent_live_status(sub_id, "waiting", "ASKING");
         } else {
             agent_active_tool_[sub_id] = update.tool_name;
-            if (update.tool_name == "delegate_task") {
+            if (has_pending_question_for_agent(sub_id)) {
+                update_agent_live_status(sub_id, "waiting", "ASKING");
+            } else if (update.tool_name == "delegate_task") {
                 update_agent_live_status(sub_id, "waiting", "WAITING");
             } else {
                 update_agent_live_status(sub_id, "running", "TOOL:" + shorten_agent_tool_name(update.tool_name));
@@ -7645,7 +7752,7 @@ void ChatApp::route_subagent_tool_event(const ToolEventUpdate& update) {
         break;
     case ToolEventUpdate::Kind::Observation: {
         agent_active_tool_.erase(sub_id);
-        if (pending_agent_questions_.count(sub_id) > 0) {
+        if (has_pending_question_for_agent(sub_id)) {
             update_agent_live_status(sub_id, "waiting", "ASKING");
         } else {
             const auto cit = agent_active_children_.find(sub_id);
@@ -7704,14 +7811,16 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_a
         if (update.is_ask_user || update.tool_name == "ask_user") {
             pending_ask_user_args_[update.turn_index] = update.args;
             if (live_status && !agent_id.empty()) {
-                update_agent_live_status(agent_id, "waiting", "WAITING");
+                update_agent_live_status(agent_id, "waiting", "ASKING");
                 publish_agent_state("");
             }
             break;
         }
         if (live_status && !agent_id.empty()) {
             agent_active_tool_[agent_id] = update.tool_name;
-            if (update.tool_name == "delegate_task") {
+            if (has_pending_question_for_agent(agent_id)) {
+                update_agent_live_status(agent_id, "waiting", "ASKING");
+            } else if (update.tool_name == "delegate_task") {
                 update_agent_live_status(agent_id, "waiting", "WAITING");
             } else {
                 update_agent_live_status(agent_id, "running", "TOOL:" + shorten_agent_tool_name(update.tool_name));
@@ -7754,11 +7863,15 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_a
         const std::string agent_id = update.subagent_id.empty() ? active_primary_agent_id_ : update.subagent_id;
         if (live_status && !agent_id.empty()) {
             agent_active_tool_.erase(agent_id);
-            const auto cit = agent_active_children_.find(agent_id);
-            if (cit != agent_active_children_.end() && !cit->second.empty()) {
-                update_agent_live_status(agent_id, "waiting", "WAITING");
+            if (has_pending_question_for_agent(agent_id)) {
+                update_agent_live_status(agent_id, "waiting", "ASKING");
             } else {
-                update_agent_live_status(agent_id, "running", "THINKING");
+                const auto cit = agent_active_children_.find(agent_id);
+                if (cit != agent_active_children_.end() && !cit->second.empty()) {
+                    update_agent_live_status(agent_id, "waiting", "WAITING");
+                } else {
+                    update_agent_live_status(agent_id, "running", "THINKING");
+                }
             }
             publish_agent_state("");
         }
@@ -8304,8 +8417,9 @@ bool ChatApp::apply_pending_updates() {
         changed = true;
         for (const QuestionPromptUpdate& qp : question_prompts) {
             pending_agent_questions_[qp.subagent_id] = qp;
-            if (!qp.subagent_id.empty()) {
-                update_agent_live_status(qp.subagent_id, "waiting", "ASKING");
+            const std::string owner_id = qp.subagent_id.empty() ? active_primary_agent_id_ : qp.subagent_id;
+            if (!owner_id.empty()) {
+                update_agent_live_status(owner_id, "waiting", "ASKING");
                 publish_agent_state("");
             }
             if (qp.subagent_id == viewed_agent_id_) {

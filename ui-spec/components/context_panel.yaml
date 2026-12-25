@@ -119,7 +119,7 @@ vertical_slots:
           - "One-way (sync) subagents nest as tree children under their parent agent."
           - "Standalone bidirectional (async) subagents render at top level alongside the primary agent with an active prompt composer."
           - "Opening a running subagent displays its live prompt, thinking, tool calls, and streamed output inside the canonical chat view."
-          - "When a subagent awaits a permission or ask_user prompt, show ASKING instead of THINKING and open that prompt when viewing that subagent (even if read-only)."
+          - "When any agent (primary, sync subagent, async subagent, or restored pending permission) awaits a permission or ask_user prompt, show ASKING instead of IDLE, THINKING, or WAITING and open that prompt when viewing that agent (even if read-only)."
         interactions:
           click: select_agent_for_state_panel
           double_click: open_agent_in_main_chat_view

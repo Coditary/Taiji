@@ -921,3 +921,114 @@ TAIJI_TUI_TEST(agent_message_labels_show_expect_reply_and_reply) {
     TAIJI_TUI_CHECK(screen.find("Reply from Worker:1") != std::string::npos);
     TAIJI_TUI_CHECK(screen.find("summary for user") != std::string::npos);
 }
+
+/// Primary agent shows ASKING instead of IDLE/THINKING/WAITING on live user_prompt
+/// (permission or ask_user) and returns out of ASKING when rejected with Esc.
+TAIJI_TUI_TEST(primary_agent_shows_asking_on_live_prompt_and_clears_on_reject) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("save this", "");
+    chat.set_worker_busy_for_test(true);
+
+    // ask_user tool call itself should show ASKING rather than WAITING.
+    chat.apply_agent_event_for_test(R"({"type":"tool_call","tool_name":"ask_user","is_ask_user":true})");
+    chat.poll_updates();
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+
+    // Live permission user_prompt without subagent_id belongs to primary agent -> stays ASKING.
+    chat.apply_agent_event_for_test(
+        R"({"type":"user_prompt","is_ask_user":true,"data":{"request_id":"req-main-1","questions":[{"header":"Permission","action":"memory_remember","resource":"user likes coffee","question":"Allow memory_remember?","options":[{"id":"allow","label":"Allow"},{"id":"deny","label":"Deny"}],"custom":false}]}})");
+    chat.poll_updates();
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("IDLE") == std::string::npos);
+
+    // Even if an observation event arrives while the prompt is open, keep ASKING.
+    chat.apply_agent_event_for_test(R"({"type":"observation","tool_name":"read_file","text":"ok"})");
+    chat.poll_updates();
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+
+    // Rejecting via Esc clears the pending prompt and exits ASKING.
+    tuinator::KeyPress esc;
+    esc.key = tuinator::Key::Escape;
+    app.dispatch_event(esc);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") == std::string::npos);
+}
+
+/// Restored pending permission on the main agent shows ASKING instead of IDLE in AGENTS,
+/// survives settings refreshes, and returns to IDLE when dismissed with Esc.
+TAIJI_TUI_TEST(restored_pending_permission_shows_asking_instead_of_idle) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.apply_restored_permission_for_test("req-restored-1", "memory_remember", "test memory");
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("IDLE") == std::string::npos);
+
+    // Dismissing with Esc clears ASKING and returns the primary agent to IDLE.
+    tuinator::KeyPress esc;
+    esc.key = tuinator::Key::Escape;
+    app.dispatch_event(esc);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("IDLE") != std::string::npos);
+}
+
+/// Both async subagents and persisted status:"asking" subagents display ASKING in AGENTS,
+/// and ask_user tool calls from subagents show ASKING instead of WAITING.
+TAIJI_TUI_TEST(subagents_show_asking_for_ask_user_async_and_persisted_status) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Worker:1","Reader:1"],"subagents":[{"id":"Worker:1","persona":"Worker","parent_id":"Taiji","persistent":true,"interactive":true,"execution_mode":"async","status":"asking"},{"id":"Reader:1","persona":"Reader","parent_id":"Taiji","persistent":false,"interactive":false,"execution_mode":"sync","status":"idle"}]})");
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+
+    // Sync subagent issuing ask_user tool call also switches to ASKING instead of WAITING.
+    chat.apply_agent_event_for_test(
+        R"({"type":"tool_call","tool_name":"ask_user","is_ask_user":true,"data":{"subagent_id":"Reader:1"}})");
+    chat.poll_updates();
+    app.present();
+
+    screen = memory.snapshot();
+    const std::size_t first = screen.find("ASKING");
+    TAIJI_TUI_CHECK(first != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("ASKING", first + 6) != std::string::npos);
+}

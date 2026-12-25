@@ -61,6 +61,10 @@ class ChatApp {
     void poll_updates();
     void apply_agent_event_for_test(const char* event_json);
     void apply_switched_session_settings_for_test(const std::string& settings_json);
+    void apply_restored_permission_for_test(const std::string& request_id, const std::string& action,
+                                            const std::string& resource = "", const std::string& target = "",
+                                            const std::string& created_at = "");
+    void set_worker_busy_for_test(bool busy);
     void refresh_shell_strings_for_test() { refresh_shell_strings(); }
     void set_agent_transcript_for_test(std::string id, std::string text);
     void set_agent_transcript_view_for_test(std::string id, std::string view_json);
@@ -210,7 +214,9 @@ class ChatApp {
     void focus_input();
     void show_question_prompt(const QuestionPromptUpdate& prompt);
     void hide_question_prompt();
+    void apply_restored_permission_prompt(QuestionPromptUpdate prompt);
     void restore_pending_permission_from_backend();
+    bool has_pending_question_for_agent(const std::string& id) const;
     void submit_question_answers(const std::string& request_id, std::vector<std::vector<std::string>> answers);
     void reject_question_prompt(const std::string& request_id);
     void sync_workspace_layout();
