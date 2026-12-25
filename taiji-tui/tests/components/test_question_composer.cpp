@@ -48,6 +48,22 @@ QuestionComposer::QuestionInfo real_permission_question(std::string question_tex
     return info;
 }
 
+QuestionComposer::QuestionInfo standard_question(std::string header = "Größtes Risiko",
+                                                   std::string question_text = "Was ist für dich das größte Risiko beim ersten Sauerteig-Brot?",
+                                                   bool custom = true) {
+    QuestionComposer::QuestionInfo info;
+    info.header = std::move(header);
+    info.question = std::move(question_text);
+    info.custom = custom;
+    info.options = {
+        {"Sauerteig ist nicht aktiv genug (Recommended)", ""},
+        {"Beim Formen geht etwas schief", ""},
+        {"Ofenhitze/Dampfführung stimmt nicht", ""},
+        {"Ich verplane die Gärzeiten", ""},
+    };
+    return info;
+}
+
 std::optional<tuinator::Rgb> cell_fg_at(tuinator::testing::AppDriver& driver, int x, int y) {
     const auto& cells = driver.backend().cells();
     if (y < 0 || static_cast<std::size_t>(y) >= cells.size()) {
@@ -108,6 +124,19 @@ bool row_has_left_accent(const tuinator::testing::RegionStyleAnalysis& selected,
            selected.right_background.has_value() && plain.right_background.has_value() &&
            *selected.left_background != *selected.right_background &&
            *selected.right_background == *plain.right_background;
+}
+
+bool row_has_full_pill(tuinator::testing::AppDriver& driver, const tuinator::Rect& bounds, int local_y,
+                       tuinator::Rgb fill) {
+    if (bounds.width < 6) {
+        return false;
+    }
+    const auto left = cell_bg_at(driver, bounds.x + 2, bounds.y + local_y);
+    const auto mid = cell_bg_at(driver, bounds.x + bounds.width / 2, bounds.y + local_y);
+    const auto right = cell_bg_at(driver, bounds.x + bounds.width - 3, bounds.y + local_y);
+    const auto outer = cell_bg_at(driver, bounds.x + 1, bounds.y + local_y);
+    return same_rgb(left, fill) && same_rgb(mid, fill) && same_rgb(right, fill) &&
+           same_rgb(outer, ui_main_bg());
 }
 
 int snapshot_line_of(const std::string& snapshot, const std::string& needle) {
@@ -189,10 +218,18 @@ TAIJI_TUI_TEST(question_prompt_arrows_highlight_the_whole_row_without_a_chevron)
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    const auto selected = row_colors(driver, bounds, 3);
-    const auto plain = row_colors(driver, bounds, 2);
-    TAIJI_TUI_CHECK(row_has_left_accent(selected, plain));
-    TAIJI_TUI_CHECK(driver.snapshot_text().find("›") == std::string::npos);
+    const std::string snap = driver.snapshot_text();
+    const int opt0_line = snapshot_line_of(snap, "[1] Allow");
+    const int opt1_line = snapshot_line_of(snap, "[2] Allow always");
+    TAIJI_TUI_CHECK(opt0_line >= 0 && opt1_line == opt0_line + 1);
+    const int opt1_local_y = opt1_line - bounds.y;
+    const int opt0_local_y = opt0_line - bounds.y;
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt1_local_y, ui_status_warn()));
+    TAIJI_TUI_CHECK(!row_has_full_pill(driver, bounds, opt0_local_y, ui_status_warn()));
+    // Option rows must never use a shifting chevron.
+    TAIJI_TUI_CHECK(snap.find("▸") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot_col_of(snap, opt0_line, "[1] Allow") ==
+                    snapshot_col_of(snap, opt1_line, "[2] Allow always"));
 }
 
 TAIJI_TUI_TEST(question_prompt_arrows_move_while_another_pane_is_focused) {
@@ -221,10 +258,11 @@ TAIJI_TUI_TEST(question_prompt_arrows_move_while_another_pane_is_focused) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    const auto selected = row_colors(driver, bounds, 3);
-    const auto plain = row_colors(driver, bounds, 2);
+    const std::string snap = driver.snapshot_text();
+    const int opt1_line = snapshot_line_of(snap, "[2] Allow always");
     TAIJI_TUI_CHECK(sink_ptr->arrows == 0);
-    TAIJI_TUI_CHECK(row_has_left_accent(selected, plain));
+    TAIJI_TUI_CHECK(opt1_line >= 0);
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt1_line - bounds.y, ui_status_warn()));
 }
 
 TAIJI_TUI_TEST(question_prompt_hover_highlights_the_row_under_the_pointer) {
@@ -237,13 +275,17 @@ TAIJI_TUI_TEST(question_prompt_hover_highlights_the_row_under_the_pointer) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    driver.hover_at({bounds.x + 2, bounds.y + 4});
+    const std::string before = driver.snapshot_text();
+    const int opt2_line = snapshot_line_of(before, "[3] Deny");
+    const int opt0_line = snapshot_line_of(before, "[1] Allow");
+    TAIJI_TUI_CHECK(opt2_line >= 0 && opt0_line >= 0);
+
+    driver.hover_at({bounds.x + 4, opt2_line});
     driver.present();
 
-    const auto selected = row_colors(driver, bounds, 4);
-    const auto plain = row_colors(driver, bounds, 2);
-    TAIJI_TUI_CHECK(row_has_left_accent(selected, plain));
-    TAIJI_TUI_CHECK(driver.snapshot_text().find("›") == std::string::npos);
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt2_line - bounds.y, ui_status_warn()));
+    TAIJI_TUI_CHECK(!row_has_full_pill(driver, bounds, opt0_line - bounds.y, ui_status_warn()));
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("▸") == std::string::npos);
 }
 
 TAIJI_TUI_TEST(question_prompt_click_chooses_deny_always) {
@@ -261,7 +303,9 @@ TAIJI_TUI_TEST(question_prompt_click_chooses_deny_always) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    click_at(driver, {bounds.x + 4, bounds.y + 5});
+    const int opt3_line = snapshot_line_of(driver.snapshot_text(), "[4] Deny always");
+    TAIJI_TUI_CHECK(opt3_line >= 0);
+    click_at(driver, {bounds.x + 6, opt3_line});
 
     TAIJI_TUI_CHECK(chosen == "Deny always");
     TAIJI_TUI_CHECK(!question_ptr->is_active());
@@ -282,7 +326,9 @@ TAIJI_TUI_TEST(question_prompt_click_chooses_allow_always) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    click_at(driver, {bounds.x + 6, bounds.y + 3});
+    const int opt1_line = snapshot_line_of(driver.snapshot_text(), "[2] Allow always");
+    TAIJI_TUI_CHECK(opt1_line >= 0);
+    click_at(driver, {bounds.x + 6, opt1_line});
 
     TAIJI_TUI_CHECK(chosen == "Allow always");
     TAIJI_TUI_CHECK(!question_ptr->is_active());
@@ -299,7 +345,9 @@ TAIJI_TUI_TEST(question_prompt_click_outside_a_choice_does_not_submit) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    click_at(driver, {bounds.x + 4, bounds.y + 1});
+    const int q_line = snapshot_line_of(driver.snapshot_text(), "Allow invoke_skill");
+    TAIJI_TUI_CHECK(q_line >= 0);
+    click_at(driver, {bounds.x + 4, q_line});
 
     TAIJI_TUI_CHECK(!submitted);
     TAIJI_TUI_CHECK(question_ptr->is_active());
@@ -416,7 +464,8 @@ TAIJI_TUI_TEST(question_prompt_wraps_a_long_answer_onto_several_lines) {
     driver.present();
 
     const std::string snapshot = driver.snapshot_text();
-    TAIJI_TUI_CHECK(snapshot.find("Strukturierter Plan") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("Strukturierter") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("Plan") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("Prioritaeten") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("Kurz") != std::string::npos);
 }
@@ -437,7 +486,8 @@ TAIJI_TUI_TEST(question_prompt_wraps_a_different_long_answer) {
     driver.present();
 
     const std::string snapshot = driver.snapshot_text();
-    TAIJI_TUI_CHECK(snapshot.find("Konkrete Ressourcen") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("Konkrete") != std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("Ressourcen") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("naechste") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("Schritte") != std::string::npos);
     TAIJI_TUI_CHECK(snapshot.find("Team") != std::string::npos);
@@ -459,12 +509,17 @@ TAIJI_TUI_TEST(question_prompt_highlights_every_line_of_the_selected_answer) {
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    const auto first = row_colors(driver, bounds, 2);
-    const auto continuation = row_colors(driver, bounds, 3);
-    const auto other = row_colors(driver, bounds, 4);
-    TAIJI_TUI_CHECK(row_has_left_accent(first, other));
-    TAIJI_TUI_CHECK(row_has_left_accent(continuation, other));
-    TAIJI_TUI_CHECK(same_rgb(first.left_background, *continuation.left_background));
+    const std::string snap = driver.snapshot_text();
+    const int first_line = snapshot_line_of(snap, "Plan mit");
+    const int mid_line = snapshot_line_of(snap, "Meilensteinen");
+    const int last_line = snapshot_line_of(snap, "extra");
+    const int other_line = snapshot_line_of(snap, "Kurz");
+    TAIJI_TUI_CHECK(first_line >= 0 && mid_line == first_line + 1 && last_line == mid_line + 1 &&
+                    other_line > last_line);
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, first_line - bounds.y, ui_status_warn()));
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, mid_line - bounds.y, ui_status_warn()));
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, last_line - bounds.y, ui_status_warn()));
+    TAIJI_TUI_CHECK(!row_has_full_pill(driver, bounds, other_line - bounds.y, ui_status_warn()));
 }
 
 void restore_process_theme() {
@@ -477,19 +532,27 @@ void expect_prompt_uses_theme(const char* theme_id) {
     QuestionComposer* question_ptr = question.get();
     question_ptr->begin("req", {permission_question()});
 
-    tuinator::testing::AppDriver driver({40, 12}, std::move(question));
+    tuinator::testing::AppDriver driver({48, 12}, std::move(question));
     ui_apply_stylesheet(driver.app(), theme_id);
     driver.present();
 
     const tuinator::Rect bounds = question_ptr->bounds();
-    const auto body = row_colors(driver, bounds, 1);
-    const auto selected = row_colors(driver, bounds, 2);
-    TAIJI_TUI_CHECK(same_rgb(body.left_background, ui_input_chrome_fill()));
-    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x, bounds.y), ui_status_warn()));
-    TAIJI_TUI_CHECK(same_rgb(selected.left_background, ui_accent()));
-    TAIJI_TUI_CHECK(same_rgb(selected.right_background, ui_input_chrome_fill()));
-    const tuinator::Rgb hardcoded_purple = tuinator::rgb(92, 78, 148);
-    TAIJI_TUI_CHECK(!same_rgb(selected.right_background, hardcoded_purple));
+    const std::string snap = driver.snapshot_text();
+    const int top_line = snapshot_line_of(snap, "? Question");
+    const int q_line = snapshot_line_of(snap, "Allow invoke_skill");
+    const int opt0_line = snapshot_line_of(snap, "[1] Allow");
+    const int opt1_line = snapshot_line_of(snap, "[2] Allow always");
+    const int divider_line = snapshot_line_of(snap, "├");
+    TAIJI_TUI_CHECK(top_line >= 0 && q_line >= 0 && opt0_line >= 0 && opt1_line >= 0 && divider_line >= 0);
+    // Transparent main bg on box & unselected rows
+    TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 2, q_line), ui_main_bg()));
+    TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 4, divider_line), ui_main_bg()));
+    TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 4, opt1_line), ui_main_bg()));
+    // Amber/warn border and divider lines
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x, top_line), ui_status_warn()));
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x + 4, divider_line), ui_status_warn()));
+    // Selected option uses full-row warn pill fill
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt0_line - bounds.y, ui_status_warn()));
     restore_process_theme();
 }
 
@@ -555,15 +618,10 @@ TAIJI_TUI_TEST(question_prompt_embeds_the_title_in_the_top_border) {
     driver.present();
 
     const std::string snapshot = driver.snapshot_text();
-    const int title_line = snapshot_line_of(snapshot, "Question");
+    const int title_line = snapshot_line_of(snapshot, "? Question");
     TAIJI_TUI_CHECK(title_line >= 0);
-    const std::string rule = ui_frame_border_glyphs().horizontal;
-    const std::size_t line_start = snapshot.rfind('\n', snapshot.find("Question"));
-    const std::size_t line_end = snapshot.find('\n', snapshot.find("Question"));
-    const std::string line = snapshot.substr(line_start == std::string::npos ? 0 : line_start,
-                                              line_end == std::string::npos ? std::string::npos : line_end - (line_start == std::string::npos ? 0 : line_start));
-    TAIJI_TUI_CHECK(line.find(rule) != std::string::npos);
-    const int hint_line = snapshot_line_of(snapshot, "Enter: confirm");
+    TAIJI_TUI_CHECK(snapshot.find("QUESTION") == std::string::npos);
+    const int hint_line = snapshot_line_of(snapshot, "Esc: skip");
     TAIJI_TUI_CHECK(hint_line > title_line);
 }
 
@@ -582,9 +640,9 @@ TAIJI_TUI_TEST(question_prompt_custom_answer_keeps_the_question_above_the_field)
     const int question_line = snapshot_line_of(snapshot, "Was meinst du?");
     const int field_line = snapshot_line_of(snapshot, "Type your answer...");
     TAIJI_TUI_CHECK(question_line >= 0);
-    TAIJI_TUI_CHECK(field_line == question_line + 1);
-    TAIJI_TUI_CHECK(snapshot_line_of(snapshot, "Custom answer") >= 0);
-    TAIJI_TUI_CHECK(snapshot_line_of(snapshot, "Enter: apply") == field_line + 2);
+    TAIJI_TUI_CHECK(field_line > question_line);
+    TAIJI_TUI_CHECK(snapshot_line_of(snapshot, "├┄") == field_line - 1);
+    TAIJI_TUI_CHECK(snapshot_line_of(snapshot, "╰") == field_line + 1);
 }
 
 TAIJI_TUI_TEST(question_prompt_custom_answer_puts_the_microphone_on_the_input_line) {
@@ -596,6 +654,8 @@ TAIJI_TUI_TEST(question_prompt_custom_answer_puts_the_microphone_on_the_input_li
     auto bar = std::make_unique<ChatInputBar>();
     bar->set_composer(std::move(prompt));
     bar->set_mic(std::make_unique<SpeechMicButton>(tuinator::Style{}, tuinator::Style{}, tuinator::Style{}, [] {}));
+    bar->set_call_button(
+        std::make_unique<CallToggleButton>(tuinator::Style{}, tuinator::Style{}, tuinator::Style{}, [] {}));
 
     tuinator::testing::AppDriver driver({64, 18}, std::move(bar));
     driver.present();
@@ -605,15 +665,16 @@ TAIJI_TUI_TEST(question_prompt_custom_answer_puts_the_microphone_on_the_input_li
     driver.app().focus_widget(question_ptr);
 
     TAIJI_TUI_CHECK(driver.snapshot_text().find(kNfMicrophone) == std::string::npos);
+    TAIJI_TUI_CHECK(driver.snapshot_text().find(kNfPhone) == std::string::npos);
 
     open_custom_answer(driver);
     const std::string snapshot = driver.snapshot_text();
-    const int field_line = snapshot_line_of(snapshot, ">");
-    const int mic_line = snapshot_line_of(snapshot, kNfMicrophone);
+    const int field_line = snapshot_line_of(snapshot, "›");
     const int question_line = snapshot_line_of(snapshot, "Was meinst du?");
     TAIJI_TUI_CHECK(field_line >= 0);
-    TAIJI_TUI_CHECK(mic_line == field_line);
-    TAIJI_TUI_CHECK(question_line == field_line - 1);
+    TAIJI_TUI_CHECK(snapshot.find(kNfMicrophone) == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find(kNfPhone) == std::string::npos);
+    TAIJI_TUI_CHECK(question_line < field_line);
 }
 
 TAIJI_TUI_TEST(question_prompt_custom_answer_accepts_typed_text) {
@@ -663,22 +724,84 @@ TAIJI_TUI_TEST(question_prompt_escape_leaves_custom_answer_without_submitting) {
     auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
     QuestionComposer* question_ptr = question.get();
     bool submitted = false;
-    question_ptr->set_on_submit(
-        [&](const std::string&, std::vector<std::vector<std::string>>) { submitted = true; });
+    std::string chosen;
+    question_ptr->set_on_submit([&](const std::string&, std::vector<std::vector<std::string>> answers) {
+        submitted = true;
+        if (!answers.empty() && !answers[0].empty()) {
+            chosen = answers[0][0];
+        }
+    });
     question_ptr->begin("req", {question_with_custom_answer()});
 
     tuinator::testing::AppDriver driver({48, 16}, std::move(question));
     driver.present();
     driver.app().focus_widget(question_ptr);
     open_custom_answer(driver);
-    driver.type_text("weg");
+    driver.type_text("bleibt");
     driver.press_key(tuinator::Key::Escape);
     driver.present();
 
     TAIJI_TUI_CHECK(!submitted);
     TAIJI_TUI_CHECK(question_ptr->is_active());
+    TAIJI_TUI_CHECK(question_ptr->custom_field_local_y() < 0);
     TAIJI_TUI_CHECK(driver.snapshot_text().find("Ja") != std::string::npos);
-    TAIJI_TUI_CHECK(driver.snapshot_text().find("weg") == std::string::npos);
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("› bleibt") != std::string::npos);
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Or type a custom answer...") == std::string::npos);
+
+    // Re-entering custom answer restores the preserved draft and appends at the end.
+    driver.press_key(tuinator::Key::Enter);
+    driver.present();
+    TAIJI_TUI_CHECK(question_ptr->custom_field_local_y() >= 0);
+    driver.type_text("!");
+    driver.press_key(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(submitted);
+    TAIJI_TUI_CHECK(chosen == "bleibt!");
+}
+
+TAIJI_TUI_TEST(question_dialog_up_arrow_in_custom_answer_selects_last_option_and_keeps_draft) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    std::string chosen;
+    question_ptr->set_on_submit([&](const std::string&, std::vector<std::vector<std::string>> answers) {
+        if (!answers.empty() && !answers[0].empty()) {
+            chosen = answers[0][0];
+        }
+    });
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-up", {standard_question()});
+
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+    driver.present();
+    driver.app().focus_widget(question_ptr);
+
+    const tuinator::Rect bounds = question_ptr->bounds();
+    const int custom_line = snapshot_line_of(driver.snapshot_text(), "› Or type a custom answer...");
+    TAIJI_TUI_CHECK(custom_line >= 0);
+    click_at(driver, {bounds.x + 6, custom_line});
+    driver.present();
+    driver.type_text("Eigener Entwurf");
+    driver.press_key(tuinator::Key::Up);
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(question_ptr->is_active());
+    TAIJI_TUI_CHECK(question_ptr->custom_field_local_y() < 0);
+    TAIJI_TUI_CHECK(snap.find("› Eigener Entwurf") != std::string::npos);
+
+    // Up from custom edit highlights the last option ([4]).
+    const int opt4_line = snapshot_line_of(snap, "[4] Ich verplane die Gärzeiten");
+    TAIJI_TUI_CHECK(opt4_line >= 0);
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt4_line - bounds.y, ui_status_warn()));
+
+    // User can keep navigating and select an option.
+    driver.press_key(tuinator::Key::Up);
+    driver.present();
+    const int opt3_line = snapshot_line_of(driver.snapshot_text(), "[3] Ofenhitze/Dampfführung stimmt nicht");
+    TAIJI_TUI_CHECK(opt3_line >= 0);
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt3_line - bounds.y, ui_status_warn()));
+
+    driver.press_key(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(chosen == "Ofenhitze/Dampfführung stimmt nicht");
 }
 
 TAIJI_TUI_TEST(question_prompt_decodes_unicode_escapes_in_answers) {
@@ -1288,12 +1411,206 @@ TAIJI_TUI_TEST(chat_input_bar_hides_phone_and_mic_in_permission_and_question_mod
     TAIJI_TUI_CHECK(q_snap.find(kNfPhone) == std::string::npos);
     TAIJI_TUI_CHECK(q_snap.find(kNfMicrophone) == std::string::npos);
 
-    // 4. Question box (Custom answer input open) shows BOTH phone and mic on the input line.
+    // 4. Question box (Custom answer input open) STILL hides BOTH phone and mic buttons.
     driver.app().focus_widget(question_ptr);
     open_custom_answer(driver);
     const std::string custom_snap = driver.snapshot_text();
-    const int field_line = snapshot_line_of(custom_snap, ">");
+    const int field_line = snapshot_line_of(custom_snap, "›");
     TAIJI_TUI_CHECK(field_line >= 0);
-    TAIJI_TUI_CHECK(snapshot_line_of(custom_snap, kNfMicrophone) == field_line);
-    TAIJI_TUI_CHECK(snapshot_line_of(custom_snap, kNfPhone) == field_line);
+    TAIJI_TUI_CHECK(custom_snap.find(kNfMicrophone) == std::string::npos);
+    TAIJI_TUI_CHECK(custom_snap.find(kNfPhone) == std::string::npos);
+}
+
+TAIJI_TUI_TEST(question_dialog_renders_rounded_warn_box_with_header_counter_and_dashed_footer) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    QuestionComposer::QuestionInfo q1 = standard_question("Größtes Risiko");
+    QuestionComposer::QuestionInfo q2 = standard_question("Nächster Schritt", "Wie machen wir weiter?");
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-q-design", {q1, q2});
+
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    const tuinator::Rect bounds = question_ptr->bounds();
+
+    // Rounded box with solid body divider and dashed custom divider
+    TAIJI_TUI_CHECK(snap.find("╭") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("╮") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("╰") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("╯") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("├") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("┤") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("├┄") != std::string::npos);
+
+    // Header shows "? Größtes Risiko" (never "QUESTION") and "1 / 2" on the right
+    const int top_line = snapshot_line_of(snap, "? Größtes Risiko");
+    TAIJI_TUI_CHECK(top_line >= 0);
+    TAIJI_TUI_CHECK(snap.find("QUESTION") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot_line_of(snap, "1 / 2") == top_line);
+
+    const int q_line = snapshot_line_of(snap, "Was ist für dich das größte Risiko");
+    const int divider_line = snapshot_line_of(snap, "├─");
+    const int opt1_line = snapshot_line_of(snap, "[1] Sauerteig ist nicht aktiv genug");
+    const int opt2_line = snapshot_line_of(snap, "[2] Beim Formen geht etwas schief");
+    const int opt3_line = snapshot_line_of(snap, "[3] Ofenhitze/Dampfführung stimmt nicht");
+    const int opt4_line = snapshot_line_of(snap, "[4] Ich verplane die Gärzeiten");
+    const int dashed_line = snapshot_line_of(snap, "├┄");
+    const int custom_line = snapshot_line_of(snap, "› Or type a custom answer...");
+
+    TAIJI_TUI_CHECK(q_line == top_line + 1);
+    TAIJI_TUI_CHECK(divider_line == q_line + 1);
+    TAIJI_TUI_CHECK(opt1_line == divider_line + 1);
+    TAIJI_TUI_CHECK(opt2_line == opt1_line + 1);
+    TAIJI_TUI_CHECK(opt3_line == opt2_line + 1);
+    TAIJI_TUI_CHECK(opt4_line == opt3_line + 1);
+    TAIJI_TUI_CHECK(dashed_line == opt4_line + 1);
+    TAIJI_TUI_CHECK(custom_line == dashed_line + 1);
+    TAIJI_TUI_CHECK(snapshot_line_of(snap, "Esc: skip") == custom_line);
+
+    // "(Recommended)" suffix stripped and shown right-aligned as "Recommended"
+    TAIJI_TUI_CHECK(snap.find("(Recommended)") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot_line_of(snap, "Recommended") == opt1_line);
+    const int rec_col = snapshot_col_of(snap, opt1_line, "Recommended");
+    TAIJI_TUI_CHECK(rec_col > 40);
+
+    // Colors: main bg + warn border/dividers + full-row warn pill on option 1
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x, top_line), ui_status_warn()));
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x + 4, divider_line), ui_status_warn()));
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x + 4, dashed_line), ui_status_warn()));
+    TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 2, q_line), ui_main_bg()));
+    TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 4, opt2_line), ui_main_bg()));
+    TAIJI_TUI_CHECK(row_has_full_pill(driver, bounds, opt1_line - bounds.y, ui_status_warn()));
+}
+
+TAIJI_TUI_TEST(question_dialog_submits_original_recommended_label_and_supports_number_hotkeys) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    std::string chosen;
+    question_ptr->set_on_submit([&](const std::string&, std::vector<std::vector<std::string>> answers) {
+        if (!answers.empty() && !answers[0].empty()) {
+            chosen = answers[0][0];
+        }
+    });
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-rec", {standard_question()});
+
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+    driver.present();
+    driver.app().focus_widget(question_ptr);
+    driver.press_key(tuinator::Key::Enter);
+
+    TAIJI_TUI_CHECK(chosen == "Sauerteig ist nicht aktiv genug (Recommended)");
+    TAIJI_TUI_CHECK(!question_ptr->is_active());
+
+    // Number hotkey '3' picks option 3 immediately.
+    chosen.clear();
+    question_ptr->begin("req-num", {standard_question()});
+    driver.present();
+    driver.app().focus_widget(question_ptr);
+    driver.type_text("3");
+    TAIJI_TUI_CHECK(chosen == "Ofenhitze/Dampfführung stimmt nicht");
+    TAIJI_TUI_CHECK(!question_ptr->is_active());
+}
+
+TAIJI_TUI_TEST(question_dialog_clicking_custom_row_opens_inline_input) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    std::string chosen;
+    question_ptr->set_on_submit([&](const std::string&, std::vector<std::vector<std::string>> answers) {
+        if (!answers.empty() && !answers[0].empty()) {
+            chosen = answers[0][0];
+        }
+    });
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-custom-click", {standard_question()});
+
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+    driver.present();
+
+    const tuinator::Rect bounds = question_ptr->bounds();
+    const int custom_line = snapshot_line_of(driver.snapshot_text(), "› Or type a custom answer...");
+    TAIJI_TUI_CHECK(custom_line >= 0);
+    click_at(driver, {bounds.x + 6, custom_line});
+    driver.present();
+
+    TAIJI_TUI_CHECK(question_ptr->custom_field_local_y() >= 0);
+    driver.type_text("Eigene Idee");
+    driver.press_key(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(chosen == "Eigene Idee");
+    TAIJI_TUI_CHECK(!question_ptr->is_active());
+}
+
+TAIJI_TUI_TEST(question_dialog_uses_transparent_bg_and_warn_lines_across_themes) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-q-theme", {standard_question()});
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+
+    for (const char* theme_name : {"dark", "nord", "gruvbox_light"}) {
+        ui_apply_stylesheet(driver.app(), theme_name);
+        driver.present();
+
+        const std::string snap = driver.snapshot_text();
+        const tuinator::Rect bounds = question_ptr->bounds();
+        const int top_line = snapshot_line_of(snap, "? Größtes Risiko");
+        const int q_line = snapshot_line_of(snap, "Was ist für dich");
+        const int divider_line = snapshot_line_of(snap, "├─");
+        const int opt2_line = snapshot_line_of(snap, "[2] Beim Formen");
+        const int dashed_line = snapshot_line_of(snap, "├┄");
+        TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 2, q_line), ui_main_bg()));
+        TAIJI_TUI_CHECK(same_rgb(cell_bg_at(driver, bounds.x + 4, opt2_line), ui_main_bg()));
+        TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x, top_line), ui_status_warn()));
+        TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x + 4, divider_line), ui_status_warn()));
+        TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x + 4, dashed_line), ui_status_warn()));
+    }
+    restore_process_theme();
+}
+
+TAIJI_TUI_TEST(restored_pending_question_json_parses_into_question_dialog) {
+    const std::string backend_json =
+        R"json({"request_id":"req-restored-q","kind":"question","action":"ask_user","question":"Welches Risiko?","questions":[{"id":"q1","header":"Risiko","question":"Welches Risiko?","options":[{"label":"Aktiv (Recommended)"},{"label":"Gärzeiten"}],"custom":true}],"created_at":"2026-12-25T20:00:00Z"})json";
+    const std::string wrapped = std::string(R"({"type":"user_prompt","data":)") + backend_json + "}";
+    std::string req_id;
+    std::vector<QuestionComposer::QuestionInfo> questions;
+    TAIJI_TUI_CHECK(parse_user_prompt_event(wrapped, req_id, questions));
+    TAIJI_TUI_CHECK(req_id == "req-restored-q");
+    TAIJI_TUI_CHECK(questions.size() == 1);
+    TAIJI_TUI_CHECK(questions[0].header == "Risiko");
+    TAIJI_TUI_CHECK(questions[0].options.size() == 2);
+    TAIJI_TUI_CHECK(questions[0].custom);
+
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin(req_id, questions);
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("? Risiko") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Welches Risiko?") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Recommended") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("› Or type a custom answer...") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(question_and_permission_use_muted_gruvbox_yellow) {
+    auto question = std::make_unique<QuestionComposer>(tuinator::Style{}, tuinator::Style{});
+    QuestionComposer* question_ptr = question.get();
+    question_ptr->set_wrap_width(72);
+    question_ptr->begin("req-gb", {standard_question()});
+    tuinator::testing::AppDriver driver({72, 12}, std::move(question));
+
+    ui_apply_stylesheet(driver.app(), "gruvbox_dark");
+    driver.present();
+
+    const tuinator::Rgb gruvbox_yellow = tuinator::rgb(0xd7, 0x99, 0x21);
+    const tuinator::Rect bounds = question_ptr->bounds();
+    const int top_line = snapshot_line_of(driver.snapshot_text(), "? Größtes Risiko");
+    TAIJI_TUI_CHECK(same_rgb(ui_status_warn(), gruvbox_yellow));
+    TAIJI_TUI_CHECK(same_rgb(cell_fg_at(driver, bounds.x, top_line), gruvbox_yellow));
+
+    restore_process_theme();
 }

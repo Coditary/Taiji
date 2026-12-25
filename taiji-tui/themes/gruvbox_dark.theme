@@ -19,7 +19,7 @@
   logo-mid: #fe8019;
   logo-bottom: #d65d0e;
   status-ok: #b8bb26;
-  status-warn: #fabd2f;
+  status-warn: #d79921;
   status-idle: #928374;
   git-branch-accent: #83a598;
   input-chrome-fill: #32302f;

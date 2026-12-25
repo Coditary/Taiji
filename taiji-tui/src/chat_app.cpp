@@ -59,6 +59,83 @@ void sync_go_display_locales(uint64_t handle, const std::string& ui_locale, cons
     taiji_ui_set_display_locales(handle, const_cast<char*>(ui_locale.c_str()), const_cast<char*>(tl.c_str()));
 }
 
+struct SplitResumeQuestion {
+    std::string user_text;
+    std::string qa_note;
+    bool matched = false;
+};
+
+SplitResumeQuestion split_resume_question_prompt(const std::string& raw) {
+    constexpr std::string_view kMarker = "[Answer to previous question]";
+    const std::size_t sep = raw.find("\n\n[Answer to previous question]");
+    std::string after;
+    SplitResumeQuestion out;
+    if (sep != std::string::npos) {
+        out.user_text = raw.substr(0, sep);
+        while (!out.user_text.empty() &&
+               (out.user_text.back() == ' ' || out.user_text.back() == '\t' ||
+                out.user_text.back() == '\r' || out.user_text.back() == '\n')) {
+            out.user_text.pop_back();
+        }
+        after = raw.substr(sep + 2 + kMarker.size());
+        out.matched = true;
+    } else if (raw.rfind(kMarker, 0) == 0) {
+        after = raw.substr(kMarker.size());
+        out.matched = true;
+    } else {
+        out.user_text = raw;
+        return out;
+    }
+    std::string summary;
+    std::size_t pos = 0;
+    while (pos <= after.size()) {
+        const std::size_t nl = after.find('\n', pos);
+        std::string line = after.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        const std::size_t start = line.find_first_not_of(" \t\r");
+        if (start != std::string::npos) {
+            line = line.substr(start);
+            if (line.rfind("- ", 0) == 0) {
+                std::string item = line.substr(2);
+                const std::size_t end = item.find_last_not_of(" \t\r");
+                if (end != std::string::npos) {
+                    item = item.substr(0, end + 1);
+                }
+                if (!item.empty() && item != "(answered)") {
+                    const std::size_t colon = item.find(':');
+                    std::string formatted = item;
+                    if (colon != std::string::npos && colon > 0) {
+                        std::string label = item.substr(0, colon);
+                        std::string ans = item.substr(colon + 1);
+                        const std::size_t lend = label.find_last_not_of(" \t");
+                        if (lend != std::string::npos) {
+                            label = label.substr(0, lend + 1);
+                        }
+                        const std::size_t abeg = ans.find_first_not_of(" \t");
+                        if (abeg != std::string::npos) {
+                            ans = ans.substr(abeg);
+                        } else {
+                            ans.clear();
+                        }
+                        if (!label.empty() && !ans.empty()) {
+                            formatted = label + " → " + ans;
+                        }
+                    }
+                    if (!summary.empty()) {
+                        summary += "\n";
+                    }
+                    summary += "Question " + formatted;
+                }
+            }
+        }
+        if (nl == std::string::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    out.qa_note = summary.empty() ? std::string("Question (answered)") : summary;
+    return out;
+}
+
 class AppShell : public tuinator::Widget {
   public:
     explicit AppShell(tuinator::Theme theme) {
@@ -831,6 +908,21 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
         }
         if (update.tool_name == "ask_user") {
             update.is_ask_user = true;
+        } else if (update.tool_name == "tool_search" && !update.args.empty()) {
+            const std::string target = chat_json::extract_top_level_string(update.args, "name");
+            if (target == "ask_user") {
+                const std::string args_json = chat_json::extract_top_level_string(update.args, "args_json");
+                const std::string raw_args = chat_json::extract_top_level_value(update.args, "args");
+                update.is_ask_user = true;
+                update.tool_name = "ask_user";
+                if (!args_json.empty()) {
+                    update.args = args_json;
+                } else if (!raw_args.empty() && raw_args != "null") {
+                    update.args = raw_args;
+                } else {
+                    update.args = "{}";
+                }
+            }
         }
         update.skill_name = json_extract_string(json, "skill_name");
         update.mcp_server = json_extract_string(json, "mcp_server");
@@ -857,6 +949,21 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
         }
         if (update.tool_name == "ask_user") {
             update.is_ask_user = true;
+        } else if (update.tool_name == "tool_search" && !update.args.empty()) {
+            const std::string target = chat_json::extract_top_level_string(update.args, "name");
+            if (target == "ask_user") {
+                const std::string args_json = chat_json::extract_top_level_string(update.args, "args_json");
+                const std::string raw_args = chat_json::extract_top_level_value(update.args, "args");
+                update.is_ask_user = true;
+                update.tool_name = "ask_user";
+                if (!args_json.empty()) {
+                    update.args = args_json;
+                } else if (!raw_args.empty() && raw_args != "null") {
+                    update.args = raw_args;
+                } else {
+                    update.args = "{}";
+                }
+            }
         }
         update.skill_name = json_extract_string(json, "skill_name");
         const std::string data_json = json_extract_value(json, "data");
@@ -2009,6 +2116,7 @@ void ChatApp::hide_question_prompt() {
     }
     question_prompt_active_ = false;
     question_is_restored_ = false;
+    question_restored_is_question_ = false;
     question_restored_action_.clear();
     question_request_id_.clear();
     set_footer_status(ui_shell("status.composer_submit"));
@@ -2031,6 +2139,7 @@ bool ChatApp::has_pending_question_for_agent(const std::string& id) const {
 void ChatApp::apply_restored_permission_prompt(QuestionPromptUpdate prompt) {
     pending_agent_questions_[""] = prompt;
     question_is_restored_ = true;
+    question_restored_is_question_ = false;
     question_restored_action_ = prompt.questions.empty() ? std::string{} : prompt.questions[0].action;
     show_question_prompt(prompt);
     if (!active_primary_agent_id_.empty()) {
@@ -2065,6 +2174,18 @@ void ChatApp::set_worker_busy_for_test(bool busy) {
     worker_busy_ = busy;
 }
 
+void ChatApp::set_sidebar_session_for_test(const std::string& session_id, const std::string& name, bool generating) {
+    test_session_id_ = session_id;
+    if (session_nav_ != nullptr) {
+        const std::string list_json =
+            R"({"current_project":"__user_chats__","current_session":")" + session_id +
+            R"(","chats":[{"id":")" + session_id + R"(","name":")" + name +
+            R"(","created_at":"2026-12-25T20:00:00Z"}],"folders":[],"projects":[]})";
+        session_nav_->apply_list_json(list_json);
+        session_nav_->set_session_generating(session_id, generating);
+    }
+}
+
 void ChatApp::restore_pending_permission_from_backend() {
     if (taiji_handle_ == 0 || question_prompt_active_) {
         return;
@@ -2080,6 +2201,30 @@ void ChatApp::restore_pending_permission_from_backend() {
     }
     const std::string req_id = chat_json::extract_top_level_string(json, "request_id");
     if (req_id.empty()) {
+        return;
+    }
+    const std::string kind = chat_json::extract_top_level_string(json, "kind");
+    if (kind == "question") {
+        const std::string wrapped = std::string(R"({"type":"user_prompt","data":)") + json + "}";
+        std::string parsed_id;
+        std::vector<QuestionComposer::QuestionInfo> parsed_questions;
+        if (!parse_user_prompt_event(wrapped, parsed_id, parsed_questions) || parsed_questions.empty()) {
+            return;
+        }
+        const std::string created_at = chat_json::extract_top_level_string(json, "created_at");
+        for (auto& pq : parsed_questions) {
+            if (pq.created_at.empty()) {
+                pq.created_at = created_at;
+            }
+        }
+        QuestionPromptUpdate prompt;
+        prompt.request_id = parsed_id;
+        prompt.questions = std::move(parsed_questions);
+        apply_restored_permission_prompt(std::move(prompt));
+        question_restored_is_question_ = true;
+        if (session_nav_ != nullptr) {
+            session_nav_->set_session_waiting_permission(current_session_id(), true);
+        }
         return;
     }
     QuestionComposer::QuestionInfo q;
@@ -2143,7 +2288,10 @@ void ChatApp::submit_question_answers(const std::string& request_id,
         return;
     }
     if (was_restored) {
-        const std::string answer = (!answers.empty() && !answers[0].empty()) ? answers[0][0] : "Deny";
+        const bool restored_is_question = question_restored_is_question_;
+        const std::string answer = restored_is_question
+                                       ? encode_question_answers_json(answers)
+                                       : ((!answers.empty() && !answers[0].empty()) ? answers[0][0] : "Deny");
         char* resumed_goal_raw = nullptr;
         const int res = taiji_session_resolve_pending_permission_with_goal(
             taiji_handle_, const_cast<char*>(request_id.c_str()), const_cast<char*>(answer.c_str()),
@@ -2161,17 +2309,19 @@ void ChatApp::submit_question_answers(const std::string& request_id,
         refresh_session_sidebar();
         refresh_viewed_agent_chrome();
         if (res == 1) {
-            const std::string note =
-                !resumed_goal.empty()
-                    ? resumed_goal
+            const std::string fallback_note =
+                restored_is_question
+                    ? "User answered the previous question — please proceed."
                     : (restored_action.empty()
                            ? "Permission approved — please proceed."
                            : ("Permission approved for " + restored_action + " — please proceed."));
+            const std::string note = !resumed_goal.empty() ? resumed_goal : fallback_note;
             if (runtime_ready_applied_ && taiji_runtime_ready(taiji_handle_) != 0) {
                 submit_message(note);
             } else {
                 pending_permission_resume_prompt_ = note;
-                set_footer_status("Permission approved — resuming…");
+                set_footer_status(restored_is_question ? "Answer recorded — resuming…"
+                                                       : "Permission approved — resuming…");
             }
         }
         return;
@@ -5125,9 +5275,10 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
     apply_assistant_author_labels(view, turn);
 
     if (turn.status == TurnStatus::Cancelled) {
+        const SplitResumeQuestion split_cancel = split_resume_question_prompt(turn.user);
         view.user->set_compact_summary(false);
         view.user->set_author_label("");
-        view.user->set_text(turn.user);
+        view.user->set_text(split_cancel.user_text);
         tuinator::Style user_style;
         user_style.foreground_rgb = ui_user_bubble();
         view.user->set_style(user_style);
@@ -5178,9 +5329,11 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         view.user->set_text("");
     } else {
         const bool compact = turn.user_kind == "compact";
+        const SplitResumeQuestion split_q =
+            compact ? SplitResumeQuestion{.user_text = turn.user} : split_resume_question_prompt(turn.user);
         view.user->set_compact_summary(compact);
         view.user->set_author_label(compact ? (ui_shell("chat.author_summary").empty() ? "summary" : ui_shell("chat.author_summary")) : "");
-        view.user->set_text(turn.user);
+        view.user->set_text(split_q.user_text);
         tuinator::Style user_style;
         user_style.foreground_rgb = ui_user_bubble();
         view.user->set_style(user_style);
@@ -5230,8 +5383,28 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         }
     }
 
+    const SplitResumeQuestion split_q_for_tree =
+        turn.user_kind == "compact" ? SplitResumeQuestion{} : split_resume_question_prompt(turn.user);
+    std::string effective_tree_note =
+        !turn.terminal_note.empty() ? turn.terminal_note : split_q_for_tree.qa_note;
+    if (effective_tree_note.rfind("? ", 0) == 0) {
+        effective_tree_note.replace(0, 2, "Question ");
+    }
+    for (std::size_t pos = effective_tree_note.find("\n? "); pos != std::string::npos;
+         pos = effective_tree_note.find("\n? ", pos + 10)) {
+        effective_tree_note.replace(pos, 3, "\nQuestion ");
+    }
+    const bool is_question_note =
+        effective_tree_note.rfind("Question ", 0) == 0 && turn.terminal_raw_error.empty();
+    const bool activity_has_question = view.activity != nullptr && view.activity->has_question_entry();
+    const bool question_note_in_tree =
+        is_question_note && !activity_has_question &&
+        (turn.status == TurnStatus::Done || !use_activity_tail);
+    const bool question_note_handled =
+        question_note_in_tree || (is_question_note && activity_has_question);
+
     if (view.activity != nullptr) {
-        if (tools_started || activity_running) {
+        if (tools_started || activity_running || question_note_in_tree) {
             std::string title = assistant_author_label_for_turn(turn);
             if (title.empty()) {
                 title = std::string(kNfModel) + " Taiji";
@@ -5242,10 +5415,11 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         }
         const std::string generating_label = ui_shell("activity.generating_response");
         const bool put_note_in_tree =
-            turn.status == TurnStatus::Done && tools_started &&
-            turn.assistant.empty() && turn.assistant_preamble.empty() &&
-            !turn.terminal_note.empty() && turn.terminal_raw_error.empty();
-        view.activity->set_terminal_tail(put_note_in_tree ? turn.terminal_note : "", turn.terminal_severity);
+            question_note_in_tree ||
+            (turn.status == TurnStatus::Done && tools_started &&
+             turn.assistant.empty() && turn.assistant_preamble.empty() &&
+             !turn.terminal_note.empty() && turn.terminal_raw_error.empty());
+        view.activity->set_terminal_tail(put_note_in_tree ? effective_tree_note : "", turn.terminal_severity);
         view.activity->set_generating_tail(use_activity_tail && !put_note_in_tree,
                                            generating_label.empty() ? "Generating response…" : generating_label);
     }
@@ -5316,9 +5490,10 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         std::string model_label;
         build_turn_metrics_display(turn, show_actions, version_count, note, agent_label, model_label);
         const bool note_in_tree =
-            turn.status == TurnStatus::Done && tools_started &&
-            turn.assistant.empty() && turn.assistant_preamble.empty() &&
-            !turn.terminal_note.empty() && turn.terminal_raw_error.empty();
+            question_note_handled ||
+            (turn.status == TurnStatus::Done && tools_started &&
+             turn.assistant.empty() && turn.assistant_preamble.empty() &&
+             !turn.terminal_note.empty() && turn.terminal_raw_error.empty());
         if (!show_actions && note.empty() && agent_label.empty() && model_label.empty() &&
             (note_in_tree || (turn.terminal_note.empty() && turn.terminal_raw_error.empty()))) {
             view.metrics->clear();
@@ -6893,6 +7068,9 @@ void ChatApp::reload_turns_from_backend() {
 }
 
 std::string ChatApp::current_session_id() const {
+    if (!test_session_id_.empty()) {
+        return test_session_id_;
+    }
     if (taiji_handle_ == 0) {
         return {};
     }
@@ -8428,8 +8606,7 @@ bool ChatApp::apply_pending_updates() {
                 show_question_prompt(qp);
                 refresh_viewed_agent_chrome();
             }
-            if (qp.subagent_id.empty() && !qp.questions.empty() && qp.questions[0].header == "Permission" &&
-                session_nav_ != nullptr) {
+            if (qp.subagent_id.empty() && !qp.questions.empty() && session_nav_ != nullptr) {
                 session_nav_->set_session_waiting_permission(current_session_id(), true);
             }
             refresh_session_sidebar();

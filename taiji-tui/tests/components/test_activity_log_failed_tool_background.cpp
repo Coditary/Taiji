@@ -322,3 +322,73 @@ TAIJI_TUI_TEST(activity_log_formats_duration_in_ms_s_m_h) {
     TAIJI_TUI_CHECK(ActivityLog::format_duration(120000) == "2m");
     TAIJI_TUI_CHECK(ActivityLog::format_duration(3720000) == "1h 2m");
 }
+
+TAIJI_TUI_TEST(activity_log_unwraps_tool_search_ask_user_into_question_leaves) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    log->set_pipeline_title("Taiji (qwen3.8_27b)");
+    log->set_layout_row_gap(0);
+    const std::string wrapped_args =
+        R"json({"name":"ask_user","args_json":"{\"questions\":[{\"header\":\"Nächster Schritt\",\"question\":\"Was nun?\"},{\"header\":\"Back-Zeit\",\"question\":\"Wann backst du?\"}]}"})json";
+    const std::string obs_text =
+        R"json(User has answered your questions: "Was nun?"="Einkaufsliste", "Wann backst du?"="Nächste Woche". Continue with these answers in mind.)json";
+    log->start_tool("tool_search", wrapped_args, false, false, "", "");
+    log->finish_tool("tool_search", obs_text, "", 1200);
+
+    tuinator::testing::AppDriver driver({80, 12}, std::move(owned));
+    ui_apply_stylesheet(driver.app(), "dark");
+    driver.present();
+    const std::string snapshot = driver.snapshot_text();
+
+    // Must NOT render raw tool_search or args_json wrapper or "?" prefix.
+    TAIJI_TUI_CHECK(snapshot.find("tool_search") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("args_json") == std::string::npos);
+    TAIJI_TUI_CHECK(snapshot.find("? Nächster Schritt") == std::string::npos);
+
+    // Must render BOTH questions in chronological order using "Question <Header> → <Answer>".
+    const std::size_t first_pos = snapshot.find("Question Nächster Schritt → Einkaufsliste");
+    const std::size_t second_pos = snapshot.find("Question Back-Zeit → Nächste Woche");
+    TAIJI_TUI_CHECK(first_pos != std::string::npos);
+    TAIJI_TUI_CHECK(second_pos != std::string::npos);
+    TAIJI_TUI_CHECK(first_pos < second_pos);
+}
+
+TAIJI_TUI_TEST(activity_log_renders_multiline_question_terminal_tail_as_tree_leaves) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    log->set_pipeline_title("Taiji (qwen3.8_27b)");
+    log->set_layout_row_gap(0);
+    log->set_terminal_tail("Question Nächster Schritt → Einkaufsliste\nQuestion Back-Zeit → Nächste Woche",
+                           UiErrorSeverity::Info);
+
+    tuinator::testing::AppDriver driver({80, 10}, std::move(owned));
+    ui_apply_stylesheet(driver.app(), "dark");
+    driver.present();
+    const std::string snapshot = driver.snapshot_text();
+
+    const std::size_t first_pos = snapshot.find("├─ Question Nächster Schritt → Einkaufsliste");
+    const std::size_t second_pos = snapshot.find("╰─ Question Back-Zeit → Nächste Woche");
+    TAIJI_TUI_CHECK(first_pos != std::string::npos);
+    TAIJI_TUI_CHECK(second_pos != std::string::npos);
+    TAIJI_TUI_CHECK(first_pos < second_pos);
+}
+
+TAIJI_TUI_TEST(activity_log_reports_has_question_entry_for_deduplication) {
+    auto owned = make_activity_log();
+    ActivityLog* log = owned.get();
+    TAIJI_TUI_CHECK(!log->has_question_entry());
+
+    log->start_tool("grep", "{}", false, false, "", "");
+    log->finish_tool("grep", "ok", "", 10);
+    TAIJI_TUI_CHECK(!log->has_question_entry());
+
+    const std::string args =
+        R"json({"questions":[{"header":"Anfänger-Fehler","question":"Welche Fehler?"}]})json";
+    const std::string obs =
+        R"json(User has answered your questions: "Welche Fehler?"="Sauerteig ist nicht aktiv genug". Continue with these answers in mind.)json";
+    log->finish_question(args, obs, 9500);
+    TAIJI_TUI_CHECK(log->has_question_entry());
+
+    log->clear();
+    TAIJI_TUI_CHECK(!log->has_question_entry());
+}

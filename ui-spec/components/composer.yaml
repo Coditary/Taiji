@@ -177,7 +177,7 @@ question_composer:
   framed: true
   max_rows: 16
   chrome_visibility:
-    call_and_mic_buttons: "hidden during permission_ask and question option selection; shown only when editing a custom answer text input"
+    call_and_mic_buttons: "hidden during permission_ask and question prompts (including custom answer text input)"
   permission_ask:
     # Structured two-section rounded box used when header == "Permission"
     border_style: rounded
@@ -224,30 +224,44 @@ question_composer:
       Enter: confirm_selected_option
       Escape: skip_and_reject
   header:
-    title: "<request.header || 'Question'>"
+    title: "? <request.header || 'Question'>"
+    right_multi_tab: "<index> / <total>"
+    prefix_question_mark: true
+    no_uppercase_question_badge: true
     suffix_custom_edit: " - Custom answer"
-    suffix_multi_tab: " (<index>/<total>)"
     suffix_pending_queue: " [Queue <1>/<pending_count>]"
+  visual_style:
+    border_style: rounded
+    border_color: status_warn_theme_token
+    background: transparent_main_bg
+    solid_body_divider: true
+    dashed_custom_divider: true
+    active_option_style: filled_pill_full_row_no_shift
   body:
     scrollable: true
     parts:
       - question_text
       - option_rows:
-          single_select: radio_or_button_row
+          single_select: "numbered_pill_row ([1], [2], ...)"
           multi_select: checkbox_row
-          fields: [label, optional_description]
+          recommended_badge: "right-aligned 'Recommended' when label ends with '(Recommended)'"
+          fields: [label, optional_recommended_badge, optional_description]
       - custom_answer_row:
           when: "question.allow_custom"
+          divider: "dashed (├┄┄┄┤)"
+          placeholder: "› Or type a custom answer..."
+          right_hint: "Esc: skip"
           edit_mode: inline_text_input
   footer_hints:
     custom_edit: "Enter: apply · Esc: back"
     multi_select: "↑↓ select · Space: toggle · Enter: next"
-    single_select: "↑↓ select · Enter: confirm"
+    single_select: "Esc: skip"
   keys:
-    ArrowUp: previous_option
+    ArrowUp: previous_option_or_exit_custom_edit_keeping_draft
     ArrowDown: next_option
+    "1-9": select_or_toggle_numbered_option
     Space: toggle_option_when_multi
     Enter: confirm_or_advance
     Tab: next_question_tab
     Shift+Tab: previous_question_tab
-    Escape: exit_custom_edit_or_reject
+    Escape: exit_custom_edit_keeping_draft_or_reject

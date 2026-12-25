@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -52,6 +53,7 @@ class ActivityLog : public tuinator::Widget {
     void set_on_open_subagent(std::function<void(const std::string&)> callback);
 
     bool has_entries() const { return !entries_.empty(); }
+    bool has_question_entry() const;
     bool has_running() const;
     bool has_live_spinner() const;
     std::string running_label() const;
@@ -113,6 +115,7 @@ class ActivityLog : public tuinator::Widget {
         std::string skill_name;
         std::string decision_driver;
         std::string question_header;
+        std::string question_answer;
         std::string subagent_id;
         std::string subagent_mode;
         std::string subagent_status;
@@ -217,6 +220,7 @@ class ActivityLog : public tuinator::Widget {
     std::string tool_display_title(const std::string& tool_name) const;
 
     std::vector<Entry> entries_;
+    std::deque<std::string> pending_wrapped_ask_user_args_;
     bool thinking_phase_streamed_ = false;
     int spinner_ms_ = 0;
     int wrap_width_hint_ = 0;

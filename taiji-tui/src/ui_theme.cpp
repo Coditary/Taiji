@@ -103,6 +103,7 @@ tuinator::Rgb token_rgb(const tuinator::Stylesheet& sheet, const char* name, tui
 }
 
 void refresh_palette(const tuinator::Stylesheet& sheet) {
+    const UiPalette defaults;
     UiPalette& p = palette_mut();
     p.main_bg = token_rgb(sheet, "main-bg", p.main_bg);
     p.sidebar_bg = token_rgb(sheet, "sidebar-bg", p.sidebar_bg);
@@ -120,7 +121,7 @@ void refresh_palette(const tuinator::Stylesheet& sheet) {
     p.logo_mid = token_rgb(sheet, "logo-mid", p.logo_mid);
     p.logo_bottom = token_rgb(sheet, "logo-bottom", p.logo_bottom);
     p.status_ok = token_rgb(sheet, "status-ok", p.status_ok);
-    p.status_warn = token_rgb(sheet, "status-warn", p.status_warn);
+    p.status_warn = token_rgb(sheet, "status-warn", defaults.status_warn);
     p.status_idle = token_rgb(sheet, "status-idle", p.status_idle);
     p.git_branch_accent = token_rgb(sheet, "git-branch-accent", p.git_branch_accent);
     p.input_chrome_fill = token_rgb(sheet, "input-chrome-fill", p.input_chrome_fill);

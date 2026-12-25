@@ -65,6 +65,7 @@ class ChatApp {
                                             const std::string& resource = "", const std::string& target = "",
                                             const std::string& created_at = "");
     void set_worker_busy_for_test(bool busy);
+    void set_sidebar_session_for_test(const std::string& session_id, const std::string& name, bool generating);
     void refresh_shell_strings_for_test() { refresh_shell_strings(); }
     void set_agent_transcript_for_test(std::string id, std::string text);
     void set_agent_transcript_view_for_test(std::string id, std::string view_json);
@@ -558,6 +559,8 @@ class ChatApp {
     std::unordered_map<std::string, QuestionPromptUpdate> pending_agent_questions_;
     bool question_prompt_active_ = false;
     bool question_is_restored_ = false;
+    bool question_restored_is_question_ = false;
+    std::string test_session_id_;
     std::string question_restored_action_;
     std::string pending_permission_resume_prompt_;
     std::string question_request_id_;

@@ -476,6 +476,31 @@ std::string ellipsize_to_cols(const std::string& text, int cols) {
     return head + "...";
 }
 
+struct ParsedOptionLabel {
+    std::string display;
+    bool recommended = false;
+};
+
+ParsedOptionLabel split_recommended_label(const std::string& raw) {
+    ParsedOptionLabel out;
+    out.display = raw;
+    const std::string trimmed = trim_copy(raw);
+    const std::string lower = to_lower_ascii(trimmed);
+    constexpr const char* kSuffixes[] = {"(recommended)", "(empfohlen)"};
+    for (const char* suffix : kSuffixes) {
+        const std::size_t slen = std::char_traits<char>::length(suffix);
+        if (lower.size() > slen && lower.compare(lower.size() - slen, slen, suffix) == 0) {
+            std::string head = trim_copy(trimmed.substr(0, trimmed.size() - slen));
+            if (!head.empty()) {
+                out.display = std::move(head);
+                out.recommended = true;
+                return out;
+            }
+        }
+    }
+    return out;
+}
+
 constexpr int kMaxPromptRows = 16;
 
 int clamp_width(int width) { return std::max(16, width); }
@@ -627,6 +652,7 @@ void QuestionComposer::begin(std::string request_id, std::vector<QuestionInfo> q
     request_id_ = std::move(request_id);
     questions_ = std::move(questions);
     answers_.assign(questions_.size(), {});
+    custom_drafts_.assign(questions_.size(), {});
     multi_selected_.clear();
     current_tab_ = 0;
     selected_row_ = 0;
@@ -647,6 +673,7 @@ void QuestionComposer::clear() {
     request_id_.clear();
     questions_.clear();
     answers_.clear();
+    custom_drafts_.clear();
     multi_selected_.clear();
     visible_rows_.clear();
     current_tab_ = 0;
@@ -713,12 +740,8 @@ int QuestionComposer::card_height() const {
         const int payload_rows = std::max(1, static_cast<int>(permission_payload_lines(payload_cols).size()));
         return std::min(kMaxPromptRows, 4 + payload_rows);
     }
-    if (editing_custom_) {
-        const int question_lines =
-            std::max(1, static_cast<int>(wrap_question(current_question().question, inner_width()).size()));
-        return std::min(kMaxPromptRows, question_lines + 4);
-    }
-    return std::min(kMaxPromptRows, std::max(4, static_cast<int>(body_lines().size()) + 3));
+    // 1 top border + body lines + bottom divider + bottom row + 1 bottom border
+    return std::min(kMaxPromptRows, std::max(5, static_cast<int>(body_lines().size()) + 4));
 }
 
 int QuestionComposer::content_origin() const {
@@ -735,18 +758,25 @@ int QuestionComposer::painted_rows() const {
     return card_height();
 }
 
+int QuestionComposer::custom_footer_local_y() const {
+    if (!active_ || is_permission_mode()) {
+        return -1;
+    }
+    const int rows = painted_rows();
+    if (rows < 5) {
+        return -1;
+    }
+    return content_origin() + rows - 2;
+}
+
 int QuestionComposer::custom_field_local_y() const {
     if (!active_ || !editing_custom_) {
         return -1;
     }
-    const int rows = painted_rows();
-    if (rows < 4) {
-        return content_origin();
-    }
-    return content_origin() + rows - 3;
+    return custom_footer_local_y();
 }
 
-int QuestionComposer::body_viewport() const { return std::max(0, painted_rows() - 3); }
+int QuestionComposer::body_viewport() const { return std::max(0, painted_rows() - 4); }
 
 std::vector<QuestionComposer::BodyLine> QuestionComposer::body_lines() const {
     std::vector<BodyLine> lines;
@@ -755,49 +785,57 @@ std::vector<QuestionComposer::BodyLine> QuestionComposer::body_lines() const {
     }
 
     const QuestionInfo& q = current_question();
-    for (const std::string& part : wrap_question(q.question, inner_width())) {
-        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, part});
+    const int q_cols = std::max(8, inner_width());
+    for (const std::string& part : wrap_question(q.question, q_cols)) {
+        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, part, {}});
     }
     if (lines.empty()) {
-        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, {}});
+        lines.push_back(BodyLine{BodyLine::Kind::Question, -1, {}, {}});
     }
+
+    lines.push_back(BodyLine{BodyLine::Kind::Divider, -1, {}, {}});
 
     for (int row = 0; row < display_row_count(); ++row) {
         const VisibleRow visible = row_at(row);
+        if (visible.custom) {
+            // Custom answer row lives pinned in the bottom dashed section.
+            continue;
+        }
         std::string prefix;
-        if (q.multiple && !visible.custom && visible.option_index >= 0) {
+        if (q.multiple && visible.option_index >= 0) {
             const bool checked =
                 std::find(multi_selected_.begin(), multi_selected_.end(), visible.option_index) != multi_selected_.end();
             prefix = checked ? "[x] " : "[ ] ";
+        } else if (visible.option_index >= 0) {
+            prefix = "[" + std::to_string(visible.option_index + 1) + "] ";
         }
 
-        std::string label;
-        if (visible.custom) {
-            const std::string custom = ui_shell("question.custom_label");
-            label = custom.empty() ? "Custom answer" : custom;
-        } else {
-            label = q.options.at(static_cast<std::size_t>(visible.option_index)).label;
-        }
-        const int option_cols = std::max(8, text_width() - 5);
+        const auto& opt = q.options.at(static_cast<std::size_t>(visible.option_index));
+        const ParsedOptionLabel parsed = split_recommended_label(opt.label);
+        const std::string badge = parsed.recommended ? "Recommended" : std::string{};
+        const int pill_inner_cols = std::max(8, text_width() - 6);
         const int prefix_cols = tuinator::text_display_width(prefix);
-        const int label_cols = std::max(4, option_cols - prefix_cols);
-        const std::vector<std::string> parts = wrap_question(label, label_cols);
+        const int badge_cols = badge.empty() ? 0 : tuinator::text_display_width(badge);
+        const bool show_badge = !badge.empty() && pill_inner_cols > badge_cols + prefix_cols + 8;
+        const int badge_reserve = show_badge ? (badge_cols + 2) : 0;
+        const int label_cols = std::max(4, pill_inner_cols - prefix_cols - badge_reserve);
+        const std::vector<std::string> parts = wrap_question(parsed.display, label_cols);
         const std::string pad(static_cast<std::size_t>(std::max(0, prefix_cols)), ' ');
         if (parts.empty()) {
-            lines.push_back(BodyLine{BodyLine::Kind::Option, row, prefix + label});
+            lines.push_back(BodyLine{BodyLine::Kind::Option, row, prefix + parsed.display,
+                                     show_badge ? badge : std::string{}});
         }
         for (std::size_t part_index = 0; part_index < parts.size(); ++part_index) {
             const std::string& part = parts[part_index];
-            lines.push_back(BodyLine{BodyLine::Kind::Option, row, part_index == 0 ? prefix + part : pad + part});
+            lines.push_back(BodyLine{BodyLine::Kind::Option, row,
+                                     part_index == 0 ? prefix + part : pad + part,
+                                     (part_index == 0 && show_badge) ? badge : std::string{}});
         }
 
-        if (!visible.custom && visible.option_index >= 0) {
-            const std::string& desc = q.options.at(static_cast<std::size_t>(visible.option_index)).description;
-            if (!desc.empty()) {
-                const int desc_cols = std::max(8, inner_width() - 4);
-                for (const std::string& part : wrap_question(desc, desc_cols)) {
-                    lines.push_back(BodyLine{BodyLine::Kind::Description, row, part});
-                }
+        if (!opt.description.empty()) {
+            const int desc_cols = std::max(4, pill_inner_cols - prefix_cols);
+            for (const std::string& part : wrap_question(opt.description, desc_cols)) {
+                lines.push_back(BodyLine{BodyLine::Kind::Description, row, pad + part, {}});
             }
         }
     }
@@ -844,11 +882,15 @@ void QuestionComposer::ensure_selected_visible() {
 int QuestionComposer::row_at_local_y(int local_y) const {
     const int origin = content_origin();
     const int rows = painted_rows();
+    const int footer_y = custom_footer_local_y();
+    if (current_question().custom && footer_y >= 0 && local_y == footer_y) {
+        return custom_index();
+    }
     const int local = local_y - origin;
-    if (local <= 0 || rows < 4 || local >= rows - 2) {
+    if (local <= 0 || rows < 5 || local >= rows - 3) {
         return -1;
     }
-    const int view = std::max(0, rows - 3);
+    const int view = std::max(0, rows - 4);
     const int body_y = local - 1;
     if (body_y < 0 || body_y >= view) {
         return -1;
@@ -859,7 +901,7 @@ int QuestionComposer::row_at_local_y(int local_y) const {
         return -1;
     }
     const BodyLine& line = lines[static_cast<std::size_t>(index)];
-    if (line.kind == BodyLine::Kind::Question) {
+    if (line.kind == BodyLine::Kind::Question || line.kind == BodyLine::Kind::Divider) {
         return -1;
     }
     return line.option_row;
@@ -979,11 +1021,22 @@ void QuestionComposer::begin_custom_edit() {
     custom_input_ = std::make_unique<tuinator::TextInput>(options, field, field);
     custom_input_->set_on_dirty([this](tuinator::Rect) { mark_dirty(); });
     custom_input_->set_on_submit([this](const std::string&) { finish_custom_after_event_ = true; });
+    const std::string draft = current_custom_draft();
+    if (!draft.empty()) {
+        custom_input_->set_value(draft);
+    }
     custom_input_->set_focused(true);
     editing_custom_ = true;
     finish_custom_after_event_ = false;
     mark_layout_dirty();
     mark_dirty();
+}
+
+std::string QuestionComposer::current_custom_draft() const {
+    if (current_tab_ < 0 || static_cast<std::size_t>(current_tab_) >= custom_drafts_.size()) {
+        return {};
+    }
+    return custom_drafts_[static_cast<std::size_t>(current_tab_)];
 }
 
 void QuestionComposer::finish_custom_edit(bool keep) {
@@ -996,6 +1049,9 @@ void QuestionComposer::finish_custom_edit(bool keep) {
             if (!text.empty()) {
                 answers_.at(static_cast<std::size_t>(current_tab_)).push_back(text);
             }
+            if (current_tab_ >= 0 && static_cast<std::size_t>(current_tab_) < custom_drafts_.size()) {
+                custom_drafts_[static_cast<std::size_t>(current_tab_)].clear();
+            }
             editing_custom_ = false;
             custom_input_.reset();
             mark_layout_dirty();
@@ -1004,6 +1060,10 @@ void QuestionComposer::finish_custom_edit(bool keep) {
         }
         pick_single(-1, true);
         return;
+    }
+    if (custom_input_ != nullptr && current_tab_ >= 0 &&
+        static_cast<std::size_t>(current_tab_) < custom_drafts_.size()) {
+        custom_drafts_[static_cast<std::size_t>(current_tab_)] = custom_input_->value();
     }
     editing_custom_ = false;
     custom_input_.reset();
@@ -1045,7 +1105,7 @@ void QuestionComposer::layout(tuinator::Rect bounds) {
     clamp_scroll();
     if (editing_custom_ && custom_input_ != nullptr) {
         const int y = std::max(0, custom_field_local_y());
-        const int width = std::max(1, bounds.width - 8);
+        const int width = std::max(1, bounds.width - 16);
         custom_input_->layout({4, y, width, 1});
     }
 }
@@ -1523,64 +1583,85 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
     backdrop.foreground_rgb = ui_text();
 
     tuinator::Style card = backdrop;
-    card.background_rgb = ui_input_chrome_fill();
+    card.background_rgb = ui_main_bg();
     card.foreground_rgb = ui_text();
 
     tuinator::Style border = card;
     border.foreground_rgb = ui_status_warn();
 
     tuinator::Style title_style = border;
-    title_style.foreground_rgb = ui_text();
+    title_style.foreground_rgb = ui_status_warn();
     title_style.bold = true;
 
-    tuinator::Style hint = backdrop;
-    hint.foreground_rgb = ui_secondary_text();
+    tuinator::Style counter_style = card;
+    counter_style.foreground_rgb = ui_secondary_text();
 
-    tuinator::Style accent;
-    accent.background_rgb = ui_accent();
-    accent.foreground_rgb = ui_input_chrome_fill();
+    tuinator::Style hint = card;
+    hint.foreground_rgb = ui_secondary_text();
+    hint.dim = true;
+
+    tuinator::Rgb pill_fill = ui_status_warn();
+    tuinator::Style pill_style;
+    pill_style.background_rgb = pill_fill;
+    pill_style.foreground_rgb = contrast_foreground(pill_fill);
+    pill_style.bold = true;
 
     tuinator::Canvas& canvas = ctx.canvas;
     canvas.fill_rect({0, 0, rect.width, rect.height}, ' ', backdrop);
 
     const int origin = content_origin();
     const int rows = painted_rows();
-    if (rows < 4 || rect.width < 4) {
+    if (rows < 5 || rect.width < 8) {
         return;
     }
 
-    const tuinator::BorderGlyphs glyphs = ui_frame_border_glyphs();
-    canvas.fill_rect({0, origin, rect.width, rows - 1}, ' ', card);
-    canvas.draw_box({0, origin, rect.width, rows - 1}, border, glyphs);
-
-    const QuestionInfo& q = current_question();
-    std::string title = q.header.empty() ? std::string("Question") : q.header;
-    if (editing_custom_) {
-        const std::string custom = ui_shell("question.custom_label");
-        title += " - ";
-        title += custom.empty() ? "Custom answer" : custom;
-    }
-    if (questions_.size() > 1) {
-        title += "  (" + std::to_string(current_tab_ + 1) + '/' + std::to_string(questions_.size()) + ')';
-    }
-    const std::string prefix = glyphs.horizontal + " ";
-    const int prefix_w = tuinator::text_display_width(prefix);
-    const int title_budget = std::max(0, rect.width - prefix_w - 4);
-    const std::string title_text = fit_header(title, title_budget);
-    int title_x = 1;
-    canvas.draw_text({title_x, origin}, prefix, border);
-    title_x += prefix_w;
-    canvas.draw_text({title_x, origin}, title_text, title_style);
-    title_x += painted_columns(title_text);
-    const std::string suffix = " " + glyphs.horizontal;
-    if (title_x < rect.width - 1) {
-        canvas.draw_text({title_x, origin}, suffix, border);
-        title_x += tuinator::text_display_width(suffix);
-    }
+    const tuinator::BorderGlyphs glyphs = tuinator::border_glyphs_for(tuinator::BorderStyle::Rounded);
     const int rule_w = std::max(1, tuinator::text_display_width(glyphs.horizontal));
-    while (title_x + rule_w < rect.width - 1) {
-        canvas.draw_text({title_x, origin}, glyphs.horizontal, border);
-        title_x += rule_w;
+    canvas.fill_rect({0, origin, rect.width, rows}, ' ', card);
+    canvas.draw_box({0, origin, rect.width, rows}, border, glyphs);
+
+    // Top border: ╭─ ? <header> ─────────────────── 1 / 2 ─╮
+    const QuestionInfo& q = current_question();
+    const std::string header_label = q.header.empty() ? std::string("Question") : q.header;
+    const std::string title = "? " + header_label;
+
+    int left_x = 1;
+    const std::string left_lead = glyphs.horizontal + " ";
+    canvas.draw_text({left_x, origin}, left_lead, border);
+    left_x += tuinator::text_display_width(left_lead);
+
+    int right_start = rect.width - 1;
+    std::string counter_text;
+    if (questions_.size() > 1) {
+        counter_text = std::to_string(current_tab_ + 1) + " / " + std::to_string(questions_.size());
+    }
+    const std::string right_lead = " ";
+    const std::string right_trail = " " + glyphs.horizontal;
+    const int right_total =
+        counter_text.empty()
+            ? 0
+            : tuinator::text_display_width(right_lead) + painted_columns(counter_text) +
+                  tuinator::text_display_width(right_trail);
+    const int max_title_cols = std::max(0, rect.width - left_x - 3 - (counter_text.empty() ? 0 : right_total + 1));
+    const std::string title_fit = fit_header(title, max_title_cols);
+    canvas.draw_text({left_x, origin}, title_fit, title_style);
+    left_x += painted_columns(title_fit);
+    if (left_x < rect.width - 1) {
+        canvas.draw_text({left_x, origin}, " ", border);
+        left_x += 1;
+    }
+
+    if (!counter_text.empty() && rect.width - 1 - right_total > left_x) {
+        right_start = rect.width - 1 - right_total;
+        int rx = right_start;
+        canvas.draw_text({rx, origin}, right_lead, border);
+        rx += tuinator::text_display_width(right_lead);
+        canvas.draw_text({rx, origin}, counter_text, counter_style);
+        rx += painted_columns(counter_text);
+        canvas.draw_text({rx, origin}, right_trail, border);
+    }
+    for (int x = left_x; x + rule_w <= right_start; x += rule_w) {
+        canvas.draw_text({x, origin}, glyphs.horizontal, border);
     }
 
     auto clip_text = [](const std::string& text, int cols) {
@@ -1590,42 +1671,104 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
         return text.substr(0, tuinator::text_byte_length_for_width(text, cols));
     };
 
-    if (editing_custom_ && custom_input_ != nullptr) {
-        const int field_y = custom_field_local_y();
-        const std::vector<std::string> question_lines = wrap_question(q.question, inner_width());
-        tuinator::Style question_style = card;
-        question_style.foreground_rgb = ui_secondary_text();
-        question_style.dim = true;
-        int line_y = origin + 1;
-        for (const std::string& line : question_lines) {
-            if (line_y >= field_y) {
-                break;
-            }
-            canvas.draw_text({2, line_y}, clip_text(line, std::max(1, rect.width - 4)), question_style);
-            ++line_y;
+    const int pill_x = 2;
+    const int pill_w = std::max(1, rect.width - 4);
+    const int option_text_x = rect.width >= 8 ? 3 : 2;
+
+    const std::vector<BodyLine> lines = body_lines();
+    const int view = body_viewport();
+    const int max_scroll = std::max(0, static_cast<int>(lines.size()) - view);
+    const int scroll = std::clamp(scroll_, 0, max_scroll);
+    for (int slot = 0; slot < view; ++slot) {
+        const int index = scroll + slot;
+        if (index < 0 || index >= static_cast<int>(lines.size())) {
+            break;
         }
+        const BodyLine& line = lines[static_cast<std::size_t>(index)];
+        const int y = origin + 1 + slot;
+        if (line.kind == BodyLine::Kind::Divider) {
+            canvas.draw_text({0, y}, "├", border);
+            for (int x = 1; x + rule_w <= rect.width - 1; x += rule_w) {
+                canvas.draw_text({x, y}, glyphs.horizontal, border);
+            }
+            canvas.draw_text({rect.width - 1, y}, "┤", border);
+            continue;
+        }
+        if (line.kind == BodyLine::Kind::Question) {
+            canvas.draw_text({2, y}, clip_text(line.text, std::max(1, rect.width - 4)), card);
+            continue;
+        }
+        const bool selected = !editing_custom_ && line.option_row == selected_row_;
+        if (selected) {
+            canvas.fill_rect({pill_x, y, pill_w, 1}, ' ', pill_style);
+        }
+        const int badge_cols = line.badge.empty() ? 0 : tuinator::text_display_width(line.badge);
+        const int badge_x = pill_x + pill_w - 1 - badge_cols;
+        const int text_limit =
+            line.badge.empty() ? (pill_x + pill_w - 1 - option_text_x) : std::max(1, badge_x - option_text_x - 1);
+        if (line.kind == BodyLine::Kind::Description) {
+            tuinator::Style desc = selected ? pill_style : counter_style;
+            if (selected) {
+                desc.bold = false;
+            }
+            canvas.draw_text({option_text_x, y}, clip_text(line.text, std::max(1, rect.width - option_text_x - 3)),
+                             desc);
+        } else {
+            canvas.draw_text({option_text_x, y}, clip_text(line.text, std::max(1, text_limit)),
+                             selected ? pill_style : card);
+            if (!line.badge.empty() && badge_x > option_text_x) {
+                tuinator::Style badge_style = selected ? pill_style : card;
+                if (!selected) {
+                    badge_style.foreground_rgb = ui_status_warn();
+                }
+                canvas.draw_text({badge_x, y}, line.badge, badge_style);
+            }
+        }
+    }
 
-        tuinator::Style prompt = card;
-        prompt.foreground_rgb = ui_accent();
-        prompt.bold = true;
-        canvas.draw_text({2, field_y}, "> ", prompt);
+    // Bottom divider row: dashed ├┄┄┄┤ when custom answer is enabled, solid ├────┤ otherwise
+    const int bottom_div_y = origin + rows - 3;
+    const std::string dash_glyph = q.custom ? "┄" : glyphs.horizontal;
+    const int dash_w = std::max(1, tuinator::text_display_width(dash_glyph));
+    canvas.draw_text({0, bottom_div_y}, "├", border);
+    for (int x = 1; x + dash_w <= rect.width - 1; x += dash_w) {
+        canvas.draw_text({x, bottom_div_y}, dash_glyph, border);
+    }
+    canvas.draw_text({rect.width - 1, bottom_div_y}, "┤", border);
 
+    // Bottom row: custom answer prompt / inline editor + Esc: skip on right
+    const int footer_y = origin + rows - 2;
+    const int skip_margin = rect.width >= 72 ? 2 : 1;
+    const std::string skip_text = "Esc: skip";
+    const int skip_w = tuinator::text_display_width(skip_text);
+    const int skip_x = rect.width - skip_margin - skip_w;
+
+    if (q.custom && editing_custom_ && custom_input_ != nullptr) {
+        tuinator::Style prompt_glyph = card;
+        prompt_glyph.foreground_rgb = ui_status_warn();
+        prompt_glyph.bold = true;
+        canvas.draw_text({2, footer_y}, "› ", prompt_glyph);
+
+        const std::string back_text = "Esc: back";
+        const int back_w = tuinator::text_display_width(back_text);
+        const int back_x = rect.width - skip_margin - back_w;
         const std::string value = custom_input_->value();
         const int text_x = 4;
-        const int room = std::max(1, rect.width - text_x - 6);
-        tuinator::Style caret = accent;
+        const int max_edit_end = back_x > text_x + 4 ? back_x - 1 : rect.width - 2;
+        const int room = std::max(1, max_edit_end - text_x);
+        tuinator::Style caret;
+        caret.background_rgb = ui_status_warn();
+        caret.foreground_rgb = contrast_foreground(ui_status_warn());
         if (value.empty()) {
             const std::string placeholder = custom_input_->placeholder();
             const std::string shown = clip_text(placeholder, room);
-            tuinator::Style placeholder_style = hint;
-            placeholder_style.background_rgb = ui_input_chrome_fill();
-            placeholder_style.dim = true;
-            canvas.draw_text({text_x, field_y}, shown, placeholder_style);
-            const std::string caret_glyph = shown.empty() ? std::string(" ") : shown.substr(0, tuinator::utf8_char_length(shown, 0));
-            canvas.draw_text({text_x, field_y}, caret_glyph, caret);
+            canvas.draw_text({text_x, footer_y}, shown, hint);
+            const std::string caret_glyph =
+                shown.empty() ? std::string(" ") : shown.substr(0, tuinator::utf8_char_length(shown, 0));
+            canvas.draw_text({text_x, footer_y}, caret_glyph, caret);
         } else {
             const std::string shown = clip_text(value, room);
-            canvas.draw_text({text_x, field_y}, shown, card);
+            canvas.draw_text({text_x, footer_y}, shown, card);
             const std::size_t cursor = std::min(custom_input_->cursor_position(), value.size());
             const int caret_x = text_x + tuinator::text_display_width(value.substr(0, cursor));
             if (caret_x < text_x + room) {
@@ -1633,44 +1776,37 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
                 if (cursor < value.size()) {
                     caret_glyph = value.substr(cursor, tuinator::utf8_char_length(value, cursor));
                 }
-                canvas.draw_text({caret_x, field_y}, caret_glyph, caret);
+                canvas.draw_text({caret_x, footer_y}, caret_glyph, caret);
             }
+        }
+        if (back_x > text_x + 4) {
+            canvas.draw_text({back_x, footer_y}, back_text, hint);
+        }
+    } else if (q.custom) {
+        const bool custom_selected = selected_row_ == custom_index();
+        const int max_custom_end = skip_x > 6 ? skip_x - 1 : rect.width - 2;
+        if (custom_selected && max_custom_end > pill_x) {
+            canvas.fill_rect({pill_x, footer_y, max_custom_end - pill_x, 1}, ' ', pill_style);
+        }
+        const std::string draft = current_custom_draft();
+        const bool has_draft = !trim_copy(draft).empty();
+        const std::string prompt_text = has_draft ? ("› " + draft) : std::string("› Or type a custom answer...");
+        const int custom_room = std::max(1, max_custom_end - option_text_x);
+        tuinator::Style custom_style = custom_selected ? pill_style : (has_draft ? card : counter_style);
+        canvas.draw_text({option_text_x, footer_y}, clip_text(prompt_text, custom_room), custom_style);
+        if (skip_x > option_text_x + 4) {
+            canvas.draw_text({skip_x, footer_y}, skip_text, hint);
         }
     } else {
-        const std::vector<BodyLine> lines = body_lines();
-        const int view = body_viewport();
-        const int max_scroll = std::max(0, static_cast<int>(lines.size()) - view);
-        const int scroll = std::clamp(scroll_, 0, max_scroll);
-        for (int slot = 0; slot < view; ++slot) {
-            const int index = scroll + slot;
-            if (index < 0 || index >= static_cast<int>(lines.size())) {
-                break;
-            }
-            const BodyLine& line = lines[static_cast<std::size_t>(index)];
-            const int y = origin + 1 + slot;
-            const bool selected = line.kind != BodyLine::Kind::Question && line.option_row == selected_row_;
-            tuinator::Style row_style = card;
-            if (selected) {
-                canvas.draw_text({1, y}, " ", accent);
-                row_style.foreground_rgb = ui_list_active_fg();
-            }
-            const int text_x = line.kind == BodyLine::Kind::Question ? 2 : (line.kind == BodyLine::Kind::Description ? 4 : 3);
-            const int room = std::max(1, rect.width - text_x - 2);
-            if (line.kind == BodyLine::Kind::Question) {
-                canvas.draw_text({text_x, y}, clip_text(line.text, room), card);
-            } else if (line.kind == BodyLine::Kind::Description) {
-                tuinator::Style desc = selected ? row_style : hint;
-                desc.background_rgb = ui_input_chrome_fill();
-                canvas.draw_text({text_x, y}, clip_text(line.text, room), desc);
-            } else {
-                canvas.draw_text({text_x, y}, clip_text(line.text, room), row_style);
-            }
+        const std::string left_hint = q.multiple ? "↑↓ select · Space: toggle · Enter: next" : "↑↓ select · Enter: confirm";
+        const int left_room = std::max(0, skip_x - option_text_x - 2);
+        if (left_room > 4) {
+            canvas.draw_text({option_text_x, footer_y}, clip_text(left_hint, left_room), hint);
+        }
+        if (skip_x > 2) {
+            canvas.draw_text({skip_x, footer_y}, skip_text, hint);
         }
     }
-
-    tuinator::Style footer = hint;
-    canvas.fill_rect({0, origin + rows - 1, rect.width, 1}, ' ', footer);
-    canvas.draw_text({1, origin + rows - 1}, clip_text(footer_hint(), std::max(1, rect.width - 2)), footer);
 }
 
 tuinator::Widget* QuestionComposer::hit_test(tuinator::Point point) {
@@ -1694,6 +1830,13 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
         if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
             if (key->key == tuinator::Key::Escape) {
                 finish_custom_edit(false);
+                return true;
+            }
+            if (key->key == tuinator::Key::Up) {
+                finish_custom_edit(false);
+                if (option_count() > 0) {
+                    set_selected_row(option_count() - 1);
+                }
                 return true;
             }
         }
@@ -1786,6 +1929,17 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
     }
 
     const VisibleRow selected = row_at(selected_row_);
+    if (!key->ctrl && !key->alt && key->character >= '1' && key->character <= '9') {
+        const int idx = static_cast<int>(key->character - '1');
+        if (idx >= 0 && idx < option_count()) {
+            if (current_question().multiple) {
+                toggle_multi_selection(idx);
+            } else {
+                pick_single(idx, false);
+            }
+            return true;
+        }
+    }
     if (key->character == ' ' && current_question().multiple && selected.option_index >= 0) {
         toggle_multi_selection(selected.option_index);
         return true;

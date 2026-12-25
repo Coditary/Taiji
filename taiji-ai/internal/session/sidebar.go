@@ -111,6 +111,8 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 	var pendingError bool
 	var pendingPreamble string
 	var pendingSawAssistant bool
+	var pendingSawAskUser bool
+	var pendingQuestionNote string
 
 	buildTurnMetrics := func(msg provider.Message) *TurnMetrics {
 		if msg.Metrics != nil {
@@ -144,6 +146,8 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 		pendingError = false
 		pendingPreamble = ""
 		pendingSawAssistant = false
+		pendingSawAskUser = false
+		pendingQuestionNote = ""
 	}
 
 	flushPending := func() {
@@ -164,6 +168,9 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			// Legacy orphaned unanswered RoleUser — never stack two bare "You" messages.
 			t.TerminalNote = "⊘ Canceled before response"
 			t.TerminalSeverity = "info"
+		} else if pendingQuestionNote != "" {
+			t.TerminalNote = pendingQuestionNote
+			t.TerminalSeverity = "info"
 		}
 		turns = append(turns, t)
 		resetPending()
@@ -182,11 +189,35 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 				turns = append(turns, ChatTurn{User: summary, UserKind: "compact", UserSentAt: msg.Timestamp})
 				continue
 			}
-			if !msg.HiddenFromLLM && !pendingHidden && isRepeatUserPrompt(pendingUser, content) {
+			if !msg.HiddenFromLLM && !pendingHidden && !pendingSawAskUser && isRepeatUserPrompt(pendingUser, content) {
 				continue
 			}
 			flushPending()
-			pendingUser = content
+			cleanUser, qaNote, isResumedQuestion := SplitPendingQuestionResumePrompt(content)
+			if isResumedQuestion && cleanUser == "" && len(turns) > 0 {
+				prev := &turns[len(turns)-1]
+				if prev.TerminalNote == "" {
+					prev.TerminalNote = qaNote
+					prev.TerminalSeverity = "info"
+					pendingUser = ""
+					pendingQuestionNote = ""
+					continue
+				}
+				if strings.HasPrefix(prev.TerminalNote, "Question ") || strings.HasPrefix(prev.TerminalNote, "? ") {
+					prev.TerminalNote += "\n" + qaNote
+					prev.TerminalSeverity = "info"
+					pendingUser = ""
+					pendingQuestionNote = ""
+					continue
+				}
+			}
+			if isResumedQuestion {
+				pendingUser = cleanUser
+				pendingQuestionNote = qaNote
+			} else {
+				pendingUser = content
+				pendingQuestionNote = ""
+			}
 			pendingUserAt = msg.Timestamp
 			pendingHidden = msg.HiddenFromLLM
 			pendingInterrupted = msg.Interrupted
@@ -199,6 +230,12 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			pendingSawAssistant = true
 			if len(msg.ToolCalls) > 0 {
 				// Keep waiting for the final assistant reply after tool execution.
+				for _, tc := range msg.ToolCalls {
+					if _, isAsk := UnwrapAskUserToolCall(tc.Name, tc.Args); isAsk {
+						pendingSawAskUser = true
+						break
+					}
+				}
 				if content != "" {
 					pendingPreamble = content
 				}
@@ -207,7 +244,8 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			if content == "" {
 				continue
 			}
-			if msg.HiddenFromLLM && !msg.IsError && strings.HasPrefix(content, "⊘ Permission denied") {
+			if msg.HiddenFromLLM && !msg.IsError &&
+				(strings.HasPrefix(content, "⊘ Permission denied") || strings.HasPrefix(content, "⊘ Question skipped")) {
 				turn := ChatTurn{
 					User:             pendingUser,
 					UserSentAt:       pendingUserAt,
@@ -236,6 +274,9 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 					turn.TerminalNote = "⊘ Stopped by user"
 					turn.TerminalSeverity = "info"
 				}
+			} else if pendingQuestionNote != "" {
+				turn.TerminalNote = pendingQuestionNote
+				turn.TerminalSeverity = "info"
 			}
 			if chrome, ok := DecodeActorChromeName(msg.Name); ok {
 				turn.AssistantAuthorLabel = chrome.AuthorLabel()

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -327,6 +328,38 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 						Resource:  q.Resource,
 						Target:    q.Target,
 						Question:  q.Question,
+						CreatedAt: time.Now().UTC(),
+					}
+					_ = req.Session.Save()
+				} else if req.Session != nil && len(r.Questions) > 0 {
+					qs := make([]session.PendingQuestion, 0, len(r.Questions))
+					for _, q := range r.Questions {
+						opts := make([]session.PendingQuestionOption, 0, len(q.Options))
+						for _, o := range q.Options {
+							opts = append(opts, session.PendingQuestionOption{
+								ID:          o.ID,
+								Label:       o.Label,
+								Description: o.Description,
+							})
+						}
+						qs = append(qs, session.PendingQuestion{
+							ID:       q.ID,
+							Header:   q.Header,
+							Question: q.Question,
+							Action:   q.Action,
+							Resource: q.Resource,
+							Target:   q.Target,
+							Options:  opts,
+							Multiple: q.Multiple,
+							Custom:   q.Custom,
+						})
+					}
+					req.Session.State.PendingPermission = &session.PendingPermission{
+						RequestID: r.ID,
+						Kind:      "question",
+						Action:    "ask_user",
+						Question:  r.Questions[0].Question,
+						Questions: qs,
 						CreatedAt: time.Now().UTC(),
 					}
 					_ = req.Session.Save()
@@ -803,8 +836,12 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				skillObservations = append(skillObservations, emitSkillToolActivity(emit, step, tc, outcome, mcpServer, isMCP)...)
 			} else if isDecisionTool(tc.Name) {
 				emitDecisionToolActivity(emit, step, tc, outcome)
-			} else if isAskUserTool(tc.Name) {
-				emitAskUserToolActivity(emit, step, sessionID, tc, outcome)
+			} else if _, isAsk := unwrapAskUserToolCall(tc.Name, tc.Args); isAsk {
+				pausedOnExit := req.Session != nil && req.Session.State.PendingPermission != nil &&
+					(errors.Is(outcome.err, context.Canceled) || ctx.Err() == context.Canceled)
+				if !pausedOnExit {
+					emitAskUserToolActivity(emit, step, sessionID, tc, outcome)
+				}
 			} else {
 				var obsData map[string]any
 				var obsDiff string

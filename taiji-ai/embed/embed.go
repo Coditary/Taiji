@@ -2630,8 +2630,8 @@ func taiji_session_resolve_pending_permission_with_goal(handle C.uint64_t, reque
 		return -1
 	}
 	id := strings.TrimSpace(C.GoString(requestID))
-	choice := strings.ToLower(strings.TrimSpace(C.GoString(answer)))
-	approved := choice == "allow" || choice == "allow always" || choice == "allow_always"
+	rawAnswer := strings.TrimSpace(C.GoString(answer))
+	choice := strings.ToLower(rawAnswer)
 
 	h.mu.Lock()
 	p := h.session.State.PendingPermission
@@ -2641,6 +2641,26 @@ func taiji_session_resolve_pending_permission_with_goal(handle C.uint64_t, reque
 	}
 	saved := *p
 	h.session.State.PendingPermission = nil
+	if session.IsPendingQuestion(&saved) {
+		if strings.HasPrefix(rawAnswer, "[") {
+			var parsed [][]string
+			if err := json.Unmarshal([]byte(rawAnswer), &parsed); err == nil {
+				poppedGoal := h.session.PopTrailingPausedPermissionUser()
+				_ = h.session.Save()
+				h.mu.Unlock()
+				if goalOut != nil {
+					resumed := session.FormatPendingQuestionResumePrompt(&saved, poppedGoal, parsed)
+					*goalOut = C.CString(resumed)
+				}
+				return 1
+			}
+		}
+		h.session.RecordSkippedQuestionTurn()
+		_ = h.session.Save()
+		h.mu.Unlock()
+		return 0
+	}
+	approved := choice == "allow" || choice == "allow always" || choice == "allow_always"
 	var poppedGoal string
 	if approved {
 		poppedGoal = h.session.PopTrailingPausedPermissionUser()

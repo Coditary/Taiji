@@ -219,3 +219,250 @@ func TestDeniedPermissionTurnRendersAsStatusOnlyTreeLeaf(t *testing.T) {
 		t.Fatalf("expected legacy denied message to render as status-only terminal note, got %#v", lastLegacy)
 	}
 }
+
+func TestPendingQuestionPersistenceResumeAndSkip(t *testing.T) {
+	root := t.TempDir()
+	sess, err := New(root, "s-question", "local", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	customTrue := true
+	sess.State.PendingPermission = &PendingPermission{
+		RequestID: "req-q-1",
+		Kind:      "question",
+		Action:    "ask_user",
+		Question:  "Welches Risiko?",
+		CreatedAt: now.Add(-72 * time.Hour),
+		Questions: []PendingQuestion{{
+			ID:       "q1",
+			Header:   "Risiko",
+			Question: "Welches Risiko?",
+			Custom:   &customTrue,
+			Options: []PendingQuestionOption{
+				{Label: "Sauerteig nicht aktiv (Recommended)"},
+				{Label: "Gärzeiten"},
+			},
+		}},
+	}
+	sess.RecordPausedPermissionTurn("Hilf mir beim Brot", "local", "qwen", "medium")
+	if err := sess.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := Load(root, "s-question")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := reloaded.EffectivePendingPermission(now)
+	if eff == nil || !IsPendingQuestion(eff) || len(eff.Questions) != 1 || eff.Questions[0].Header != "Risiko" {
+		t.Fatalf("expected pending question to persist indefinitely, got %#v", eff)
+	}
+	if len(eff.Questions[0].Options) != 2 || !eff.Questions[0].AllowsCustom() {
+		t.Fatalf("expected options and custom=true to survive reload, got %#v", eff.Questions[0])
+	}
+
+	summary, err := loadSummary(sess.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !summary.WaitingForPermission {
+		t.Fatal("expected pending question to set summary.WaitingForPermission = true")
+	}
+
+	turns := TurnsWithActivity(reloaded.State.Messages, nil)
+	reloaded.ApplyPendingPermissionToTurns(turns, now)
+	if turns[len(turns)-1].TerminalNote != "" {
+		t.Fatalf("expected active pending question to hide canceled marker, got %#v", turns[len(turns)-1])
+	}
+
+	resumed := FormatPendingQuestionResumePrompt(eff, "Hilf mir beim Brot", [][]string{{"Gärzeiten"}})
+	if !strings.Contains(resumed, "Hilf mir beim Brot") || !strings.Contains(resumed, "Risiko") || !strings.Contains(resumed, "Gärzeiten") {
+		t.Fatalf("unexpected resume prompt: %q", resumed)
+	}
+
+	// Skipping a restored question produces a status-only leaf hidden from LLM context.
+	reloaded.RecordSkippedQuestionTurn()
+	skippedTurns := TurnsWithActivity(reloaded.State.Messages, nil)
+	last := skippedTurns[len(skippedTurns)-1]
+	if last.User != "Hilf mir beim Brot" || last.Assistant != "" ||
+		last.TerminalNote != "⊘ Question skipped" || last.TerminalSeverity != "info" {
+		t.Fatalf("expected skipped question status-only leaf, got %#v", last)
+	}
+	lastMsg := reloaded.State.Messages[len(reloaded.State.Messages)-1]
+	if !lastMsg.HiddenFromLLM || !lastMsg.Interrupted {
+		t.Fatalf("expected skipped question marker hidden from LLM, got %#v", lastMsg)
+	}
+}
+
+func TestResumedQuestionAnswerSplitsOutOfUserMessageIntoTreeNote(t *testing.T) {
+	raw := "mach nochmal, diesmal nur eine\n\n[Answer to previous question]\n- Größtes Risiko: Ich verplane die Gärzeiten"
+	userText, qaNote, ok := SplitPendingQuestionResumePrompt(raw)
+	if !ok {
+		t.Fatal("expected SplitPendingQuestionResumePrompt to match")
+	}
+	if userText != "mach nochmal, diesmal nur eine" {
+		t.Fatalf("unexpected userText: %q", userText)
+	}
+	if qaNote != "Question Größtes Risiko → Ich verplane die Gärzeiten" {
+		t.Fatalf("unexpected qaNote: %q", qaNote)
+	}
+
+	// Multiple answers become separate chronological "Question ..." lines.
+	multiRaw := "hilf weiter\n\n[Answer to previous question]\n- Nächster Schritt: Einkaufsliste\n- Back-Zeit: Nächste Woche"
+	_, multiNote, ok := SplitPendingQuestionResumePrompt(multiRaw)
+	if !ok {
+		t.Fatal("expected multi-answer prompt to match")
+	}
+	wantMulti := "Question Nächster Schritt → Einkaufsliste\nQuestion Back-Zeit → Nächste Woche"
+	if multiNote != wantMulti {
+		t.Fatalf("unexpected multiNote:\ngot:  %q\nwant: %q", multiNote, wantMulti)
+	}
+
+	msgs := []provider.Message{
+		{Role: provider.RoleUser, Content: raw},
+		{Role: provider.RoleAssistant, Content: "Perfekt, danke!"},
+	}
+	turns := TurnsWithActivity(msgs, nil)
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d: %#v", len(turns), turns)
+	}
+	if turns[0].User != "mach nochmal, diesmal nur eine" {
+		t.Fatalf("expected clean user prompt without marker, got %q", turns[0].User)
+	}
+	if strings.Contains(turns[0].User, "Answer to previous question") {
+		t.Fatalf("raw marker leaked into user message: %q", turns[0].User)
+	}
+	if turns[0].TerminalNote != "Question Größtes Risiko → Ich verplane die Gärzeiten" {
+		t.Fatalf("expected Q&A note on turn, got %#v", turns[0])
+	}
+	if turns[0].Assistant != "Perfekt, danke!" {
+		t.Fatalf("expected assistant reply preserved, got %#v", turns[0])
+	}
+
+	// Never merge two identical user messages if an assistant/tool message occurred in between.
+	interleaved := []provider.Message{
+		{Role: provider.RoleUser, Content: "nochmal"},
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "ask_user", Args: "{}"}}},
+		{Role: provider.RoleUser, Content: "nochmal"},
+		{Role: provider.RoleAssistant, Content: "erledigt"},
+	}
+	splitTurns := TurnsWithActivity(interleaved, nil)
+	if len(splitTurns) != 2 {
+		t.Fatalf("expected intermediate tool call to prevent merging user messages, got %d: %#v", len(splitTurns), splitTurns)
+	}
+
+	// Proxy tool_search wrapping ask_user also prevents merging AND unwraps in hydrated activity.
+	wrappedArgs := `{"name":"ask_user","args_json":"{\"questions\":[{\"header\":\"Nächster Schritt\",\"question\":\"Was nun?\"}]}"}`
+	proxyInterleaved := []provider.Message{
+		{Role: provider.RoleUser, Content: "nochmal"},
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c2", Name: "tool_search", Args: wrappedArgs}}},
+		{Role: provider.RoleUser, Content: "nochmal"},
+		{Role: provider.RoleAssistant, Content: "erledigt"},
+	}
+	proxyTurns := TurnsWithActivity(proxyInterleaved, nil)
+	if len(proxyTurns) != 2 {
+		t.Fatalf("expected tool_search(ask_user) to prevent merging user messages, got %d: %#v", len(proxyTurns), proxyTurns)
+	}
+
+	proxyMsgs := []provider.Message{
+		{Role: provider.RoleUser, Content: "plan das brot"},
+		{Role: provider.RoleAssistant, Content: "Alles klar!"},
+	}
+	now := time.Now().UTC()
+	proxyEvents := []events.Event{
+		{Type: events.TypeStep, Step: 1, Timestamp: now},
+		{Type: events.TypeToolCall, Step: 1, ToolID: "t1", ToolName: "tool_search", Args: wrappedArgs, Timestamp: now},
+		{Type: events.TypeObservation, Step: 1, ToolID: "t1", ToolName: "tool_search", Text: `User has answered your questions: "Was nun?"="Einkaufsliste". Continue with these answers in mind.`, Timestamp: now},
+		{Type: events.TypeDone, Step: 1, Text: "Alles klar!", Timestamp: now},
+	}
+	hydrated := TurnsWithActivity(proxyMsgs, proxyEvents)
+	if len(hydrated) != 1 || len(hydrated[0].Activity) != 2 {
+		t.Fatalf("expected 2 unwrapped activity events, got %#v", hydrated)
+	}
+	for _, ev := range hydrated[0].Activity {
+		if ev.ToolName != "ask_user" || !ev.IsAskUser {
+			t.Fatalf("expected unwrapped ask_user event, got %#v", ev)
+		}
+	}
+	if strings.Contains(hydrated[0].Activity[0].Args, `"tool_search"`) || strings.Contains(hydrated[0].Activity[0].Args, `"args_json"`) {
+		t.Fatalf("expected unwrapped inner args JSON, got %q", hydrated[0].Activity[0].Args)
+	}
+}
+
+func TestResumedQuestionTurnKeepsActivityStepsAndDeduplicatesQuestionNote(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	resumedUser := "Back-Test\n\n[Answer to previous question]\n- Back-Test: Welche Fehler machen Anfänger am häufigsten?"
+	msgs := []provider.Message{
+		{Role: provider.RoleUser, Content: resumedUser, Timestamp: now},
+		{Role: provider.RoleAssistant, Content: "Hier sind die Tipps.", Timestamp: now.Add(10 * time.Second)},
+	}
+	wrappedArgs := `{"name":"ask_user","args_json":"{\"questions\":[{\"header\":\"Anfänger-Fehler\",\"question\":\"Welche Fehler?\"}]}"}`
+	evts := []events.Event{
+		{Type: events.TypeStep, Step: 1, Timestamp: now},
+		{Type: events.TypeToolCall, Step: 1, ToolID: "r1", ToolName: "read_file", Args: `{"path":"guide.md"}`, Timestamp: now},
+		{Type: events.TypeObservation, Step: 1, ToolID: "r1", ToolName: "read_file", Text: "ok", DurationMs: 50, Timestamp: now},
+		{Type: events.TypeToolCall, Step: 1, ToolID: "q1", ToolName: "tool_search", Args: wrappedArgs, Timestamp: now},
+		{Type: events.TypeObservation, Step: 1, ToolID: "q1", ToolName: "tool_search", Text: `User has answered your questions: "Welche Fehler?"="Sauerteig ist nicht aktiv genug". Continue with these answers in mind.`, DurationMs: 9500, Timestamp: now.Add(9500 * time.Millisecond)},
+		{Type: events.TypeDone, Step: 1, Text: "Hier sind die Tipps.", Timestamp: now.Add(10 * time.Second)},
+		{Type: events.TypeTurnMetrics, Step: 1, Data: map[string]any{"total_duration_ms": int64(10000), "steps": 1}, Timestamp: now.Add(10 * time.Second)},
+	}
+
+	turns := TurnsWithActivity(msgs, evts)
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d: %#v", len(turns), turns)
+	}
+	turn := turns[0]
+	if turn.User != "Back-Test" {
+		t.Fatalf("expected clean user text, got %q", turn.User)
+	}
+	if len(turn.Activity) != 4 {
+		t.Fatalf("expected completed resumed turn to keep all 4 activity events (read_file + unwrapped ask_user), got %d: %#v", len(turn.Activity), turn.Activity)
+	}
+	if turn.Metrics == nil || turn.Metrics.Steps != 1 {
+		t.Fatalf("expected turn metrics with Steps=1 preserved, got %#v", turn.Metrics)
+	}
+	if turn.TerminalNote != "" {
+		t.Fatalf("expected duplicate Question terminal note cleared when activity already has ask_user observation, got %q", turn.TerminalNote)
+	}
+}
+
+func TestApplyPendingPermissionStripsCanceledAskUserActivity(t *testing.T) {
+	root := t.TempDir()
+	sess, err := New(root, "s-paused-q", "local", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	sess.State.PendingPermission = &PendingPermission{
+		RequestID: "req-paused-1",
+		Kind:      "question",
+		Action:    "ask_user",
+		Question:  "Was nun?",
+		CreatedAt: now,
+		Questions: []PendingQuestion{{Header: "Nächster Schritt", Question: "Was nun?"}},
+	}
+	sess.RecordPausedPermissionTurn("Hilf mir", "local", "qwen", "medium")
+	evts := []events.Event{
+		{Type: events.TypeStep, Step: 1, Timestamp: now},
+		{Type: events.TypeToolCall, Step: 1, ToolID: "r1", ToolName: "read_file", Args: `{"path":"a.md"}`, Timestamp: now},
+		{Type: events.TypeObservation, Step: 1, ToolID: "r1", ToolName: "read_file", Text: "ok", DurationMs: 20, Timestamp: now},
+		{Type: events.TypeToolCall, Step: 1, ToolID: "q1", ToolName: "ask_user", Args: `{"questions":[{"header":"Nächster Schritt","question":"Was nun?"}]}`, Timestamp: now},
+		{Type: events.TypeObservation, Step: 1, ToolID: "q1", ToolName: "ask_user", Text: "error: context canceled", DurationMs: 5000, IsAskUser: true, Timestamp: now.Add(5 * time.Second)},
+	}
+	turns := TurnsWithActivity(sess.State.Messages, evts)
+	sess.ApplyPendingPermissionToTurns(turns, now)
+
+	last := turns[len(turns)-1]
+	if last.TerminalNote != "" {
+		t.Fatalf("expected canceled note cleared, got %q", last.TerminalNote)
+	}
+	for _, ev := range last.Activity {
+		if ev.IsAskUser || ev.ToolName == "ask_user" {
+			t.Fatalf("expected shutdown-canceled ask_user event stripped while question is pending, got %#v", last.Activity)
+		}
+	}
+	if len(last.Activity) != 2 {
+		t.Fatalf("expected non-ask_user read_file call+obs kept (2 events), got %#v", last.Activity)
+	}
+}

@@ -21,6 +21,10 @@ func TurnsWithActivity(messages []provider.Message, all []events.Event) []ChatTu
 			break
 		}
 		turns[i].Activity = filterActivityEvents(groups[i])
+		if isQuestionOnlyTerminalNote(turns[i].TerminalNote) && activityHasAskUserObservation(turns[i].Activity) {
+			turns[i].TerminalNote = ""
+			turns[i].TerminalSeverity = ""
+		}
 		if m := metricsFromEvents(groups[i]); m != nil {
 			if turns[i].Metrics == nil {
 				turns[i].Metrics = m
@@ -282,6 +286,20 @@ func turnMatchesGroupTextPrefix(turn ChatTurn, evts []events.Event) bool {
 	return strings.HasPrefix(want, got) || strings.HasPrefix(got, want)
 }
 
+func isQuestionOnlyTerminalNote(note string) bool {
+	trimmed := strings.TrimSpace(note)
+	return strings.HasPrefix(trimmed, "Question ") || strings.HasPrefix(trimmed, "? ")
+}
+
+func activityHasAskUserObservation(evts []events.Event) bool {
+	for _, ev := range evts {
+		if ev.Type == events.TypeObservation && (ev.IsAskUser || strings.TrimSpace(ev.ToolName) == "ask_user") {
+			return true
+		}
+	}
+	return false
+}
+
 // alignEventGroupsToTurns pairs each ChatTurn with its own event group so canceled/orphan
 // turns never shift TurnMetrics or thinking/tool trees onto neighboring turns.
 func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]events.Event {
@@ -295,7 +313,7 @@ func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]even
 		if gi >= len(groups) {
 			break
 		}
-		if strings.TrimSpace(turn.TerminalNote) != "" {
+		if strings.TrimSpace(turn.TerminalNote) != "" && !isQuestionOnlyTerminalNote(turn.TerminalNote) {
 			// Canceled/interrupted/errored turns (empty OR partial like "**") only consume
 			// an incomplete group; never steal a completed turn's TypeDone/metrics/tree.
 			if !groupHasCompletion(groups[gi]) {
@@ -419,6 +437,8 @@ func EventsThroughTurn(all []events.Event, throughTurn int) []events.Event {
 func filterActivityEvents(evts []events.Event) []events.Event {
 	var out []events.Event
 	var thinkingSince time.Time
+	wrappedAskByID := make(map[string]bool)
+	wrappedAskPendingNoID := 0
 	for _, ev := range evts {
 		switch ev.Type {
 		case events.TypeThoughtStart:
@@ -440,8 +460,34 @@ func filterActivityEvents(evts []events.Event) []events.Event {
 			}
 			thinkingSince = time.Time{}
 			out = append(out, copied)
-		case events.TypeToolCall, events.TypeObservation:
-			out = append(out, ev)
+		case events.TypeToolCall:
+			copied := ev
+			if unwrappedArgs, ok := UnwrapAskUserToolCall(ev.ToolName, ev.Args); ok && strings.TrimSpace(ev.ToolName) != "ask_user" {
+				copied.ToolName = "ask_user"
+				copied.IsAskUser = true
+				copied.Args = unwrappedArgs
+				if id := strings.TrimSpace(ev.ToolID); id != "" {
+					wrappedAskByID[id] = true
+				} else {
+					wrappedAskPendingNoID++
+				}
+			}
+			out = append(out, copied)
+		case events.TypeObservation:
+			copied := ev
+			if strings.TrimSpace(ev.ToolName) == "tool_search" {
+				id := strings.TrimSpace(ev.ToolID)
+				if id != "" && wrappedAskByID[id] {
+					delete(wrappedAskByID, id)
+					copied.ToolName = "ask_user"
+					copied.IsAskUser = true
+				} else if id == "" && wrappedAskPendingNoID > 0 {
+					wrappedAskPendingNoID--
+					copied.ToolName = "ask_user"
+					copied.IsAskUser = true
+				}
+			}
+			out = append(out, copied)
 		case events.TypeMemoryRecalled:
 			if strings.TrimSpace(ev.ToolName) == "" || hasMatchingObservation(evts, ev) {
 				continue

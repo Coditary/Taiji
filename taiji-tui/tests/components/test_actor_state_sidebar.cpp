@@ -1032,3 +1032,53 @@ TAIJI_TUI_TEST(subagents_show_asking_for_ask_user_async_and_persisted_status) {
     TAIJI_TUI_CHECK(first != std::string::npos);
     TAIJI_TUI_CHECK(screen.find("ASKING", first + 6) != std::string::npos);
 }
+
+/// Live ask_user (non-Permission) prompt on the primary agent replaces the left sidebar
+/// generating spinner with the amber warning icon (⚠) and clears it when rejected.
+TAIJI_TUI_TEST(primary_agent_ask_user_shows_warning_badge_in_left_sidebar) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.set_sidebar_session_for_test("sess-q1", "SauerteigChat", true);
+    chat.set_worker_busy_for_test(true);
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    TAIJI_TUI_CHECK(memory.snapshot().find("⚠") == std::string::npos);
+
+    chat.apply_agent_event_for_test(
+        R"json({"type":"user_prompt","is_ask_user":true,"data":{"request_id":"req-q-sidebar","questions":[{"header":"Größtes Risiko","question":"Was ist das größte Risiko?","options":[{"label":"A (Recommended)"},{"label":"B"}],"custom":true}]}})json");
+    chat.poll_updates();
+    app.present();
+
+    bool found_warn = false;
+    for (const auto& row : memory.cells()) {
+        for (const auto& cell : row) {
+            if (cell.glyph == "⚠" && cell.style.foreground_rgb.has_value() &&
+                *cell.style.foreground_rgb == ui_status_warn()) {
+                found_warn = true;
+            }
+        }
+    }
+    TAIJI_TUI_CHECK(found_warn);
+
+    // Dismissing via Esc clears the warning icon in the left sidebar.
+    tuinator::KeyPress esc;
+    esc.key = tuinator::Key::Escape;
+    app.dispatch_event(esc);
+    app.present();
+
+    bool still_warn = false;
+    for (const auto& row : memory.cells()) {
+        for (const auto& cell : row) {
+            if (cell.glyph == "⚠") {
+                still_warn = true;
+            }
+        }
+    }
+    TAIJI_TUI_CHECK(!still_warn);
+}

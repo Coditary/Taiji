@@ -56,10 +56,11 @@ class QuestionComposer : public tuinator::Widget {
     };
 
     struct BodyLine {
-        enum class Kind { Question, Option, Description };
+        enum class Kind { Question, Divider, Option, Description };
         Kind kind = Kind::Question;
         int option_row = -1;
         std::string text;
+        std::string badge;
     };
 
     enum class PermissionRisk { Low, Medium, High };
@@ -97,6 +98,7 @@ class QuestionComposer : public tuinator::Widget {
     int content_origin() const;
     int painted_rows() const;
     int body_viewport() const;
+    int custom_footer_local_y() const;
     std::vector<BodyLine> body_lines() const;
     int row_at_local_y(int local_y) const;
     void clamp_scroll();
@@ -111,6 +113,7 @@ class QuestionComposer : public tuinator::Widget {
     void submit_all();
     void begin_custom_edit();
     void finish_custom_edit(bool keep);
+    std::string current_custom_draft() const;
     std::string footer_hint() const;
 
     tuinator::Style style_;
@@ -121,6 +124,7 @@ class QuestionComposer : public tuinator::Widget {
     std::string request_id_;
     std::vector<QuestionInfo> questions_;
     std::vector<std::vector<std::string>> answers_;
+    std::vector<std::string> custom_drafts_;
     std::vector<int> multi_selected_;
     std::vector<VisibleRow> visible_rows_;
 

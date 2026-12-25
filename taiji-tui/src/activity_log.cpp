@@ -1,5 +1,6 @@
 #include "activity_log.hpp"
 
+#include "chat_json.hpp"
 #include "ui_test_ids.hpp"
 #include "activity_diff_layout.hpp"
 #include "ui_chat_spacing.hpp"
@@ -117,6 +118,123 @@ std::string trim_copy(const std::string& text) {
     }
     const auto end = text.find_last_not_of(" \t\n\r");
     return text.substr(begin, end - begin + 1);
+}
+
+bool unwrap_ask_user_tool_args(const std::string& tool_name, const std::string& args, std::string& out_args) {
+    if (tool_name == "ask_user") {
+        out_args = args;
+        return true;
+    }
+    if (tool_name != "tool_search" || args.empty()) {
+        return false;
+    }
+    const std::string target = chat_json::extract_top_level_string(args, "name");
+    if (target != "ask_user") {
+        return false;
+    }
+    const std::string args_json = chat_json::extract_top_level_string(args, "args_json");
+    if (!args_json.empty()) {
+        out_args = args_json;
+        return true;
+    }
+    const std::string raw_args = chat_json::extract_top_level_value(args, "args");
+    if (!raw_args.empty() && raw_args != "null") {
+        out_args = raw_args;
+        return true;
+    }
+    out_args = "{}";
+    return true;
+}
+
+std::string truncate_question_label(const std::string& text) {
+    return text.size() > 42 ? text.substr(0, 39) + "..." : text;
+}
+
+struct ParsedQuestionMeta {
+    std::string header;
+    std::string question;
+};
+
+std::vector<ParsedQuestionMeta> parse_question_metas_from_args(const std::string& args) {
+    std::vector<ParsedQuestionMeta> out;
+    const std::string arr = chat_json::extract_top_level_value(args, "questions");
+    for (const std::string& obj : chat_json::split_top_level_objects(arr)) {
+        ParsedQuestionMeta meta;
+        meta.header = trim_copy(chat_json::extract_top_level_string(obj, "header"));
+        meta.question = trim_copy(chat_json::extract_top_level_string(obj, "question"));
+        if (!meta.header.empty() || !meta.question.empty()) {
+            out.push_back(std::move(meta));
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> parse_question_pairs_from_result(const std::string& text) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const std::string trimmed = trim_copy(text);
+    const std::string prefix = "User has answered your questions: ";
+    if (trimmed.rfind(prefix, 0) != 0) {
+        return out;
+    }
+    std::string rest = trimmed.substr(prefix.size());
+    const std::size_t cont = rest.rfind(". Continue");
+    if (cont != std::string::npos) {
+        rest = rest.substr(0, cont);
+    }
+    std::size_t i = 0;
+    while (i < rest.size()) {
+        while (i < rest.size() && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == ',')) {
+            ++i;
+        }
+        if (i >= rest.size() || rest[i] != '"') {
+            break;
+        }
+        const std::size_t q_end = chat_json::skip_string(rest, i);
+        if (q_end <= i + 1) {
+            break;
+        }
+        std::string q = chat_json::unescape_string_contents(rest.substr(i + 1, q_end - i - 2));
+        i = q_end;
+        while (i < rest.size() && (rest[i] == ' ' || rest[i] == '\t')) {
+            ++i;
+        }
+        if (i >= rest.size() || rest[i] != '=') {
+            break;
+        }
+        ++i;
+        while (i < rest.size() && (rest[i] == ' ' || rest[i] == '\t')) {
+            ++i;
+        }
+        if (i >= rest.size() || rest[i] != '"') {
+            break;
+        }
+        const std::size_t a_end = chat_json::skip_string(rest, i);
+        if (a_end <= i + 1) {
+            break;
+        }
+        std::string a = chat_json::unescape_string_contents(rest.substr(i + 1, a_end - i - 2));
+        i = a_end;
+        out.emplace_back(std::move(q), std::move(a));
+    }
+    return out;
+}
+
+std::vector<std::string> split_terminal_tail_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        const std::size_t nl = text.find('\n', pos);
+        const std::string part =
+            trim_copy(text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (!part.empty()) {
+            lines.push_back(part);
+        }
+        if (nl == std::string::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    return lines;
 }
 
 std::string question_answer_summary(const std::string& text) {
@@ -1192,6 +1310,7 @@ void ActivityLog::invalidate_all_body_caches() {
 
 void ActivityLog::clear() {
     entries_.clear();
+    pending_wrapped_ask_user_args_.clear();
     thinking_phase_streamed_ = false;
     spinner_ms_ = 0;
     pipeline_title_.clear();
@@ -1540,6 +1659,11 @@ void ActivityLog::start_tool(const std::string& tool_name, const std::string& ar
     // A tool call ends any ongoing thinking phase.
     end_thinking();
     if (is_ask_user || tool_name == "ask_user") {
+        return;
+    }
+    std::string unwrapped_ask_args;
+    if (tool_name == "tool_search" && unwrap_ask_user_tool_args(tool_name, args, unwrapped_ask_args)) {
+        pending_wrapped_ask_user_args_.push_back(std::move(unwrapped_ask_args));
         return;
     }
 
@@ -2026,19 +2150,67 @@ std::vector<ActivityLog::BodyLine> ActivityLog::parse_file_diff_view(const std::
 
 void ActivityLog::finish_question(const std::string& args, const std::string& text, int64_t duration_ms) {
     end_thinking();
-    Entry entry;
-    entry.scope = Scope::Question;
-    entry.question_header = question_header_from_args(args);
-    entry.body = question_answer_summary(text);
-    entry.args = args;
-    entry.expanded = false;
-    entry.spacer_after = true;
-    entry.failed = tool_observation_failed(text);
-    if (duration_ms >= 0) {
-        entry.duration_ms = duration_ms;
-        entry.has_duration = true;
+    std::string effective_args = args;
+    std::string unwrapped;
+    if (unwrap_ask_user_tool_args("tool_search", args, unwrapped)) {
+        effective_args = unwrapped;
     }
-    entries_.push_back(std::move(entry));
+    const auto metas = parse_question_metas_from_args(effective_args);
+    const auto pairs = parse_question_pairs_from_result(text);
+    const bool failed = tool_observation_failed(text);
+
+    auto push_entry = [&](const std::string& header, const std::string& answer, const std::string& body,
+                          bool last_item) {
+        Entry entry;
+        entry.scope = Scope::Question;
+        entry.question_header = header;
+        entry.question_answer = answer;
+        entry.body = body;
+        entry.args = effective_args;
+        entry.expanded = false;
+        entry.spacer_after = false;
+        entry.failed = failed;
+        if (last_item && duration_ms >= 0) {
+            entry.duration_ms = duration_ms;
+            entry.has_duration = true;
+        }
+        entries_.push_back(std::move(entry));
+    };
+
+    if (!metas.empty()) {
+        for (std::size_t i = 0; i < metas.size(); ++i) {
+            const auto& meta = metas[i];
+            std::string answer;
+            for (const auto& pair : pairs) {
+                if (!meta.question.empty() && pair.first == meta.question) {
+                    answer = pair.second;
+                    break;
+                }
+            }
+            if (answer.empty() && i < pairs.size()) {
+                answer = pairs[i].second;
+            }
+            const std::string header =
+                !meta.header.empty() ? meta.header : truncate_question_label(meta.question);
+            std::string body;
+            if (!meta.question.empty() && !answer.empty()) {
+                body = meta.question + "\n→ " + answer;
+            } else if (!answer.empty()) {
+                body = answer;
+            } else {
+                body = question_answer_summary(text);
+            }
+            push_entry(header, answer, body, i + 1 == metas.size());
+        }
+    } else if (!pairs.empty()) {
+        for (std::size_t i = 0; i < pairs.size(); ++i) {
+            const std::string header = truncate_question_label(pairs[i].first);
+            push_entry(header, pairs[i].second, pairs[i].first + "\n→ " + pairs[i].second,
+                       i + 1 == pairs.size());
+        }
+    } else {
+        push_entry(question_header_from_args(effective_args), "", question_answer_summary(text), true);
+    }
     mark_dirty();
     mark_layout_dirty();
 }
@@ -2048,6 +2220,12 @@ void ActivityLog::finish_tool(const std::string& tool_name, const std::string& t
                               const std::string& decision_driver, bool is_ask_user) {
     std::string diff_payload = diff;
     if (is_ask_user || tool_name == "ask_user") {
+        return;
+    }
+    if (tool_name == "tool_search" && !pending_wrapped_ask_user_args_.empty()) {
+        const std::string unwrapped = std::move(pending_wrapped_ask_user_args_.front());
+        pending_wrapped_ask_user_args_.pop_front();
+        finish_question(unwrapped, text, duration_ms);
         return;
     }
     std::size_t entry_index = entries_.size();
@@ -2178,6 +2356,15 @@ void ActivityLog::finish_tool(const std::string& tool_name, const std::string& t
         mark_dirty();
         mark_layout_dirty();
     }
+}
+
+bool ActivityLog::has_question_entry() const {
+    for (const Entry& entry : entries_) {
+        if (entry.scope == Scope::Question) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ActivityLog::has_running() const {
@@ -2337,11 +2524,13 @@ std::string ActivityLog::entry_title(const Entry& entry) const {
         return entry.name.empty() ? scope_label(entry.scope) : entry.name;
     }
     if (entry.scope == Scope::Question) {
-        const std::string q = scope_label(entry.scope);
-        if (!entry.question_header.empty()) {
-            return q + " · " + entry.question_header;
+        if (!entry.question_header.empty() && !entry.question_answer.empty()) {
+            return "Question " + entry.question_header + " → " + entry.question_answer;
         }
-        return q;
+        if (!entry.question_header.empty()) {
+            return "Question " + entry.question_header;
+        }
+        return "Question";
     }
     if (entry.scope == Scope::Tool && !entry.name.empty()) {
         if (const std::string label = tool_display_title(entry.name); !label.empty()) {
@@ -2718,7 +2907,9 @@ int ActivityLog::total_lines() const {
         total += layout_row_height(layout[i], layout, i);
         total += layout_row_gap_;
     }
-    if (should_show_any_tail()) {
+    if (should_show_terminal_tail()) {
+        total += static_cast<int>(split_terminal_tail_lines(terminal_tail_text_).size());
+    } else if (should_show_generating_tail()) {
         ++total;
     }
     return total;
@@ -2735,7 +2926,9 @@ tuinator::Size ActivityLog::preferred_size() const {
         max_line_width = std::max(max_line_width, tuinator::text_display_width(pipeline_title_) + kTreeTextCol + 2);
     }
     if (!terminal_tail_text_.empty()) {
-        max_line_width = std::max(max_line_width, tuinator::text_display_width(terminal_tail_text_) + 4);
+        for (const std::string& tail_line : split_terminal_tail_lines(terminal_tail_text_)) {
+            max_line_width = std::max(max_line_width, tuinator::text_display_width(tail_line) + 4);
+        }
     }
     for (const LayoutRow& row : build_layout()) {
         if (row.kind == LayoutRowKind::MundaneCluster) {
@@ -3422,7 +3615,6 @@ void ActivityLog::paint(tuinator::PaintContext& ctx) const {
     }
 
     if (should_show_terminal_tail() && y < bounds_.height) {
-        paint_activity_row_bg(ctx, y, bounds_.width, ui_main_bg());
         tuinator::Style branch = muted_style_;
         branch.background_rgb = ui_main_bg();
         tuinator::Style label = activity_on_panel(body_style_);
@@ -3435,9 +3627,14 @@ void ActivityLog::paint(tuinator::PaintContext& ctx) const {
         } else {
             label.foreground_rgb = ui_danger();
         }
-        const std::string prefix = "╰─ ";
-        paint_text_with_background(ctx, stream_x, y, prefix, branch);
-        paint_text_with_background(ctx, stream_x + tuinator::text_display_width(prefix), y, terminal_tail_text_, label);
+        const auto tail_lines = split_terminal_tail_lines(terminal_tail_text_);
+        for (std::size_t i = 0; i < tail_lines.size() && y < bounds_.height; ++i) {
+            paint_activity_row_bg(ctx, y, bounds_.width, ui_main_bg());
+            const std::string prefix = (i + 1 == tail_lines.size()) ? "╰─ " : "├─ ";
+            paint_text_with_background(ctx, stream_x, y, prefix, branch);
+            paint_text_with_background(ctx, stream_x + tuinator::text_display_width(prefix), y, tail_lines[i], label);
+            ++y;
+        }
     } else if (should_show_generating_tail() && y < bounds_.height) {
         paint_activity_row_bg(ctx, y, bounds_.width, ui_main_bg());
         tuinator::Style branch = muted_style_;
