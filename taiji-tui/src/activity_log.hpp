@@ -1,6 +1,7 @@
 #pragma once
 
 #include "activity_diff_layout.hpp"
+#include "ui_error.hpp"
 #include "activity_trace.hpp"
 #include "ui_chat_column.hpp"
 
@@ -60,6 +61,7 @@ class ActivityLog : public tuinator::Widget {
     void set_taiji_handle(uint64_t handle);
     void set_pipeline_title(std::string title);
     void set_generating_tail(bool show, std::string label = "Generating response…");
+    void set_terminal_tail(std::string text, UiErrorSeverity severity = UiErrorSeverity::Info);
     void set_trace_mode(ActivityTraceMode mode);
     void set_file_diff_layout(FileDiffLayout layout);
     void set_layout_row_gap(int lines);
@@ -186,6 +188,8 @@ class ActivityLog : public tuinator::Widget {
     bool has_visible_layout_rows() const;
     bool should_show_pipeline_title() const;
     bool should_show_generating_tail() const;
+    bool should_show_terminal_tail() const;
+    bool should_show_any_tail() const { return should_show_generating_tail() || should_show_terminal_tail(); }
     int layout_row_height(const LayoutRow& row, const std::vector<LayoutRow>& layout, std::size_t layout_index) const;
     int y_for_layout_header_line(int local_y, int* header_entry_index, std::size_t* cluster_run_begin) const;
     std::string mundane_cluster_summary(std::size_t begin, std::size_t end) const;
@@ -220,6 +224,8 @@ class ActivityLog : public tuinator::Widget {
     std::string pipeline_title_;
     bool generating_tail_ = false;
     std::string generating_label_ = "Generating response…";
+    std::string terminal_tail_text_;
+    UiErrorSeverity terminal_tail_severity_ = UiErrorSeverity::Info;
     int hovered_entry_index_ = -1;
     ActivityTraceMode trace_mode_ = ActivityTraceMode::Subtree;
     FileDiffLayout file_diff_layout_ = FileDiffLayout::Stacked;

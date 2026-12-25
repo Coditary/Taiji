@@ -1,3 +1,4 @@
+#include "model_display.hpp"
 #include "support/test_harness.hpp"
 #include "turn_author_label.hpp"
 
@@ -20,4 +21,17 @@ TAIJI_TUI_TEST(switching_models_freezes_finished_turns_on_the_previous_model) {
     std::string queued;
     keep_finished_turn_author(queued, false, "Taiji (qwen3.0.27b)");
     TAIJI_TUI_CHECK(queued.empty());
+}
+
+TAIJI_TUI_TEST(model_display_formats_raw_ollama_gguf_and_matches_header) {
+    const std::string display = format_model_display_label("ollama/qwen3.8_27b.gguf");
+    TAIJI_TUI_CHECK(display == "qwen3.8_27b");
+
+    const std::string header =
+        turn_author_label_for_model("", display, "Taiji", "Taiji (gemma4_12b-100k)");
+    TAIJI_TUI_CHECK(header == "Taiji (qwen3.8_27b)");
+
+    const std::string override_stale =
+        turn_author_label_for_model("Taiji (gemma4_12b-100k)", display, "Taiji", "Taiji (gemma4_12b-100k)");
+    TAIJI_TUI_CHECK(override_stale == "Taiji (qwen3.8_27b)");
 }

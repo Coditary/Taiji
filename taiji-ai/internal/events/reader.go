@@ -3,11 +3,12 @@ package events
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"strings"
 )
 
-// ReadFile loads all events from a JSONL file (oldest first).
+// ReadFile loads all events from a JSONL file (oldest first) without a fixed 64 KB line limit.
 func ReadFile(path string) ([]Event, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -20,20 +21,22 @@ func ReadFile(path string) ([]Event, error) {
 	defer f.Close()
 
 	var out []Event
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	reader := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, readErr := reader.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			var ev Event
+			if err := json.Unmarshal([]byte(trimmed), &ev); err == nil {
+				out = append(out, ev)
+			}
 		}
-		var ev Event
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			continue
+		if readErr == io.EOF {
+			break
 		}
-		out = append(out, ev)
-	}
-	if err := scanner.Err(); err != nil {
-		return out, err
+		if readErr != nil {
+			return out, readErr
+		}
 	}
 	return out, nil
 }

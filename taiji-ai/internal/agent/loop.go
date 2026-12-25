@@ -70,10 +70,11 @@ type RunRequest struct {
 
 // RunResult is the final agent output.
 type RunResult struct {
-	Answer   string
-	Steps    int
-	Messages []provider.Message
-	Metrics  RunMetrics
+	Answer       string
+	Steps        int
+	Messages     []provider.Message
+	TurnMessages []provider.Message
+	Metrics      RunMetrics
 }
 
 // Run executes the agent loop until completion or max steps.
@@ -261,12 +262,18 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 	goal := strings.TrimSpace(req.Goal)
 
+	turnStartedAt := time.Now().UTC()
+	var uiBase []provider.Message
 	messages := []provider.Message{{Role: provider.RoleSystem, Content: systemPrompt}}
 	if len(req.History) > 0 {
-		messages = append(messages, req.History...)
+		uiBase = append([]provider.Message(nil), req.History...)
+		messages = append(messages, SanitizeLLMHistoryPreservingTail(req.History)...)
 	} else if req.Session != nil && len(req.Session.State.Messages) > 0 {
-		messages = append(messages, req.Session.State.Messages...)
+		uiBase = session.SanitizeStoredMessages(req.Session.State.Messages, req.Session.State.Settings)
+		messages = append(messages, BuildLLMContext(uiBase)...)
 	}
+	turnStartIdx := len(messages)
+	anyCompacted := false
 
 	memTracker := newMemoryRunTracker()
 	continueCfg := resolveContinueConfig(req.Config)
@@ -355,24 +362,40 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	}
 	if routed.plan.Action == router.ActionStop {
 		answer := routed.stopAnswer
-		emit(events.Event{Type: events.TypeDone, Step: 1, Text: answer})
-		if req.Session != nil {
-			messages = append(messages,
-				provider.Message{Role: provider.RoleUser, Content: goal},
-				provider.Message{Role: provider.RoleAssistant, Content: answer},
-			)
-			session.StampLastAssistantActor(messages, req.Session.State.Settings)
-			req.Session.State.Messages = messages
-			req.Session.State.Provider = providerID
-			_ = req.Session.Save()
-		}
 		runMetrics := metrics.Finalize(answer)
 		runMetrics.Steps = 1
 		runMetrics.Provider = providerID
 		runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
 		runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
+		if req.Session != nil {
+			snap := req.Session.ContextSnapshot(req.Config, providerID)
+			runMetrics.ContextTokens = snap.ContextTokens
+			runMetrics.ContextWindow = snap.ContextWindow
+			runMetrics.ContextUsedPct = snap.ContextUsedPct
+		}
+		turnMsgs := []provider.Message{
+			{Role: provider.RoleUser, Content: goal, Timestamp: turnStartedAt},
+			{
+				Role:          provider.RoleAssistant,
+				Content:       answer,
+				Timestamp:     time.Now().UTC(),
+				Provider:      runMetrics.Provider,
+				Model:         runMetrics.Model,
+				ThinkingLevel: runMetrics.ThinkingLevel,
+				Metrics:       runMetricsToMessageMetrics(runMetrics),
+			},
+		}
+		messages = append(messages, turnMsgs...)
+		emit(events.Event{Type: events.TypeDone, Step: 1, Text: answer})
+		if req.Session != nil {
+			persisted := append(append([]provider.Message(nil), uiBase...), turnMsgs...)
+			session.StampLastAssistantActor(persisted, req.Session.State.Settings)
+			req.Session.State.Messages = persisted
+			req.Session.State.Provider = providerID
+			_ = req.Session.Save()
+		}
 		emit(events.Event{Type: events.TypeTurnMetrics, Data: turnMetricsEventData(runMetrics)})
-		return &RunResult{Answer: answer, Steps: 1, Messages: messages, Metrics: runMetrics}, nil
+		return &RunResult{Answer: answer, Steps: 1, Messages: messages, TurnMessages: turnMsgs, Metrics: runMetrics}, nil
 	}
 	if !req.SubRun.Enabled {
 		planAppendix := router.PlanAppendix(routed.plan)
@@ -418,7 +441,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			userContent = pre + "\n\n" + userContent
 		}
 	}
-	messages = append(messages, provider.Message{Role: provider.RoleUser, Content: userContent})
+	messages = append(messages, provider.Message{Role: provider.RoleUser, Content: userContent, Timestamp: turnStartedAt})
 	if len(dynamicTurnContext) > 0 {
 		messages = appendTrailingContext(messages, strings.Join(dynamicTurnContext, "\n\n"))
 	}
@@ -468,9 +491,14 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	}
 	for step := 1; step <= maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
+			emit(events.Event{Type: events.TypeError, Step: lastStep, Text: err.Error()})
 			runMetrics := metrics.Finalize("")
 			runMetrics.Steps = lastStep
-			return &RunResult{Steps: lastStep, Messages: messages, Metrics: runMetrics}, err
+			runMetrics.Provider = providerID
+			runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+			runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
+			tm := extractTurnMessages(messages, turnStartIdx, anyCompacted, userContent, req.Session)
+			return &RunResult{Steps: lastStep, Messages: messages, TurnMessages: tm, Metrics: runMetrics}, err
 		}
 		lastStep = step
 		if !shouldRunPlanPass(req.Goal, cotMode) || step > 1 {
@@ -513,6 +541,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			var compacted bool
 			messages, compacted = compactMessagesForBudget(messages, step, profile)
 			if compacted {
+				anyCompacted = true
 				metrics.AddCompaction()
 			}
 		}
@@ -582,7 +611,11 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			runSessionErrorHook(ctx, req, hookEnvFor(req, step, goal), err)
 			runMetrics := metrics.Finalize("")
 			runMetrics.Steps = step
-			return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, err
+			runMetrics.Provider = providerID
+			runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+			runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
+			tm := extractTurnMessages(messages, turnStartIdx, anyCompacted, userContent, req.Session)
+			return &RunResult{Steps: step, Messages: messages, TurnMessages: tm, Metrics: runMetrics}, err
 		}
 
 		if len(resp.ToolCalls) > 0 && strings.EqualFold(strings.TrimSpace(resp.FinishReason), "length") && !req.SubRun.Enabled && planResets < maxPlanResets && step < maxSteps {
@@ -827,8 +860,17 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 	}
 
+	runMetrics := metrics.Finalize(finalAnswer)
+	runMetrics.Steps = lastStep
+	runMetrics.Provider = providerID
+	runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+	runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
+
+	turnMsgs := extractTurnMessages(messages, turnStartIdx, anyCompacted, userContent, req.Session)
+	stampTurnMessagesMetadata(turnMsgs, turnStartedAt, runMetrics)
+
 	if req.Session != nil {
-		persisted := session.SanitizeStoredMessages(messages, req.Session.State.Settings)
+		persisted := append(append([]provider.Message(nil), uiBase...), turnMsgs...)
 		displayGoal := strings.TrimSpace(req.DisplayGoal)
 		if displayGoal == "" {
 			displayGoal = strings.TrimSpace(req.Goal)
@@ -837,6 +879,16 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		session.StampLastAssistantActor(persisted, req.Session.State.Settings)
 		req.Session.State.Messages = persisted
 		req.Session.State.Provider = providerID
+		snap := req.Session.ContextSnapshot(req.Config, providerID)
+		runMetrics.ContextTokens = snap.ContextTokens
+		runMetrics.ContextWindow = snap.ContextWindow
+		runMetrics.ContextUsedPct = snap.ContextUsedPct
+		for i := len(persisted) - 1; i >= 0; i-- {
+			if persisted[i].Role == provider.RoleAssistant {
+				persisted[i].Metrics = runMetricsToMessageMetrics(runMetrics)
+				break
+			}
+		}
 		if err := req.Session.Save(); err != nil {
 			return nil, err
 		}
@@ -849,27 +901,17 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		})
 	}
 
-	runMetrics := metrics.Finalize(finalAnswer)
-	runMetrics.Steps = lastStep
-	runMetrics.Provider = providerID
-	runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
-	runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
-	if req.Session != nil {
-		snap := req.Session.ContextSnapshot(req.Config, providerID)
-		runMetrics.ContextTokens = snap.ContextTokens
-		runMetrics.ContextWindow = snap.ContextWindow
-		runMetrics.ContextUsedPct = snap.ContextUsedPct
-	}
 	emit(events.Event{
 		Type: events.TypeTurnMetrics,
 		Data: turnMetricsEventData(runMetrics),
 	})
 
 	return &RunResult{
-		Answer:   finalAnswer,
-		Steps:    len(messages),
-		Messages: messages,
-		Metrics:  runMetrics,
+		Answer:       finalAnswer,
+		Steps:        len(messages),
+		Messages:     messages,
+		TurnMessages: turnMsgs,
+		Metrics:      runMetrics,
 	}, nil
 }
 

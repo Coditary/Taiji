@@ -242,6 +242,15 @@ void ChatTextInput::set_show_border_label(bool show) {
     mark_dirty();
 }
 
+void ChatTextInput::set_top_border_junctions(int left_col, int right_col) {
+    if (top_junction_left_ == left_col && top_junction_right_ == right_col) {
+        return;
+    }
+    top_junction_left_ = left_col;
+    top_junction_right_ = right_col;
+    mark_dirty();
+}
+
 void ChatTextInput::set_bottom_toolbar_rows(int rows) {
     const int clamped = std::max(0, rows);
     if (bottom_toolbar_rows_ == clamped) {
@@ -794,6 +803,14 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
         paint_recording_waveform(ctx);
         paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_);
         paint_chrome_animation(ctx);
+        if (ui_corners_rounded() && top_junction_left_ > 0 && top_junction_right_ > top_junction_left_ &&
+            top_junction_right_ < bounds_.width - 1) {
+            tuinator::Style tee;
+            tee.background_rgb = ui_main_bg();
+            tee.foreground_rgb = speaking_ ? ui_danger() : ui_accent();
+            ctx.canvas.draw_text({top_junction_left_, 0}, "┴", tee);
+            ctx.canvas.draw_text({top_junction_right_, 0}, "┴", tee);
+        }
         paint_recording_border_label(ctx);
         return;
     }
@@ -807,6 +824,14 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
         paint_recording_border_label(ctx);
     }
     paint_chrome_animation(ctx);
+    if (composer_mode && ui_corners_rounded() && top_junction_left_ > 0 && top_junction_right_ > top_junction_left_ &&
+        top_junction_right_ < bounds_.width - 1) {
+        tuinator::Style tee;
+        tee.background_rgb = ui_main_bg();
+        tee.foreground_rgb = (recording_ && speaking_) ? ui_danger() : (recording_ ? ui_accent() : ui_border_chrome());
+        ctx.canvas.draw_text({top_junction_left_, 0}, "┴", tee);
+        ctx.canvas.draw_text({top_junction_right_, 0}, "┴", tee);
+    }
 
     // Focused+empty: ghost placeholder to the right of the block caret (do not erase the caret cell).
     if (focused && value().empty() && !placeholder().empty() &&

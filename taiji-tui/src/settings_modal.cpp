@@ -2,6 +2,7 @@
 
 #include "ui_test_ids.hpp"
 #include "ui_chat_spacing.hpp"
+#include "ui_error.hpp"
 #include "ui_locale.hpp"
 
 #include <libtaiji.h>
@@ -295,7 +296,7 @@ std::string clip(std::string text, int max_cols) {
 std::vector<std::string> parse_taiji_model_detail_lines(const std::string& json) {
     const std::string err = json_extract_string(json, "error");
     if (!err.empty()) {
-        return {"Error: " + err};
+        return {format_ui_error_inline(err)};
     }
     return json_extract_string_array(json, "lines");
 }

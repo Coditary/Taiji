@@ -93,9 +93,14 @@ main_pane:
           test_id: queue.status-bar
           optional: true
           visible_when: "queued_messages.length > 0"
+          collapsed_default: true
           content:
-            left: "» <preview> (+N)"
-            right: [promote_button("↑"), drop_button("🗑")]
+            collapsed_tab: "{count} QUEUED ▾"
+            expanded_header_left: "{count} QUEUED ▴"
+            expanded_header_right: [pop_button("↑ pop"), clear_all_button("× clr")]
+            expanded_row_format: "{index}. {preview}"
+            expanded_editing_row_format: "{index}. [editing...]"
+            expanded_row_hover_actions: [pop_to_edit_button("↑"), send_now_button("↵"), delete_button("×")]
 
         - id: input_slot
           component: components/composer.yaml

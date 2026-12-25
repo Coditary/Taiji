@@ -1196,6 +1196,8 @@ void ActivityLog::clear() {
     spinner_ms_ = 0;
     pipeline_title_.clear();
     generating_tail_ = false;
+    terminal_tail_text_.clear();
+    terminal_tail_severity_ = UiErrorSeverity::Info;
     hovered_entry_index_ = -1;
     mark_dirty();
     mark_layout_dirty();
@@ -1211,6 +1213,8 @@ void ActivityLog::copy_entries_from(const ActivityLog& source) {
     taiji_handle_ = source.taiji_handle_;
     pipeline_title_ = source.pipeline_title_;
     generating_tail_ = false;
+    terminal_tail_text_ = source.terminal_tail_text_;
+    terminal_tail_severity_ = source.terminal_tail_severity_;
     trace_mode_ = source.trace_mode_;
     file_diff_layout_ = source.file_diff_layout_;
     layout_row_gap_ = source.layout_row_gap_;
@@ -1297,6 +1301,22 @@ void ActivityLog::set_generating_tail(bool show, std::string label) {
     const bool visibility_changed = generating_tail_ != show;
     generating_tail_ = show;
     generating_label_ = std::move(label);
+    mark_dirty();
+    if (visibility_changed) {
+        mark_layout_dirty();
+    }
+}
+
+void ActivityLog::set_terminal_tail(std::string text, UiErrorSeverity severity) {
+    const bool next_gen = text.empty() ? generating_tail_ : false;
+    if (terminal_tail_text_ == text && terminal_tail_severity_ == severity && generating_tail_ == next_gen) {
+        return;
+    }
+    const bool visibility_changed =
+        terminal_tail_text_.empty() != text.empty() || generating_tail_ != next_gen;
+    terminal_tail_text_ = std::move(text);
+    terminal_tail_severity_ = severity;
+    generating_tail_ = next_gen;
     mark_dirty();
     if (visibility_changed) {
         mark_layout_dirty();
@@ -2674,7 +2694,14 @@ bool ActivityLog::should_show_pipeline_title() const {
 }
 
 bool ActivityLog::should_show_generating_tail() const {
-    if (!generating_tail_ || trace_mode_ == ActivityTraceMode::Ignore) {
+    if (!generating_tail_ || !terminal_tail_text_.empty() || trace_mode_ == ActivityTraceMode::Ignore) {
+        return false;
+    }
+    return has_visible_layout_rows();
+}
+
+bool ActivityLog::should_show_terminal_tail() const {
+    if (terminal_tail_text_.empty() || trace_mode_ == ActivityTraceMode::Ignore) {
         return false;
     }
     return has_visible_layout_rows();
@@ -2690,7 +2717,7 @@ int ActivityLog::total_lines() const {
         total += layout_row_height(layout[i], layout, i);
         total += layout_row_gap_;
     }
-    if (should_show_generating_tail()) {
+    if (should_show_any_tail()) {
         ++total;
     }
     return total;
@@ -3345,7 +3372,7 @@ void ActivityLog::paint(tuinator::PaintContext& ctx) const {
     const std::vector<LayoutRow> layout = build_layout();
     for (std::size_t layout_index = 0; layout_index < layout.size(); ++layout_index) {
         const LayoutRow& row = layout[layout_index];
-        const bool more_layout_after = layout_index + 1 < layout.size() || should_show_generating_tail();
+        const bool more_layout_after = layout_index + 1 < layout.size() || should_show_any_tail();
         if (y >= bounds_.height || y >= visible.y + visible.height) {
             break;
         }
@@ -3390,7 +3417,24 @@ void ActivityLog::paint(tuinator::PaintContext& ctx) const {
         paint_layout_row_gap(ctx, y, stream_x, more_layout_after);
     }
 
-    if (should_show_generating_tail() && y < bounds_.height) {
+    if (should_show_terminal_tail() && y < bounds_.height) {
+        paint_activity_row_bg(ctx, y, bounds_.width, ui_main_bg());
+        tuinator::Style branch = muted_style_;
+        branch.background_rgb = ui_main_bg();
+        tuinator::Style label = activity_on_panel(body_style_);
+        label.background_rgb = ui_main_bg();
+        if (terminal_tail_severity_ == UiErrorSeverity::Info) {
+            label.foreground_rgb = ui_secondary_text();
+            label.dim = true;
+        } else if (terminal_tail_severity_ == UiErrorSeverity::Warning) {
+            label.foreground_rgb = ui_status_warn();
+        } else {
+            label.foreground_rgb = ui_danger();
+        }
+        const std::string prefix = "╰─ ";
+        paint_text_with_background(ctx, stream_x, y, prefix, branch);
+        paint_text_with_background(ctx, stream_x + tuinator::text_display_width(prefix), y, terminal_tail_text_, label);
+    } else if (should_show_generating_tail() && y < bounds_.height) {
         paint_activity_row_bg(ctx, y, bounds_.width, ui_main_bg());
         tuinator::Style branch = muted_style_;
         branch.background_rgb = ui_main_bg();

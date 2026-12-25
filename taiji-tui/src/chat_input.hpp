@@ -46,6 +46,7 @@ class ChatTextInput : public tuinator::TextInput {
     bool call_muted() const { return call_muted_; }
     CallState call_state() const { return call_state_; }
     void set_show_border_label(bool show);
+    void set_top_border_junctions(int left_col, int right_col);
     void set_bottom_toolbar_rows(int rows);
     int bottom_toolbar_rows() const { return bottom_toolbar_rows_; }
     void tick_chrome(int dt_ms);
@@ -73,6 +74,8 @@ class ChatTextInput : public tuinator::TextInput {
     tuinator::TextInputOptions options_;
     int bottom_toolbar_rows_ = 0;
     bool show_border_label_ = true;
+    int top_junction_left_ = -1;
+    int top_junction_right_ = -1;
     int chrome_anim_ms_ = 0;
     bool chrome_busy_ = false;
     bool recording_ = false;

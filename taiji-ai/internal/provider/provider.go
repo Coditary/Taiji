@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 // Role identifies a chat message author.
@@ -15,14 +16,43 @@ const (
 	RoleTool      Role = "tool"
 )
 
+// MessageMetrics stores persisted timing/throughput/model metadata for a turn.
+type MessageMetrics struct {
+	TotalDurationMs      int64   `json:"total_duration_ms,omitempty"`
+	WaitDurationMs       int64   `json:"wait_duration_ms,omitempty"`
+	ThinkingDurationMs   int64   `json:"thinking_duration_ms,omitempty"`
+	GenerationDurationMs int64   `json:"generation_duration_ms,omitempty"`
+	OutputTokens         int     `json:"output_tokens,omitempty"`
+	InputTokens          int     `json:"input_tokens,omitempty"`
+	EstimatedCostUSD     float64 `json:"estimated_cost_usd,omitempty"`
+	TokensPerSec         float64 `json:"tokens_per_sec,omitempty"`
+	HadThinking          bool    `json:"had_thinking,omitempty"`
+	ToolCalls            int     `json:"tool_calls,omitempty"`
+	ToolDurationMs       int64   `json:"tool_duration_ms,omitempty"`
+	Steps                int     `json:"steps,omitempty"`
+	ContextTokens        int     `json:"context_tokens,omitempty"`
+	ContextWindow        int     `json:"context_window,omitempty"`
+	ContextUsedPct       float64 `json:"context_used_pct,omitempty"`
+	Provider             string  `json:"provider,omitempty"`
+	Model                string  `json:"model,omitempty"`
+	ThinkingLevel        string  `json:"thinking_level,omitempty"`
+}
+
 // Message is a chat message passed to providers.
 type Message struct {
-	Role       Role       `json:"role"`
-	Content    string     `json:"content"`
-	Name       string     `json:"name,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	IsError    bool       `json:"is_error,omitempty"`
+	Role          Role            `json:"role"`
+	Content       string          `json:"content"`
+	Name          string          `json:"name,omitempty"`
+	ToolCallID    string          `json:"tool_call_id,omitempty"`
+	ToolCalls     []ToolCall      `json:"tool_calls,omitempty"`
+	IsError       bool            `json:"is_error,omitempty"`
+	HiddenFromLLM bool            `json:"hidden_from_llm,omitempty"`
+	Interrupted   bool            `json:"interrupted,omitempty"`
+	Timestamp     time.Time       `json:"timestamp,omitempty"`
+	Provider      string          `json:"provider,omitempty"`
+	Model         string          `json:"model,omitempty"`
+	ThinkingLevel string          `json:"thinking_level,omitempty"`
+	Metrics       *MessageMetrics `json:"metrics,omitempty"`
 }
 
 // ToolDef describes a callable tool for the model.

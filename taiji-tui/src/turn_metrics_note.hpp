@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui_chat_column.hpp"
+#include "ui_error.hpp"
 
 #include <tuinator/tuinator.hpp>
 
@@ -17,6 +18,8 @@ class TurnMetricsNote : public tuinator::Widget {
 
     void set_content(std::string metrics_text, bool actions_visible, std::size_t version_index,
                      std::size_t version_count, std::string agent_label = "", std::string model_label = "");
+    void set_status_note(std::string note, UiErrorSeverity severity, std::string raw_detail = "",
+                         bool details_expanded = false, std::function<void()> on_toggle_details = {});
     void clear();
     void set_wrap_width(int width);
     void set_right_inset(int columns);
@@ -32,7 +35,7 @@ class TurnMetricsNote : public tuinator::Widget {
     void layout(tuinator::Rect bounds) override;
     void paint(tuinator::PaintContext& ctx) const override;
     bool handle_event(const tuinator::Event& event) override;
-    bool wants_hover() const override { return actions_enabled_; }
+    bool wants_hover() const override { return actions_enabled_ || !status_raw_detail_.empty(); }
 
   private:
     std::vector<std::string> metric_lines() const;
@@ -52,6 +55,8 @@ class TurnMetricsNote : public tuinator::Widget {
     int metrics_x() const;
     int metrics_max_width() const;
     bool show_primary_actions() const;
+    std::vector<std::string> wrapped_raw_detail_lines(int max_cols) const;
+    int status_toggle_row() const;
 
     tuinator::Theme theme_;
     tuinator::Style style_;
@@ -59,6 +64,11 @@ class TurnMetricsNote : public tuinator::Widget {
     std::string metrics_text_;
     std::string agent_label_;
     std::string model_label_;
+    std::string status_note_;
+    UiErrorSeverity status_severity_ = UiErrorSeverity::Info;
+    std::string status_raw_detail_;
+    bool status_details_expanded_ = false;
+    std::function<void()> on_toggle_details_;
     bool actions_enabled_ = false;
     bool actions_hover_ = false;
     bool speaking_ = false;

@@ -65,13 +65,35 @@ void TurnMetricsNote::set_content(std::string metrics_text, bool actions_visible
     mark_dirty();
 }
 
+void TurnMetricsNote::set_status_note(std::string note, UiErrorSeverity severity, std::string raw_detail,
+                                      bool details_expanded, std::function<void()> on_toggle_details) {
+    const bool changed = status_note_ != note || status_severity_ != severity ||
+                         status_raw_detail_ != raw_detail ||
+                         status_details_expanded_ != details_expanded;
+    status_note_ = std::move(note);
+    status_severity_ = severity;
+    status_raw_detail_ = std::move(raw_detail);
+    status_details_expanded_ = !status_raw_detail_.empty() && details_expanded;
+    on_toggle_details_ = std::move(on_toggle_details);
+    if (changed) {
+        mark_layout_dirty();
+    }
+    mark_dirty();
+}
+
 void TurnMetricsNote::clear() {
-    if (!actions_enabled_ && metrics_text_.empty() && agent_label_.empty() && model_label_.empty()) {
+    if (!actions_enabled_ && metrics_text_.empty() && agent_label_.empty() && model_label_.empty() &&
+        status_note_.empty() && status_raw_detail_.empty()) {
         return;
     }
     metrics_text_.clear();
     agent_label_.clear();
     model_label_.clear();
+    status_note_.clear();
+    status_severity_ = UiErrorSeverity::Info;
+    status_raw_detail_.clear();
+    status_details_expanded_ = false;
+    on_toggle_details_ = {};
     actions_enabled_ = false;
     actions_hover_ = false;
     speaking_ = false;
@@ -251,16 +273,65 @@ int TurnMetricsNote::metrics_max_width() const {
     return std::max(0, cluster_start - kActionGapCols - metrics_x());
 }
 
+std::vector<std::string> TurnMetricsNote::wrapped_raw_detail_lines(int max_cols) const {
+    if (!status_details_expanded_ || status_raw_detail_.empty() || max_cols <= 0) {
+        return {};
+    }
+    std::vector<std::string> out;
+    const std::vector<std::string> paragraphs = split_lines(status_raw_detail_);
+    for (const std::string& p : paragraphs) {
+        std::size_t pos = 0;
+        if (p.empty()) {
+            continue;
+        }
+        while (pos < p.size() && static_cast<int>(out.size()) < 6) {
+            const std::size_t len = tuinator::text_byte_length_for_width(p.substr(pos), max_cols);
+            if (len == 0) {
+                break;
+            }
+            out.push_back(p.substr(pos, len));
+            pos += len;
+        }
+    }
+    return out;
+}
+
+int TurnMetricsNote::status_toggle_row() const {
+    if (status_raw_detail_.empty()) {
+        return -1;
+    }
+    const auto lines = metric_lines();
+    const bool has_identity = !agent_label_.empty() || !model_label_.empty();
+    const bool has_metrics_row = actions_enabled_ || has_identity || (!metrics_text_.empty());
+    int y = has_metrics_row ? std::max(1, static_cast<int>(lines.size())) : 0;
+    if (!status_note_.empty()) {
+        y += 1;
+    }
+    return y;
+}
+
 tuinator::Size TurnMetricsNote::preferred_size() const {
     const auto lines = metric_lines();
     const bool has_identity = !agent_label_.empty() || !model_label_.empty();
-    if (!actions_enabled_ && lines.empty() && !has_identity) {
+    const bool has_metrics_row = actions_enabled_ || has_identity || (!metrics_text_.empty());
+    if (!has_metrics_row && status_note_.empty() && status_raw_detail_.empty()) {
         return {0, 0};
     }
-    const int line_count = std::max(1, static_cast<int>(lines.empty() ? 1 : lines.size()));
+    int line_count = has_metrics_row ? std::max(1, static_cast<int>(lines.empty() ? 1 : lines.size())) : 0;
+    if (!status_note_.empty()) {
+        line_count += 1;
+    }
+    if (!status_raw_detail_.empty()) {
+        line_count += 1; // "▸ Details (press 'd' to toggle raw error)"
+        if (status_details_expanded_) {
+            const int width = chat_stream_row_preferred_width(bounds_.width > 0 ? bounds_.width : wrap_width_hint_);
+            const int max_cols = std::max(16, chat_stream_layout_in_widget(width).content_width - 4);
+            line_count += static_cast<int>(wrapped_raw_detail_lines(max_cols).size());
+        }
+    }
     const int width =
         chat_stream_row_preferred_width(bounds_.width > 0 ? bounds_.width : wrap_width_hint_);
-    return {std::max(16, width), line_count};
+    return {std::max(16, width), std::max(1, line_count)};
 }
 
 void TurnMetricsNote::layout(tuinator::Rect bounds) {
@@ -270,7 +341,9 @@ void TurnMetricsNote::layout(tuinator::Rect bounds) {
 void TurnMetricsNote::paint(tuinator::PaintContext& ctx) const {
     const auto lines = metric_lines();
     const bool has_identity = !agent_label_.empty() || !model_label_.empty();
-    if ((!actions_enabled_ && lines.empty() && !has_identity) || bounds_.width <= 0 || bounds_.height <= 0) {
+    const bool has_metrics_row = actions_enabled_ || has_identity || (!metrics_text_.empty());
+    const bool has_status = !status_note_.empty() || !status_raw_detail_.empty();
+    if ((!has_metrics_row && !has_status) || bounds_.width <= 0 || bounds_.height <= 0) {
         return;
     }
 
@@ -301,69 +374,114 @@ void TurnMetricsNote::paint(tuinator::PaintContext& ctx) const {
         remaining -= drawn_w;
     };
 
-    bool wrote_prefix = false;
-    if (!agent_label_.empty()) {
-        draw_piece(agent_label_, agent_style);
-        wrote_prefix = true;
-    }
-    if (!model_label_.empty()) {
-        if (wrote_prefix) {
-            draw_piece(kSep, body_style);
+    if (has_metrics_row) {
+        bool wrote_prefix = false;
+        if (!agent_label_.empty()) {
+            draw_piece(agent_label_, agent_style);
+            wrote_prefix = true;
         }
-        draw_piece(model_label_, model_style);
-        wrote_prefix = true;
-    }
-
-    for (std::size_t i = 0; i < lines.size() && static_cast<int>(i) < bounds_.height; ++i) {
-        if (lines[i].empty()) {
-            continue;
-        }
-        if (i == 0) {
-            if (wrote_prefix && remaining > sep_w) {
+        if (!model_label_.empty()) {
+            if (wrote_prefix) {
                 draw_piece(kSep, body_style);
             }
-            draw_piece(lines[i], body_style);
-        } else {
-            const std::size_t bytes = tuinator::text_byte_length_for_width(lines[i], max_columns);
-            if (bytes > 0) {
-                ctx.canvas.draw_text({metrics_x(), static_cast<int>(i)}, lines[i].substr(0, bytes), body_style);
+            draw_piece(model_label_, model_style);
+            wrote_prefix = true;
+        }
+
+        for (std::size_t i = 0; i < lines.size() && static_cast<int>(i) < bounds_.height; ++i) {
+            if (lines[i].empty()) {
+                continue;
             }
+            if (i == 0) {
+                if (wrote_prefix && remaining > sep_w) {
+                    draw_piece(kSep, body_style);
+                }
+                draw_piece(lines[i], body_style);
+            } else {
+                const std::size_t bytes = tuinator::text_byte_length_for_width(lines[i], max_columns);
+                if (bytes > 0) {
+                    ctx.canvas.draw_text({metrics_x(), static_cast<int>(i)}, lines[i].substr(0, bytes), body_style);
+                }
+            }
+        }
+
+        if (show_primary_actions()) {
+            tuinator::Style action_style = ui_resolve_main_text(ui_thinking_style());
+            tuinator::Style speak_style = speaking_ ? ui_accent_on_main() : action_style;
+            ctx.canvas.draw_text({speak_x(), 0}, speaking_ ? kStopSpeakGlyph : kSpeakGlyph, speak_style);
+            ctx.canvas.draw_text({redo_x(), 0}, kRedoGlyph, action_style);
+            ctx.canvas.draw_text({copy_x(), 0}, kCopyGlyph, action_style);
+            ctx.canvas.draw_text({branch_x(), 0}, kBranchGlyph, action_style);
+        }
+
+        if (version_count_ > 1) {
+            tuinator::Style nav_style = ui_resolve_main_text(ui_thinking_style());
+            tuinator::Style disabled_style = ui_resolve_main_text(ui_secondary_style(theme_));
+            const bool has_prev = version_index_ > 0;
+            const bool has_next = version_index_ + 1 < version_count_;
+            ctx.canvas.draw_text({prev_x(), 0}, kPrevGlyph, has_prev ? nav_style : disabled_style);
+            const std::string label = version_label();
+            if (!label.empty()) {
+                tuinator::Style label_style = ui_resolve_main_text(ui_secondary_style(theme_));
+                ctx.canvas.draw_text({version_label_x(), 0}, label, label_style);
+            }
+            ctx.canvas.draw_text({next_x(), 0}, kNextGlyph, has_next ? nav_style : disabled_style);
         }
     }
 
-    if (show_primary_actions()) {
-        tuinator::Style action_style = ui_resolve_main_text(ui_thinking_style());
-        tuinator::Style speak_style = speaking_ ? ui_accent_on_main() : action_style;
-        ctx.canvas.draw_text({speak_x(), 0}, speaking_ ? kStopSpeakGlyph : kSpeakGlyph, speak_style);
-        ctx.canvas.draw_text({redo_x(), 0}, kRedoGlyph, action_style);
-        ctx.canvas.draw_text({copy_x(), 0}, kCopyGlyph, action_style);
-        ctx.canvas.draw_text({branch_x(), 0}, kBranchGlyph, action_style);
+    int status_y = has_metrics_row ? std::max(1, static_cast<int>(lines.size())) : 0;
+    const int status_x = metrics_x();
+    const int status_max_w = std::max(0, content_right_x() - right_inset_ - status_x);
+
+    if (!status_note_.empty() && status_y < bounds_.height && status_max_w > 0) {
+        tuinator::Style note_style;
+        note_style.background_rgb = ui_main_bg();
+        if (status_severity_ == UiErrorSeverity::Info) {
+            note_style.foreground_rgb = ui_secondary_text();
+            note_style.dim = true;
+        } else if (status_severity_ == UiErrorSeverity::Warning) {
+            note_style.foreground_rgb = ui_status_warn();
+        } else {
+            note_style.foreground_rgb = ui_danger();
+        }
+        const std::size_t bytes = tuinator::text_byte_length_for_width(status_note_, status_max_w);
+        if (bytes > 0) {
+            ctx.canvas.draw_text({status_x, status_y}, status_note_.substr(0, bytes), note_style);
+        }
+        status_y += 1;
     }
 
-    if (version_count_ <= 1) {
-        return;
+    if (!status_raw_detail_.empty() && status_y < bounds_.height && status_max_w > 0) {
+        tuinator::Style toggle_style;
+        toggle_style.background_rgb = ui_main_bg();
+        toggle_style.foreground_rgb = ui_secondary_text();
+        toggle_style.dim = true;
+        const std::string toggle_label = status_details_expanded_
+                                             ? "  ▾ Details (press 'd' to toggle raw error)"
+                                             : "  ▸ Details (press 'd' to toggle raw error)";
+        const std::size_t bytes = tuinator::text_byte_length_for_width(toggle_label, status_max_w);
+        if (bytes > 0) {
+            ctx.canvas.draw_text({status_x, status_y}, toggle_label.substr(0, bytes), toggle_style);
+        }
+        status_y += 1;
+
+        if (status_details_expanded_) {
+            const int detail_x = status_x + 4;
+            const int detail_w = std::max(0, status_max_w - 4);
+            const auto detail_lines = wrapped_raw_detail_lines(detail_w);
+            for (const std::string& dl : detail_lines) {
+                if (status_y >= bounds_.height) {
+                    break;
+                }
+                ctx.canvas.draw_text({detail_x, status_y}, dl, toggle_style);
+                status_y += 1;
+            }
+        }
     }
-
-    tuinator::Style nav_style = ui_resolve_main_text(ui_thinking_style());
-
-    tuinator::Style disabled_style = ui_resolve_main_text(ui_secondary_style(theme_));
-
-    const bool has_prev = version_index_ > 0;
-    const bool has_next = version_index_ + 1 < version_count_;
-
-    ctx.canvas.draw_text({prev_x(), 0}, kPrevGlyph, has_prev ? nav_style : disabled_style);
-
-    const std::string label = version_label();
-    if (!label.empty()) {
-        tuinator::Style label_style = ui_resolve_main_text(ui_secondary_style(theme_));
-        ctx.canvas.draw_text({version_label_x(), 0}, label, label_style);
-    }
-
-    ctx.canvas.draw_text({next_x(), 0}, kNextGlyph, has_next ? nav_style : disabled_style);
 }
 
 bool TurnMetricsNote::handle_event(const tuinator::Event& event) {
-    if (!actions_enabled_) {
+    if (!actions_enabled_ && status_raw_detail_.empty()) {
         return false;
     }
 
@@ -373,6 +491,9 @@ bool TurnMetricsNote::handle_event(const tuinator::Event& event) {
     }
 
     if (mouse->action == tuinator::MouseAction::Move) {
+        if (!actions_enabled_) {
+            return false;
+        }
         const bool inside = bounds_.contains(mouse->position);
         if (inside != actions_hover_) {
             set_actions_hover(inside);
@@ -388,9 +509,21 @@ bool TurnMetricsNote::handle_event(const tuinator::Event& event) {
         return false;
     }
 
+    const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
+    const int toggle_row = status_toggle_row();
+    if (toggle_row >= 0 && local.y == toggle_row && local.x >= metrics_x() && local.x < content_right_x()) {
+        if (on_toggle_details_) {
+            on_toggle_details_();
+        }
+        return true;
+    }
+
+    if (!actions_enabled_) {
+        return false;
+    }
+
     set_actions_hover(true);
 
-    const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
     if (local.y != 0 || local.x < 0 || local.x >= bounds_.width) {
         return false;
     }

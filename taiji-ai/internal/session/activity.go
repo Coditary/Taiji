@@ -22,10 +22,41 @@ func TurnsWithActivity(messages []provider.Message, all []events.Event) []ChatTu
 		}
 		turns[i].Activity = filterActivityEvents(groups[i])
 		if m := metricsFromEvents(groups[i]); m != nil {
-			turns[i].Metrics = m
+			if turns[i].Metrics == nil {
+				turns[i].Metrics = m
+			} else {
+				if turns[i].Metrics.TotalDurationMs <= 0 {
+					turns[i].Metrics.TotalDurationMs = m.TotalDurationMs
+					turns[i].Metrics.WaitDurationMs = m.WaitDurationMs
+					turns[i].Metrics.ThinkingDurationMs = m.ThinkingDurationMs
+					turns[i].Metrics.GenerationDurationMs = m.GenerationDurationMs
+					turns[i].Metrics.OutputTokens = m.OutputTokens
+					turns[i].Metrics.InputTokens = m.InputTokens
+					turns[i].Metrics.EstimatedCostUSD = m.EstimatedCostUSD
+					turns[i].Metrics.TokensPerSec = m.TokensPerSec
+					turns[i].Metrics.HadThinking = m.HadThinking
+					turns[i].Metrics.ToolCalls = m.ToolCalls
+					turns[i].Metrics.ToolDurationMs = m.ToolDurationMs
+					turns[i].Metrics.Steps = m.Steps
+					turns[i].Metrics.ContextTokens = m.ContextTokens
+					turns[i].Metrics.ContextWindow = m.ContextWindow
+					turns[i].Metrics.ContextUsedPct = m.ContextUsedPct
+				}
+				if turns[i].Metrics.Provider == "" {
+					turns[i].Metrics.Provider = m.Provider
+				}
+				if turns[i].Metrics.Model == "" {
+					turns[i].Metrics.Model = m.Model
+				}
+				if turns[i].Metrics.ThinkingLevel == "" {
+					turns[i].Metrics.ThinkingLevel = m.ThinkingLevel
+				}
+			}
 		}
-		if sent := userSentAtFromEvents(groups[i]); !sent.IsZero() {
-			turns[i].UserSentAt = sent
+		if turns[i].UserSentAt.IsZero() {
+			if sent := userSentAtFromEvents(groups[i]); !sent.IsZero() {
+				turns[i].UserSentAt = sent
+			}
 		}
 		if strings.TrimSpace(turns[i].Assistant) == "" {
 			if text := assistantTextFromEvents(groups[i]); text != "" {
@@ -221,33 +252,116 @@ func groupHasCompletion(evts []events.Event) bool {
 	return false
 }
 
-// alignEventGroupsToTurns skips orphan canceled/errored event groups (no done/turn_metrics)
-// when events.jsonl contains more turn groups than persisted ChatTurns.
-func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]events.Event {
-	if len(groups) <= len(turns) {
-		return groups
+const minPrefixMatchLen = 16
+
+func turnMatchesGroupTextExact(turn ChatTurn, evts []events.Event) bool {
+	want := strings.TrimSpace(turn.Assistant)
+	if want == "" {
+		return false
 	}
-	extra := len(groups) - len(turns)
-	out := make([][]events.Event, 0, len(turns))
+	got := strings.TrimSpace(assistantTextFromEvents(evts))
+	return got != "" && got == want
+}
+
+func turnMatchesGroupTextPrefix(turn ChatTurn, evts []events.Event) bool {
+	want := strings.TrimSpace(turn.Assistant)
+	if want == "" {
+		return false
+	}
+	got := strings.TrimSpace(assistantTextFromEvents(evts))
+	if got == "" {
+		return false
+	}
+	shorter := len(want)
+	if len(got) < shorter {
+		shorter = len(got)
+	}
+	if shorter < minPrefixMatchLen {
+		return false
+	}
+	return strings.HasPrefix(want, got) || strings.HasPrefix(got, want)
+}
+
+// alignEventGroupsToTurns pairs each ChatTurn with its own event group so canceled/orphan
+// turns never shift TurnMetrics or thinking/tool trees onto neighboring turns.
+func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]events.Event {
+	out := make([][]events.Event, len(turns))
+	if len(groups) == 0 || len(turns) == 0 {
+		return out
+	}
+
 	gi := 0
-	for _, turn := range turns {
-		for extra > 0 && gi < len(groups) && strings.TrimSpace(turn.Assistant) != "" && !groupHasCompletion(groups[gi]) {
-			gi++
-			extra--
-		}
+	for ti, turn := range turns {
 		if gi >= len(groups) {
 			break
 		}
-		out = append(out, groups[gi])
-		gi++
+		if strings.TrimSpace(turn.TerminalNote) != "" {
+			// Canceled/interrupted/errored turns (empty OR partial like "**") only consume
+			// an incomplete group; never steal a completed turn's TypeDone/metrics/tree.
+			if !groupHasCompletion(groups[gi]) {
+				out[ti] = groups[gi]
+				gi++
+			}
+			continue
+		}
+
+		// Prefer an exact assistant text match among upcoming groups.
+		matched := -1
+		for k := gi; k < len(groups); k++ {
+			if turnMatchesGroupTextExact(turn, groups[k]) {
+				matched = k
+				break
+			}
+		}
+		if matched < 0 {
+			for k := gi; k < len(groups); k++ {
+				if turnMatchesGroupTextPrefix(turn, groups[k]) {
+					matched = k
+					break
+				}
+			}
+		}
+		if matched >= 0 {
+			out[ti] = groups[matched]
+			gi = matched + 1
+			continue
+		}
+
+		// Fallback when older events lack ev.Text on TypeDone: pick the next completed group.
+		for k := gi; k < len(groups); k++ {
+			if groupHasCompletion(groups[k]) {
+				matched = k
+				break
+			}
+		}
+		if matched >= 0 {
+			out[ti] = groups[matched]
+			gi = matched + 1
+		}
 	}
 	return out
+}
+
+func isPreStepTurnStartEvent(ev events.Event) bool {
+	if ev.Type == events.TypeStep {
+		return true
+	}
+	if ev.Type == events.TypeToolCall && ev.Step <= 1 {
+		switch ev.ToolName {
+		case "turn_route", "skill_search", "memory_recall", "memory_remember":
+			return true
+		case "grep":
+			return ev.Text == "prefetch"
+		}
+	}
+	return false
 }
 
 func groupEventsByTurn(all []events.Event) [][]events.Event {
 	var groups [][]events.Event
 	var current []events.Event
 	seenEnd := false
+	seenMetricsOrError := false
 
 	flush := func() {
 		if len(current) == 0 {
@@ -256,15 +370,19 @@ func groupEventsByTurn(all []events.Event) [][]events.Event {
 		groups = append(groups, current)
 		current = nil
 		seenEnd = false
+		seenMetricsOrError = false
 	}
 
 	for _, ev := range all {
-		if seenEnd && ev.Type == events.TypeStep {
+		if seenEnd && (ev.Type == events.TypeStep || (seenMetricsOrError && isPreStepTurnStartEvent(ev))) {
 			flush()
 		}
 		current = append(current, ev)
-		if ev.Type == events.TypeDone || (ev.Type == events.TypeError && ev.Step > 0) {
+		if ev.Type == events.TypeDone || ev.Type == events.TypeError {
 			seenEnd = true
+		}
+		if ev.Type == events.TypeTurnMetrics || ev.Type == events.TypeError {
+			seenMetricsOrError = true
 		}
 	}
 	flush()

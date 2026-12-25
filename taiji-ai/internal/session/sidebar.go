@@ -15,26 +15,7 @@ import (
 )
 
 // TurnMetrics is persisted timing/throughput for one chat turn.
-type TurnMetrics struct {
-	TotalDurationMs      int64   `json:"total_duration_ms,omitempty"`
-	WaitDurationMs       int64   `json:"wait_duration_ms,omitempty"`
-	ThinkingDurationMs   int64   `json:"thinking_duration_ms,omitempty"`
-	GenerationDurationMs int64   `json:"generation_duration_ms,omitempty"`
-	OutputTokens         int     `json:"output_tokens,omitempty"`
-	InputTokens          int     `json:"input_tokens,omitempty"`
-	EstimatedCostUSD     float64 `json:"estimated_cost_usd,omitempty"`
-	TokensPerSec         float64 `json:"tokens_per_sec,omitempty"`
-	HadThinking          bool    `json:"had_thinking,omitempty"`
-	ToolCalls            int     `json:"tool_calls,omitempty"`
-	ToolDurationMs       int64   `json:"tool_duration_ms,omitempty"`
-	Steps                int     `json:"steps,omitempty"`
-	ContextTokens        int     `json:"context_tokens,omitempty"`
-	ContextWindow        int     `json:"context_window,omitempty"`
-	ContextUsedPct       float64 `json:"context_used_pct,omitempty"`
-	Provider             string  `json:"provider,omitempty"`
-	Model                string  `json:"model,omitempty"`
-	ThinkingLevel        string  `json:"thinking_level,omitempty"`
-}
+type TurnMetrics = provider.MessageMetrics
 
 // ChatTurn is a user/assistant pair for TUI history replay.
 type ChatTurn struct {
@@ -45,6 +26,8 @@ type ChatTurn struct {
 	AssistantAuthorLabel  string         `json:"assistant_author_label,omitempty"`
 	Activity              []events.Event `json:"activity,omitempty"`
 	Metrics               *TurnMetrics   `json:"metrics,omitempty"`
+	TerminalNote          string         `json:"terminal_note,omitempty"`
+	TerminalSeverity      string         `json:"terminal_severity,omitempty"`
 }
 
 // BuildSidebar assembles the project/session tree for the TUI left sidebar.
@@ -122,6 +105,69 @@ func BuildUserSidebar(userRoot, displayRoot, displayName, currentSessionID strin
 func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 	var turns []ChatTurn
 	var pendingUser string
+	var pendingUserAt time.Time
+	var pendingHidden bool
+	var pendingInterrupted bool
+	var pendingError bool
+	var pendingPreamble string
+	var pendingSawAssistant bool
+
+	buildTurnMetrics := func(msg provider.Message) *TurnMetrics {
+		if msg.Metrics != nil {
+			copied := *msg.Metrics
+			if copied.Provider == "" {
+				copied.Provider = strings.TrimSpace(msg.Provider)
+			}
+			if copied.Model == "" {
+				copied.Model = strings.TrimSpace(msg.Model)
+			}
+			if copied.ThinkingLevel == "" {
+				copied.ThinkingLevel = strings.TrimSpace(msg.ThinkingLevel)
+			}
+			return &copied
+		}
+		if strings.TrimSpace(msg.Provider) != "" || strings.TrimSpace(msg.Model) != "" || strings.TrimSpace(msg.ThinkingLevel) != "" {
+			return &TurnMetrics{
+				Provider:      strings.TrimSpace(msg.Provider),
+				Model:         strings.TrimSpace(msg.Model),
+				ThinkingLevel: strings.TrimSpace(msg.ThinkingLevel),
+			}
+		}
+		return nil
+	}
+
+	resetPending := func() {
+		pendingUser = ""
+		pendingUserAt = time.Time{}
+		pendingHidden = false
+		pendingInterrupted = false
+		pendingError = false
+		pendingPreamble = ""
+		pendingSawAssistant = false
+	}
+
+	flushPending := func() {
+		if pendingUser == "" {
+			return
+		}
+		t := ChatTurn{User: pendingUser, UserSentAt: pendingUserAt}
+		if pendingPreamble != "" {
+			t.Assistant = pendingPreamble
+		}
+		if pendingInterrupted {
+			t.TerminalNote = "⊘ Canceled before response"
+			t.TerminalSeverity = "info"
+		} else if pendingError {
+			t.TerminalNote = "⚠ Generation failed"
+			t.TerminalSeverity = "error"
+		} else if !pendingSawAssistant && pendingPreamble == "" {
+			// Legacy orphaned unanswered RoleUser — never stack two bare "You" messages.
+			t.TerminalNote = "⊘ Canceled before response"
+			t.TerminalSeverity = "info"
+		}
+		turns = append(turns, t)
+		resetPending()
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {
@@ -132,36 +178,58 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			}
 			if IsCompactUserMessage(content) {
 				summary, _ := ParseCompactUserMessage(content)
-				if pendingUser != "" {
-					turns = append(turns, ChatTurn{User: pendingUser})
-					pendingUser = ""
-				}
-				turns = append(turns, ChatTurn{User: summary, UserKind: "compact"})
+				flushPending()
+				turns = append(turns, ChatTurn{User: summary, UserKind: "compact", UserSentAt: msg.Timestamp})
 				continue
 			}
-			if isRepeatUserPrompt(pendingUser, content) {
+			if !msg.HiddenFromLLM && !pendingHidden && isRepeatUserPrompt(pendingUser, content) {
 				continue
 			}
-			if pendingUser != "" {
-				turns = append(turns, ChatTurn{User: pendingUser})
-			}
+			flushPending()
 			pendingUser = content
+			pendingUserAt = msg.Timestamp
+			pendingHidden = msg.HiddenFromLLM
+			pendingInterrupted = msg.Interrupted
+			pendingError = msg.IsError
 		case provider.RoleAssistant:
 			content := strings.TrimSpace(msg.Content)
-			if pendingUser == "" || content == "" {
+			if pendingUser == "" {
 				continue
 			}
-			turn := ChatTurn{User: pendingUser, Assistant: content}
+			pendingSawAssistant = true
+			if len(msg.ToolCalls) > 0 {
+				// Keep waiting for the final assistant reply after tool execution.
+				if content != "" {
+					pendingPreamble = content
+				}
+				continue
+			}
+			if content == "" {
+				continue
+			}
+			turn := ChatTurn{
+				User:       pendingUser,
+				Assistant:  content,
+				UserSentAt: pendingUserAt,
+				Metrics:    buildTurnMetrics(msg),
+			}
+			if msg.Interrupted {
+				if msg.IsError {
+					turn.TerminalNote = "⚠ Generation failed"
+					turn.TerminalSeverity = "error"
+				} else {
+					turn.TerminalNote = "⊘ Stopped by user"
+					turn.TerminalSeverity = "info"
+				}
+			}
 			if chrome, ok := DecodeActorChromeName(msg.Name); ok {
 				turn.AssistantAuthorLabel = chrome.AuthorLabel()
 			}
 			turns = append(turns, turn)
-			pendingUser = ""
+			resetPending()
 		}
 	}
-	if pendingUser != "" {
-		turns = append(turns, ChatTurn{User: pendingUser})
-	}
+	flushPending()
 	return turns
 }
 

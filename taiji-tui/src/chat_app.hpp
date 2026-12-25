@@ -29,6 +29,7 @@
 #include "status_footer.hpp"
 #include "thinking_indicator.hpp"
 #include "turn_metrics_note.hpp"
+#include "ui_error.hpp"
 #include "user_turn_actions_note.hpp"
 #include "ui_message_time.hpp"
 #include "ui_navigation.hpp"
@@ -109,6 +110,10 @@ class ChatApp {
         std::vector<std::string> versions;
         std::size_t active_version = 0;
         TurnStatus status = TurnStatus::Queued;
+        std::string terminal_note;
+        UiErrorSeverity terminal_severity = UiErrorSeverity::Info;
+        std::string terminal_raw_error;
+        bool terminal_details_expanded = false;
         TurnMetrics metrics;
     };
 
@@ -165,7 +170,13 @@ class ChatApp {
     void append_assistant_delta(std::size_t turn_index, const std::string& delta);
     void set_footer_status(const std::string& text);
     void refresh_queue_ui(bool force = false);
+    void sync_queue_junctions();
     void drop_front_queued();
+    void drop_queued_at(std::size_t queue_index);
+    void clear_all_queued();
+    void pop_queued_to_input(std::size_t queue_index);
+    void cancel_edit_queue();
+    void send_queued_now(std::size_t queue_index);
     void promote_front_queued();
     void redo_turn(std::size_t turn_index);
     void branch_turn(std::size_t turn_index);
@@ -175,6 +186,8 @@ class ChatApp {
     void copy_turn_user(std::size_t turn_index);
     void begin_edit_turn(std::size_t turn_index);
     void cancel_edit_turn();
+    void toggle_turn_error_details(std::size_t turn_index);
+    bool toggle_last_error_details();
     void refresh_user_edit_highlights();
     void step_turn_version(std::size_t turn_index, int delta);
     void start_regenerate(std::size_t turn_index, const std::string* override_user = nullptr);
@@ -543,8 +556,8 @@ class ChatApp {
 
     std::string session_label_;
     std::string footer_text_;
-    std::string last_queue_preview_;
-    std::size_t last_queue_extra_ = 0;
+    std::vector<std::string> last_queue_items_;
+    std::optional<std::size_t> last_editing_queue_index_;
     std::string last_footer_status_;
     bool chat_layout_dirty_ = false;
     bool follow_chat_bottom_ = true;
@@ -554,6 +567,7 @@ class ChatApp {
     std::optional<std::string> pending_regenerate_goal_;
     bool pending_new_project_name_ = false;
     std::optional<std::size_t> pending_edit_turn_;
+    std::optional<std::size_t> editing_queue_turn_;
 
     struct PendingSttUpdate {
         bool recording = false;

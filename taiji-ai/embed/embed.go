@@ -395,6 +395,138 @@ func isUserCancellation(err error) bool {
 	return strings.Contains(lower, "cancel")
 }
 
+// persistIncompleteTurn separates UI/session history from LLM context on cancel or error:
+//   - Canceled before any output or tool call: kept in UI history (HiddenFromLLM + Interrupted)
+//     so it stays visible across reloads while BuildLLMContext strips it from LLM prompts.
+//   - Canceled mid-stream or with tool calls: kept in session history, dangling tool calls closed,
+//     and partial assistant text marked Interrupted so the LLM context handles it cleanly.
+//   - Real error (timeout/unreachable/crash): kept in UI history (HiddenFromLLM + IsError when
+//     there was no partial output or tool activity).
+func persistIncompleteTurn(sess *session.Session, goalText, partialRaw string, sawToolEvent, userCanceled bool, result *agent.RunResult, providerID string) {
+	if sess == nil {
+		return
+	}
+	var turnMsgs []provider.Message
+	var runMsgs []provider.Message
+	var runModel string
+	var runThink string
+	if result != nil {
+		turnMsgs = result.TurnMessages
+		runMsgs = result.Messages
+		runModel = strings.TrimSpace(result.Metrics.Model)
+		runThink = strings.TrimSpace(result.Metrics.ThinkingLevel)
+	}
+	goalText = strings.TrimSpace(goalText)
+	partial := strings.TrimSpace(partialRaw)
+	hasProgress := partial != "" || sawToolEvent
+	now := time.Now().UTC()
+
+	var updated []provider.Message
+	hasTurnOutput := partial != ""
+	if !hasTurnOutput && hasProgress {
+		checkSlice := turnMsgs
+		if len(checkSlice) == 0 {
+			checkSlice = runMsgs
+		}
+		for i := len(checkSlice) - 1; i >= 0; i-- {
+			if checkSlice[i].Role == provider.RoleUser {
+				break
+			}
+			if checkSlice[i].Role == provider.RoleAssistant || checkSlice[i].Role == provider.RoleTool {
+				hasTurnOutput = true
+				break
+			}
+		}
+	}
+	if hasTurnOutput && (len(turnMsgs) > 0 || len(runMsgs) > 0) {
+		if len(turnMsgs) > 0 {
+			updated = make([]provider.Message, len(sess.State.Messages), len(sess.State.Messages)+len(turnMsgs)+1)
+			copy(updated, sess.State.Messages)
+			sanitizedTurn := session.SanitizeStoredMessages(turnMsgs, sess.State.Settings)
+			sanitizedTurn = agent.CloseDanglingToolCalls(sanitizedTurn)
+			updated = append(updated, sanitizedTurn...)
+		} else {
+			updated = session.SanitizeStoredMessages(runMsgs, sess.State.Settings)
+			updated = agent.CloseDanglingToolCalls(updated)
+		}
+		for i := len(updated) - 1; i >= 0; i-- {
+			if updated[i].Role == provider.RoleUser {
+				if updated[i].Timestamp.IsZero() {
+					updated[i].Timestamp = now
+				}
+				if partial == "" {
+					updated[i].Interrupted = userCanceled
+					updated[i].IsError = !userCanceled
+				}
+				break
+			}
+		}
+		if partial != "" {
+			lastIsPartial := len(updated) > 0 && updated[len(updated)-1].Role == provider.RoleAssistant &&
+				strings.TrimSpace(updated[len(updated)-1].Content) == partial
+			if lastIsPartial {
+				updated[len(updated)-1].Interrupted = true
+				updated[len(updated)-1].IsError = !userCanceled
+				if updated[len(updated)-1].Timestamp.IsZero() {
+					updated[len(updated)-1].Timestamp = now
+				}
+				if updated[len(updated)-1].Provider == "" {
+					updated[len(updated)-1].Provider = providerID
+				}
+				if updated[len(updated)-1].Model == "" {
+					updated[len(updated)-1].Model = runModel
+				}
+				if updated[len(updated)-1].ThinkingLevel == "" {
+					updated[len(updated)-1].ThinkingLevel = runThink
+				}
+			} else {
+				updated = append(updated, provider.Message{
+					Role:          provider.RoleAssistant,
+					Content:       partial,
+					Interrupted:   true,
+					IsError:       !userCanceled,
+					Timestamp:     now,
+					Provider:      providerID,
+					Model:         runModel,
+					ThinkingLevel: runThink,
+				})
+			}
+		}
+	} else {
+		updated = make([]provider.Message, len(sess.State.Messages), len(sess.State.Messages)+2)
+		copy(updated, sess.State.Messages)
+		updated = append(updated, provider.Message{
+			Role:          provider.RoleUser,
+			Content:       goalText,
+			HiddenFromLLM: !hasTurnOutput,
+			Interrupted:   userCanceled,
+			IsError:       !userCanceled,
+			Timestamp:     now,
+			Provider:      providerID,
+			Model:         runModel,
+			ThinkingLevel: runThink,
+		})
+		if partial != "" {
+			updated = append(updated, provider.Message{
+				Role:          provider.RoleAssistant,
+				Content:       partial,
+				Interrupted:   true,
+				IsError:       !userCanceled,
+				Timestamp:     now,
+				Provider:      providerID,
+				Model:         runModel,
+				ThinkingLevel: runThink,
+			})
+		}
+	}
+
+	sess.State.Messages = updated
+	if providerID != "" {
+		sess.State.Provider = providerID
+	}
+	_ = sess.Save()
+}
+
 //export taiji_chat
 func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.taiji_delta_cb, onDone C.taiji_done_cb, userData unsafe.Pointer) C.int {
 	handlesMu.Lock()
@@ -492,6 +624,8 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 
 	answerShown := false
 	streamed := false
+	var partialText strings.Builder
+	sawToolEvent := false
 	sendDelta := func(delta string) error {
 		// Keep whitespace-only deltas (especially "\n") — models often stream
 		// newlines as their own tokens and Markdown needs them for block structure.
@@ -500,6 +634,7 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		}
 		answerShown = true
 		streamed = true
+		partialText.WriteString(delta)
 		if h.isCallActive() {
 			h.callOnDelta(delta)
 		}
@@ -538,6 +673,13 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	maybeAutoCompactSession(ctx, h, providerID, rt)
 
 	eventHandler := func(ev events.Event) {
+		if ev.Type == events.TypeToolCall || ev.Type == events.TypeObservation {
+			isPrefetch := ev.ToolName == "turn_route" || ev.ToolName == "skill_search" ||
+				ev.ToolName == "memory_recall" || (ev.ToolName == "grep" && ev.Text == "prefetch")
+			if !isPrefetch {
+				sawToolEvent = true
+			}
+		}
 		if ev.Type == events.TypeToolCall && h.isCallActive() {
 			h.callOnToolStart()
 		}
@@ -652,7 +794,11 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	}
 
 	if err != nil {
-		if isUserCancellation(err) {
+		userCanceled := ctx.Err() == context.Canceled || isUserCancellation(err)
+		if h.session != nil && goalText != "" {
+			persistIncompleteTurn(h.session, goalText, partialText.String(), sawToolEvent, userCanceled, result, providerID)
+		}
+		if userCanceled {
 			cErr := C.CString("cancelled")
 			C.call_done(onDone, 0, cErr, nil, userData)
 			C.free(unsafe.Pointer(cErr))
@@ -1862,7 +2008,7 @@ func taiji_session_turns(handle C.uint64_t) *C.char {
 	}
 	var all []events.Event
 	if h.session.Events != nil {
-		if loaded, err := events.ReadFile(h.session.Events.Path()); err == nil {
+		if loaded, _ := events.ReadFile(h.session.Events.Path()); len(loaded) > 0 {
 			all = loaded
 		}
 	}

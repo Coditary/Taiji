@@ -2,6 +2,7 @@
 #include "settings_visual_tokens.hpp"
 #include "model_display.hpp"
 #include "skim_fuzzy.hpp"
+#include "ui_error.hpp"
 #include "ui_locale.hpp"
 #include "ui_theme.hpp"
 
@@ -1925,7 +1926,7 @@ void SettingsModal::toggle_web_lan_server() {
     }
     const std::string err = web_json_string(resp, "error");
     if (!err.empty()) {
-        web_admin_.status_message = "Error: " + err;
+        web_admin_.status_message = format_ui_error_inline(err);
     } else {
         web_admin_.status_message =
             web_admin_.running ? ("LAN web server active at " + web_admin_.login_url) : "LAN web server stopped.";
@@ -1958,7 +1959,7 @@ void SettingsModal::run_web_admin_action(const std::string& payload_json, const 
     }
     const std::string err = web_json_string(resp, "error");
     if (!err.empty()) {
-        web_admin_.status_message = "Error: " + err;
+        web_admin_.status_message = format_ui_error_inline(err);
     } else {
         web_admin_.status_message = ok_message;
     }

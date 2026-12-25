@@ -83,8 +83,13 @@ modes:
             persona_syntax: "[[[PERSONA]]] ... [[[END]]]"
 
           - id: turn_metrics_row
-            visible_when: "turn.done"
+            visible_when: "turn.done || turn.cancelled || turn.terminal_note != ''"
             left: colored_agent_and_model_plus_formatted_metrics
+            terminal_status:
+              cancelled_with_partial: "⊘ Stopped by user (· N tok)"
+              cancelled_empty: "⊘ Canceled before response"
+              error_warning: "⚠ <human-readable summary>"
+              error_details_toggle: "▸ Details (press 'd' to toggle raw error)"
             right_on_hover: [speak, redo, copy, branch, optional_version_pager("< i/N >")]
             speak_action:
               test_id: turn.action.speak

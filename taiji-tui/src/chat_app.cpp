@@ -21,10 +21,13 @@
 #include "ui_theme.hpp"
 #include "ui_keybindings.hpp"
 #include "ui_navigation.hpp"
+#include "queue_order.hpp"
+#include "ui_error.hpp"
 #include "ui_locale.hpp"
 #include "activity_diff_layout.hpp"
 #include "ui_chat_spacing.hpp"
 #include "activity_trace.hpp"
+#include "chat_json.hpp"
 #include "turn_author_label.hpp"
 
 #include <tuinator/widgets/menu/menu_bar.hpp>
@@ -932,14 +935,7 @@ void unsetenv_if_set(const char* name) {
 }
 
 bool is_cancellation_error(const std::string& error) {
-    if (error.empty()) {
-        return false;
-    }
-    std::string lower = error;
-    for (char& ch : lower) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return lower == "cancelled";
+    return is_ui_cancellation_error(error);
 }
 
 } // namespace
@@ -1293,9 +1289,17 @@ void ChatApp::set_root() {
     input_bar->set_mic(std::move(speech_mic));
     input_bar->set_call_button(std::move(call_btn));
 
-    auto composer = std::make_unique<MainPanelVBox>(tuinator::BoxOptions{.gap = 1, .padding = 0});
-    auto queue_bar = std::make_unique<QueueStatusBar>(
-        theme_, [this]() { promote_front_queued(); }, [this]() { drop_front_queued(); });
+    auto composer = std::make_unique<MainPanelVBox>(tuinator::BoxOptions{.gap = 0, .padding = 0});
+    QueueStatusBar::Callbacks queue_cb;
+    queue_cb.on_pop = [this](std::size_t idx) { pop_queued_to_input(idx); };
+    queue_cb.on_send_now = [this](std::size_t idx) { send_queued_now(idx); };
+    queue_cb.on_delete = [this](std::size_t idx) { drop_queued_at(idx); };
+    queue_cb.on_clear_all = [this]() { clear_all_queued(); };
+    queue_cb.on_toggle = [this](bool) {
+        sync_queue_junctions();
+        request_chat_layout_refresh();
+    };
+    auto queue_bar = std::make_unique<QueueStatusBar>(theme_, std::move(queue_cb));
     queue_bar_ = queue_bar.get();
     composer->add_child(std::move(queue_bar));
     composer->add_child(std::move(input_bar));
@@ -1435,6 +1439,10 @@ void ChatApp::set_root() {
                 cancel_edit_turn();
                 return true;
             }
+            if (editing_queue_turn_.has_value() && !composer_blocks_vim_escape()) {
+                cancel_edit_queue();
+                return true;
+            }
             if (vim_modal_enabled_ && !composer_blocks_vim_escape() && !question_prompt_active_) {
                 if (input_mode_ == UiInputMode::Insert && focus_pane_ == UiFocusPane::Prompt) {
                     enter_normal_mode();
@@ -1446,6 +1454,12 @@ void ChatApp::set_root() {
             }
             // Tuinator quits the app when Escape is not handled; keep the composer/session open.
             return true;
+        }
+        if (ui_key_plain_char(*key, 'd') &&
+            (focus_pane_ != UiFocusPane::Prompt || (vim_modal_enabled_ && input_mode_ == UiInputMode::Normal))) {
+            if (toggle_last_error_details()) {
+                return true;
+            }
         }
         if (call_active_ && !key->ctrl && !key->alt) {
             if (ui_key_plain_char(*key, ' ')) {
@@ -1664,7 +1678,7 @@ void ChatApp::set_root() {
             const_cast<char*>(session_id.c_str()), to_index, &err);
         if (err != nullptr) {
             if (ok == 0) {
-                set_footer_status(std::string(err));
+                set_footer_status(format_ui_error_inline(std::string(err)));
             }
             std::free(err);
         }
@@ -2226,7 +2240,12 @@ std::string ChatApp::assistant_author_label() const {
 }
 
 std::string ChatApp::assistant_author_label_for_turn(const ChatTurn& turn) const {
-    return turn_author_label(turn.assistant_author_label, assistant_author_label());
+    const std::string recorded =
+        !turn.metrics.model.empty() ? format_model_display_label(turn.metrics.model) : "";
+    const std::string default_agent =
+        !template_display_name_.empty() ? template_display_name_ : "Taiji";
+    return turn_author_label_for_model(turn.assistant_author_label, recorded, default_agent,
+                                       assistant_author_label());
 }
 
 void ChatApp::note_chat_model_label(const std::string& next) {
@@ -2843,6 +2862,7 @@ void ChatApp::update_chat_wrap_widths() {
     }
     if (queue_bar_ != nullptr) {
         queue_bar_->set_wrap_width(wrap_width);
+        sync_queue_junctions();
     }
 }
 
@@ -2914,6 +2934,33 @@ void ChatApp::submit_message(const std::string& text) {
         start_regenerate(turn_index, &trimmed);
         pump_worker();
         return;
+    }
+
+    if (editing_queue_turn_.has_value()) {
+        const std::size_t turn_index = *editing_queue_turn_;
+        editing_queue_turn_ = std::nullopt;
+        bool still_queued = false;
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            for (const std::size_t idx : job_queue_) {
+                if (idx == turn_index) {
+                    still_queued = true;
+                    break;
+                }
+            }
+            if (still_queued && turn_index < turns_.size()) {
+                turns_[turn_index].user = trimmed;
+            }
+        }
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        if (still_queued) {
+            refresh_turn_view(turn_index);
+            refresh_queue_ui(true);
+            pump_worker();
+            return;
+        }
     }
 
     if (is_viewing_subagent() && !viewed_agent_interactive_) {
@@ -3036,18 +3083,35 @@ void ChatApp::pump_worker() {
 
     std::size_t turn_index = 0;
     std::string goal;
+    bool moved_turn = false;
+    bool waiting_for_edit = false;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
-        while (!job_queue_.empty()) {
-            turn_index = job_queue_.front();
-            job_queue_.pop_front();
-            if (turn_index < turns_.size()) {
-                goal = turns_[turn_index].user;
-                break;
+        if (!job_queue_.empty() && editing_queue_turn_.has_value() && job_queue_.front() == *editing_queue_turn_) {
+            // Wait until the user finishes editing the front queued message.
+            waiting_for_edit = true;
+        } else {
+            while (!job_queue_.empty()) {
+                turn_index = job_queue_.front();
+                job_queue_.pop_front();
+                if (turn_index < turns_.size()) {
+                    turn_index = move_queued_turn_to_history_tail(
+                        turns_, job_queue_, editing_queue_turn_, turn_index,
+                        [](const ChatTurn& t) { return t.status == TurnStatus::Queued; }, &moved_turn);
+                    goal = turns_[turn_index].user;
+                    break;
+                }
             }
         }
     }
 
+    if (waiting_for_edit) {
+        refresh_queue_ui(true);
+        return;
+    }
+    if (moved_turn) {
+        refresh_chat_log();
+    }
     if (goal.empty()) {
         refresh_queue_ui(true);
         return;
@@ -3104,6 +3168,7 @@ void ChatApp::run_job(std::size_t turn_index, const std::string& goal) {
             running_turn = turns_[turn_index];
         }
     }
+    sync_thinking_level();
 
     has_active_turn_ = true;
     active_turn_index_ = turn_index;
@@ -3247,7 +3312,8 @@ void ChatApp::sync_thinking_level() {
     if (taiji_handle_ == 0) {
         return;
     }
-    taiji_set_thinking_level(taiji_handle_, const_cast<char*>(thinking_choice_.c_str()));
+    const std::string& effective = !thinking_choice_.empty() ? thinking_choice_ : chat_thinking_mode_;
+    taiji_set_thinking_level(taiji_handle_, const_cast<char*>(effective.c_str()));
 }
 
 void ChatApp::refresh_input_model_info() {
@@ -3998,6 +4064,18 @@ void ChatApp::refresh_status_footer() {
     }
 }
 
+void ChatApp::sync_queue_junctions() {
+    if (input_ == nullptr) {
+        return;
+    }
+    const auto junctions = (queue_bar_ != nullptr) ? queue_bar_->top_border_junctions() : std::nullopt;
+    if (junctions.has_value()) {
+        input_->set_top_border_junctions(junctions->first, junctions->second);
+    } else {
+        input_->set_top_border_junctions(-1, -1);
+    }
+}
+
 void ChatApp::refresh_queue_ui(bool force) {
     std::vector<ChatTurn> turns;
     std::deque<std::size_t> queue;
@@ -4019,27 +4097,38 @@ void ChatApp::refresh_queue_ui(bool force) {
         }
     }
 
-    std::string preview;
-    std::size_t extra_waiting = 0;
-    if (!queue.empty()) {
-        const std::size_t front = queue.front();
-        if (front < turns.size()) {
-            preview = turns[front].user;
-        }
-        if (queue.size() > 1) {
-            extra_waiting = queue.size() - 1;
+    std::vector<std::string> items;
+    items.reserve(queue.size());
+    std::optional<std::size_t> editing_pos;
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+        const std::size_t turn_idx = queue[i];
+        if (turn_idx < turns.size()) {
+            if (editing_queue_turn_.has_value() && *editing_queue_turn_ == turn_idx) {
+                editing_pos = items.size();
+            }
+            items.push_back(turns[turn_idx].user);
         }
     }
+    if (editing_queue_turn_.has_value() && !editing_pos.has_value()) {
+        editing_queue_turn_.reset();
+    }
 
-    if (queue_bar_ != nullptr &&
-        (force || preview != last_queue_preview_ || extra_waiting != last_queue_extra_)) {
-        last_queue_preview_ = preview;
-        last_queue_extra_ = extra_waiting;
-        queue_bar_->set_preview(preview, extra_waiting);
+    if (queue_bar_ != nullptr && (force || items != last_queue_items_ || editing_pos != last_editing_queue_index_)) {
+        last_queue_items_ = items;
+        last_editing_queue_index_ = editing_pos;
+        queue_bar_->set_items(std::move(items));
+        queue_bar_->set_editing_index(editing_pos);
+        sync_queue_junctions();
         request_chat_layout_refresh();
+    } else {
+        sync_queue_junctions();
     }
 
     if (question_prompt_active_) {
+        return;
+    }
+    if (editing_queue_turn_.has_value()) {
+        set_footer_status("Editing queued message — Enter to update, Esc to cancel");
         return;
     }
 
@@ -4058,23 +4147,148 @@ void ChatApp::refresh_queue_ui(bool force) {
 }
 
 void ChatApp::drop_front_queued() {
+    drop_queued_at(0);
+}
+
+void ChatApp::drop_queued_at(std::size_t queue_index) {
     std::size_t turn_index = 0;
+    bool dropped_editing = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (queue_index >= job_queue_.size()) {
+            return;
+        }
+        auto it = job_queue_.begin() + static_cast<std::ptrdiff_t>(queue_index);
+        turn_index = *it;
+        job_queue_.erase(it);
+        if (turn_index < turns_.size()) {
+            turns_[turn_index].status = TurnStatus::Cancelled;
+        }
+        if (editing_queue_turn_.has_value() && *editing_queue_turn_ == turn_index) {
+            editing_queue_turn_.reset();
+            dropped_editing = true;
+        }
+    }
+
+    if (dropped_editing && input_ != nullptr) {
+        input_->set_value("");
+    }
+    refresh_turn_view(turn_index);
+    request_chat_layout_refresh();
+    refresh_queue_ui(true);
+    focus_input();
+}
+
+void ChatApp::clear_all_queued() {
+    std::vector<std::size_t> cancelled;
+    bool cleared_editing = false;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         if (job_queue_.empty()) {
             return;
         }
-        turn_index = job_queue_.front();
-        job_queue_.pop_front();
-        if (turn_index < turns_.size()) {
-            turns_[turn_index].status = TurnStatus::Cancelled;
+        cancelled.assign(job_queue_.begin(), job_queue_.end());
+        job_queue_.clear();
+        for (const std::size_t turn_index : cancelled) {
+            if (turn_index < turns_.size()) {
+                turns_[turn_index].status = TurnStatus::Cancelled;
+            }
+        }
+        if (editing_queue_turn_.has_value()) {
+            editing_queue_turn_.reset();
+            cleared_editing = true;
         }
     }
 
-    refresh_turn_view(turn_index);
+    if (cleared_editing && input_ != nullptr) {
+        input_->set_value("");
+    }
+    for (const std::size_t turn_index : cancelled) {
+        refresh_turn_view(turn_index);
+    }
     request_chat_layout_refresh();
     refresh_queue_ui(true);
     focus_input();
+}
+
+void ChatApp::pop_queued_to_input(std::size_t queue_index) {
+    std::size_t turn_index = 0;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (queue_index >= job_queue_.size()) {
+            return;
+        }
+        turn_index = job_queue_[queue_index];
+        if (turn_index >= turns_.size()) {
+            return;
+        }
+        text = turns_[turn_index].user;
+    }
+
+    if (pending_edit_turn_.has_value()) {
+        cancel_edit_turn();
+    }
+    editing_queue_turn_ = turn_index;
+    if (input_ != nullptr) {
+        input_->set_value(text);
+    }
+    refresh_queue_ui(true);
+    set_footer_status("Editing queued message — Enter to update, Esc to cancel");
+    focus_input();
+}
+
+void ChatApp::cancel_edit_queue() {
+    if (!editing_queue_turn_.has_value()) {
+        return;
+    }
+    editing_queue_turn_.reset();
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    refresh_queue_ui(true);
+    pump_worker();
+    focus_input();
+}
+
+void ChatApp::send_queued_now(std::size_t queue_index) {
+    bool sent_editing = false;
+    std::string edited_text;
+    if (input_ != nullptr) {
+        edited_text = input_->value();
+        const auto begin = edited_text.find_first_not_of(" \t\n\r");
+        if (begin == std::string::npos) {
+            edited_text.clear();
+        } else {
+            const auto end = edited_text.find_last_not_of(" \t\n\r");
+            edited_text = edited_text.substr(begin, end - begin + 1);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (queue_index >= job_queue_.size()) {
+            return;
+        }
+        const std::size_t turn_index = job_queue_[queue_index];
+        if (editing_queue_turn_.has_value() && *editing_queue_turn_ == turn_index) {
+            editing_queue_turn_.reset();
+            sent_editing = true;
+            if (!edited_text.empty() && turn_index < turns_.size()) {
+                turns_[turn_index].user = edited_text;
+            }
+        }
+        if (queue_index > 0) {
+            auto it = job_queue_.begin() + static_cast<std::ptrdiff_t>(queue_index);
+            job_queue_.erase(it);
+            job_queue_.push_front(turn_index);
+        }
+    }
+
+    if (sent_editing && input_ != nullptr) {
+        input_->set_value("");
+    }
+    refresh_queue_ui(true);
+    promote_front_queued();
 }
 
 void ChatApp::promote_front_queued() {
@@ -4099,6 +4313,36 @@ void ChatApp::promote_front_queued() {
     }
 
     pump_worker();
+}
+
+void ChatApp::toggle_turn_error_details(std::size_t turn_index) {
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (turn_index >= turns_.size() || turns_[turn_index].terminal_raw_error.empty()) {
+            return;
+        }
+        turns_[turn_index].terminal_details_expanded = !turns_[turn_index].terminal_details_expanded;
+    }
+    refresh_turn_view(turn_index);
+    request_chat_layout_refresh();
+}
+
+bool ChatApp::toggle_last_error_details() {
+    std::optional<std::size_t> target;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        for (std::size_t i = turns_.size(); i > 0; --i) {
+            if (!turns_[i - 1].terminal_raw_error.empty()) {
+                target = i - 1;
+                break;
+            }
+        }
+    }
+    if (target.has_value()) {
+        toggle_turn_error_details(*target);
+        return true;
+    }
+    return false;
 }
 
 void ChatApp::copy_turn_user(std::size_t turn_index) {
@@ -4691,16 +4935,40 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         tuinator::Style user_style;
         user_style.foreground_rgb = ui_user_bubble();
         view.user->set_style(user_style);
+        view.user->set_time_label(user_time_label_for_turn(turn));
         view.thinking->set_active(false);
+        const std::string cancel_note =
+            turn.terminal_note.empty() ? "⊘ Canceled before response" : turn.terminal_note;
+        const bool has_activity = view.activity != nullptr && view.activity->has_entries();
         if (view.activity != nullptr) {
-            view.activity->clear();
+            if (has_activity) {
+                std::string title = assistant_author_label_for_turn(turn);
+                if (title.empty()) {
+                    title = std::string(kNfModel) + " Taiji";
+                }
+                view.activity->set_pipeline_title(title);
+            } else {
+                view.activity->set_pipeline_title("");
+            }
+            view.activity->finish_all();
+            view.activity->set_generating_tail(false, "");
+            view.activity->set_terminal_tail(has_activity ? cancel_note : "", UiErrorSeverity::Info);
         }
-        if (view.assistant_lead != nullptr) {
+        if (view.assistant_lead != nullptr && !turn.assistant_preamble.empty()) {
+            view.assistant_lead->sync_from(turn.assistant_preamble, false);
+        } else if (view.assistant_lead != nullptr) {
             view.assistant_lead->clear();
         }
-        view.assistant->clear();
+        if (view.assistant != nullptr && !turn.assistant.empty()) {
+            view.assistant->sync_from(turn.assistant, false);
+        } else if (view.assistant != nullptr) {
+            view.assistant->clear();
+        }
         if (view.metrics != nullptr) {
             view.metrics->clear();
+            if (!has_activity) {
+                view.metrics->set_status_note(cancel_note, UiErrorSeverity::Info);
+            }
         }
         if (view.user_actions != nullptr) {
             view.user_actions->clear();
@@ -4776,7 +5044,12 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
             view.activity->set_pipeline_title("");
         }
         const std::string generating_label = ui_shell("activity.generating_response");
-        view.activity->set_generating_tail(use_activity_tail,
+        const bool put_note_in_tree =
+            turn.status == TurnStatus::Done && tools_started &&
+            turn.assistant.empty() && turn.assistant_preamble.empty() &&
+            !turn.terminal_note.empty() && turn.terminal_raw_error.empty();
+        view.activity->set_terminal_tail(put_note_in_tree ? turn.terminal_note : "", turn.terminal_severity);
+        view.activity->set_generating_tail(use_activity_tail && !put_note_in_tree,
                                            generating_label.empty() ? "Generating response…" : generating_label);
     }
 
@@ -4845,11 +5118,27 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         std::string agent_label;
         std::string model_label;
         build_turn_metrics_display(turn, show_actions, version_count, note, agent_label, model_label);
-        if (!show_actions && note.empty() && agent_label.empty() && model_label.empty()) {
+        const bool note_in_tree =
+            turn.status == TurnStatus::Done && tools_started &&
+            turn.assistant.empty() && turn.assistant_preamble.empty() &&
+            !turn.terminal_note.empty() && turn.terminal_raw_error.empty();
+        if (!show_actions && note.empty() && agent_label.empty() && model_label.empty() &&
+            (note_in_tree || (turn.terminal_note.empty() && turn.terminal_raw_error.empty()))) {
             view.metrics->clear();
         } else {
             view.metrics->set_content(note, show_actions, turn.active_version, version_count,
                                       std::move(agent_label), std::move(model_label));
+            if (!note_in_tree && (!turn.terminal_note.empty() || !turn.terminal_raw_error.empty())) {
+                std::function<void()> toggle_cb;
+                if (!turn.terminal_raw_error.empty()) {
+                    toggle_cb = [this, index]() { toggle_turn_error_details(index); };
+                }
+                view.metrics->set_status_note(turn.terminal_note, turn.terminal_severity,
+                                              turn.terminal_raw_error, turn.terminal_details_expanded,
+                                              std::move(toggle_cb));
+            } else {
+                view.metrics->set_status_note("", UiErrorSeverity::Info);
+            }
         }
     }
     refresh_user_edit_highlights();
@@ -4899,9 +5188,11 @@ void ChatApp::build_turn_metrics_display(const ChatTurn& turn, bool show_actions
             out_model.clear();
         }
         if (!turn.metrics.model.empty()) {
-            out_model = turn.metrics.model;
+            out_model = format_model_display_label(turn.metrics.model);
         } else if (!turn.metrics.provider.empty()) {
             out_model = turn.metrics.provider;
+        } else if (!out_model.empty()) {
+            out_model = format_model_display_label(out_model);
         }
         if (!turn.metrics.thinking_level.empty() && turn.metrics.thinking_level != "off") {
             out_model = out_model.empty()
@@ -6271,78 +6562,76 @@ void ChatApp::reload_turns_from_backend() {
 
     std::vector<ChatTurn> loaded;
     std::vector<std::vector<std::string>> activity_by_turn;
-    std::size_t i = 0;
-    while (i < json.size()) {
-        const std::size_t start = json.find('{', i);
-        if (start == std::string::npos) {
-            break;
-        }
-        int depth = 0;
-        std::size_t end = start;
-        for (; end < json.size(); ++end) {
-            if (json[end] == '{') {
-                ++depth;
-            } else if (json[end] == '}') {
-                --depth;
-                if (depth == 0) {
-                    break;
-                }
-            }
-        }
-        if (depth != 0) {
-            break;
-        }
-        const std::string object = json.substr(start, end - start + 1);
+    for (const std::string& object : chat_json::split_top_level_objects(json)) {
         ChatTurn turn;
-        turn.user = json_extract_string(object, "user");
-        turn.user_kind = json_extract_string(object, "user_kind");
-        turn.assistant = json_extract_string(object, "assistant");
-        turn.assistant_author_label = json_extract_string(object, "assistant_author_label");
-        turn.user_sent_at = json_extract_string(object, "user_sent_at");
+        turn.user = chat_json::extract_top_level_string(object, "user");
+        turn.user_kind = chat_json::extract_top_level_string(object, "user_kind");
+        turn.assistant = chat_json::extract_top_level_string(object, "assistant");
+        turn.assistant_author_label = chat_json::extract_top_level_string(object, "assistant_author_label");
+        turn.user_sent_at = chat_json::extract_top_level_string(object, "user_sent_at");
         if (!turn.user_sent_at.empty()) {
             turn.user_time_label = format_message_time_label(turn.user_sent_at, message_time_clock_);
         }
-        turn.status = TurnStatus::Done;
-        const std::string metrics_json = json_extract_value(object, "metrics");
-        if (!metrics_json.empty()) {
-            const int64_t total_ms = json_extract_int(metrics_json, "total_duration_ms", 0);
-            const std::string m_provider = json_extract_string(metrics_json, "provider");
-            const std::string m_model = json_extract_string(metrics_json, "model");
-            const std::string m_thinking = json_extract_string(metrics_json, "thinking_level");
+        turn.terminal_note = chat_json::extract_top_level_string(object, "terminal_note");
+        const std::string term_sev = chat_json::extract_top_level_string(object, "terminal_severity");
+        if (term_sev == "warning") {
+            turn.terminal_severity = UiErrorSeverity::Warning;
+        } else if (term_sev == "error") {
+            turn.terminal_severity = UiErrorSeverity::Error;
+        } else {
+            turn.terminal_severity = UiErrorSeverity::Info;
+        }
+        if (!turn.terminal_note.empty() && turn.assistant.empty() && turn.terminal_severity == UiErrorSeverity::Info) {
+            turn.status = TurnStatus::Cancelled;
+        } else {
+            turn.status = TurnStatus::Done;
+        }
+        const std::string metrics_json = chat_json::extract_top_level_value(object, "metrics");
+        if (!metrics_json.empty() && metrics_json.front() == '{') {
+            const int64_t total_ms = chat_json::extract_top_level_int(metrics_json, "total_duration_ms", 0);
+            const std::string m_provider = chat_json::extract_top_level_string(metrics_json, "provider");
+            const std::string m_model = chat_json::extract_top_level_string(metrics_json, "model");
+            const std::string m_thinking = chat_json::extract_top_level_string(metrics_json, "thinking_level");
             if (total_ms > 0 || !m_provider.empty() || !m_model.empty() || !m_thinking.empty()) {
                 turn.metrics.valid = total_ms > 0;
                 turn.metrics.total_duration_ms = total_ms;
                 turn.metrics.provider = m_provider;
                 turn.metrics.model = m_model;
                 turn.metrics.thinking_level = m_thinking;
-                turn.metrics.wait_duration_ms = json_extract_int(metrics_json, "wait_duration_ms", 0);
-                turn.metrics.thinking_duration_ms = json_extract_int(metrics_json, "thinking_duration_ms", 0);
+                turn.metrics.wait_duration_ms =
+                    chat_json::extract_top_level_int(metrics_json, "wait_duration_ms", 0);
+                turn.metrics.thinking_duration_ms =
+                    chat_json::extract_top_level_int(metrics_json, "thinking_duration_ms", 0);
                 turn.metrics.generation_duration_ms =
-                    json_extract_int(metrics_json, "generation_duration_ms", 0);
+                    chat_json::extract_top_level_int(metrics_json, "generation_duration_ms", 0);
                 turn.metrics.output_tokens =
-                    static_cast<int>(json_extract_int(metrics_json, "output_tokens", 0));
-                turn.metrics.input_tokens = static_cast<int>(json_extract_int(metrics_json, "input_tokens", 0));
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "output_tokens", 0));
+                turn.metrics.input_tokens =
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "input_tokens", 0));
                 turn.metrics.estimated_cost_usd =
-                    json_extract_double(metrics_json, "estimated_cost_usd", 0.0);
-                turn.metrics.had_thinking = json_extract_bool(metrics_json, "had_thinking");
+                    chat_json::extract_top_level_double(metrics_json, "estimated_cost_usd", 0.0);
+                turn.metrics.had_thinking = chat_json::extract_top_level_bool(metrics_json, "had_thinking");
                 turn.metrics.tokens_per_sec =
-                    json_extract_double(metrics_json, "tokens_per_sec", 0.0);
-                turn.metrics.tool_calls = static_cast<int>(json_extract_int(metrics_json, "tool_calls", 0));
-                turn.metrics.tool_duration_ms = json_extract_int(metrics_json, "tool_duration_ms", 0);
-                turn.metrics.steps = static_cast<int>(json_extract_int(metrics_json, "steps", 0));
+                    chat_json::extract_top_level_double(metrics_json, "tokens_per_sec", 0.0);
+                turn.metrics.tool_calls =
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "tool_calls", 0));
+                turn.metrics.tool_duration_ms =
+                    chat_json::extract_top_level_int(metrics_json, "tool_duration_ms", 0);
+                turn.metrics.steps =
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "steps", 0));
                 turn.metrics.context_tokens =
-                    static_cast<int>(json_extract_int(metrics_json, "context_tokens", 0));
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "context_tokens", 0));
                 turn.metrics.context_window =
-                    static_cast<int>(json_extract_int(metrics_json, "context_window", 0));
+                    static_cast<int>(chat_json::extract_top_level_int(metrics_json, "context_window", 0));
                 turn.metrics.context_used_pct =
-                    json_extract_double(metrics_json, "context_used_pct", 0.0);
+                    chat_json::extract_top_level_double(metrics_json, "context_used_pct", 0.0);
             }
         }
         if (!turn.user.empty()) {
             loaded.push_back(std::move(turn));
-            activity_by_turn.push_back(json_extract_object_array(object, "activity"));
+            const std::string activity_json = chat_json::extract_top_level_value(object, "activity");
+            activity_by_turn.push_back(chat_json::split_top_level_objects(activity_json));
         }
-        i = end + 1;
     }
 
     {
@@ -6369,6 +6658,7 @@ void ChatApp::reload_turns_from_backend() {
                 turn_views_[idx].activity->clear();
             }
             sync_turn_view(idx, turn, false, false, 0);
+            bool loaded_activity = false;
             if (idx < activity_by_turn.size()) {
                 for (const std::string& event_json : activity_by_turn[idx]) {
                     ToolEventUpdate update;
@@ -6377,8 +6667,12 @@ void ChatApp::reload_turns_from_backend() {
                             session_tool_counts_[update.tool_name]++;
                         }
                         apply_tool_event(update, false);
+                        loaded_activity = true;
                     }
                 }
+            }
+            if (loaded_activity) {
+                sync_turn_view(idx, turn, false, false, 0);
             }
         } else {
             clear_turn_view(idx);
@@ -6493,7 +6787,7 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     if (taiji_session_switch(taiji_handle_, const_cast<char*>(project_root.c_str()),
                              const_cast<char*>(session_id.c_str()), &error) == 0) {
         if (error != nullptr) {
-            set_footer_status(ui_shell("status.failed_switch_session_prefix") + error);
+            set_footer_status(ui_shell("status.failed_switch_session_prefix") + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -6600,7 +6894,7 @@ void ChatApp::delete_project(const std::string& project_root) {
     char* error = nullptr;
     if (taiji_project_delete(taiji_handle_, const_cast<char*>(project_root.c_str()), &error) == 0) {
         if (error != nullptr) {
-            set_footer_status(ui_shell("status.failed_delete_session_prefix") + error);
+            set_footer_status(ui_shell("status.failed_delete_session_prefix") + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -6665,7 +6959,7 @@ void ChatApp::delete_session(const std::string& project_root, const std::string&
     if (taiji_session_delete(taiji_handle_, const_cast<char*>(project_root.c_str()),
                              const_cast<char*>(session_id.c_str()), &error) == 0) {
         if (error != nullptr) {
-            set_footer_status(ui_shell("status.failed_delete_session_prefix") + error);
+            set_footer_status(ui_shell("status.failed_delete_session_prefix") + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -6768,7 +7062,7 @@ void ChatApp::create_standalone_project(const std::string& name) {
     char* error = nullptr;
     if (taiji_project_create(taiji_handle_, const_cast<char*>(name.c_str()), &error) == 0) {
         if (error != nullptr) {
-            set_footer_status(std::string("Could not create project: ") + error);
+            set_footer_status(std::string("Could not create project: ") + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -6833,7 +7127,7 @@ void ChatApp::open_workspace_folder(const std::string& path) {
     if (taiji_workspace_open(taiji_handle_, const_cast<char*>(path.c_str()), &error) == 0) {
         if (error != nullptr) {
             const std::string prefix = ui_shell("status.failed_open_folder_prefix");
-            set_footer_status((prefix.empty() ? "Could not open folder: " : prefix) + error);
+            set_footer_status((prefix.empty() ? "Could not open folder: " : prefix) + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -6943,7 +7237,7 @@ void ChatApp::create_new_session(const std::string& project_root) {
     const char* root_arg = project_root.empty() ? nullptr : project_root.c_str();
     if (taiji_session_new(taiji_handle_, const_cast<char*>(root_arg), &error) == 0) {
         if (error != nullptr) {
-            set_footer_status(ui_shell("status.failed_create_session_prefix") + error);
+            set_footer_status(ui_shell("status.failed_create_session_prefix") + format_ui_error_inline(error));
             std::free(error);
         }
         return;
@@ -7041,25 +7335,44 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
                         turn.metrics.context_used_pct = raw.context_used_pct;
                     }
                 }
+                turn.terminal_note.clear();
+                turn.terminal_raw_error.clear();
+                turn.terminal_details_expanded = false;
+                turn.terminal_severity = UiErrorSeverity::Info;
             } else if (is_cancellation_error(error)) {
                 const bool regen_cancel =
                     pending_regen.has_value() && *pending_regen == turn_index;
+                turn.terminal_raw_error.clear();
+                turn.terminal_details_expanded = false;
+                turn.terminal_severity = UiErrorSeverity::Info;
                 if (regen_cancel) {
                     turn.status = TurnStatus::Running;
+                    turn.terminal_note.clear();
                 } else if (turn.assistant.empty() && turn.assistant_preamble.empty()) {
                     if (!turn.versions.empty()) {
                         turn.active_version = turn.versions.size() - 1;
                         turn.assistant = turn.versions[turn.active_version];
                         turn.status = TurnStatus::Done;
+                        turn.terminal_note = "⊘ Stopped by user";
                     } else {
                         turn.status = TurnStatus::Cancelled;
                         turn.assistant.clear();
+                        turn.terminal_note = "⊘ Canceled before response";
                     }
                 } else {
                     turn.status = TurnStatus::Done;
+                    turn.terminal_note = "⊘ Stopped by user";
+                    if (turn.metrics.output_tokens > 0) {
+                        turn.terminal_note += " · " + std::to_string(turn.metrics.output_tokens) + " tok";
+                    }
                 }
             } else {
-                turn.assistant = error.empty() ? "Error" : error;
+                // Preserve any streamed partial text and thinking/tool steps!
+                const FormattedUiError fe = format_ui_error(error, turn.metrics.provider);
+                turn.terminal_note = fe.icon + " " + fe.summary;
+                turn.terminal_severity = fe.severity;
+                turn.terminal_raw_error = fe.raw_detail;
+                turn.terminal_details_expanded = false;
                 turn.status = TurnStatus::Done;
             }
         }
@@ -7140,7 +7453,8 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
         refresh_queue_ui(true);
         focus_input();
         if (!ok && !is_cancellation_error(error)) {
-            set_footer_status(error.empty() ? ui_shell("status.request_failed") : error);
+            const std::string formatted = format_ui_error_inline(error);
+            set_footer_status(formatted.empty() ? ui_shell("status.request_failed") : formatted);
         }
     } else {
         refresh_queue_ui(true);
@@ -7485,7 +7799,7 @@ bool ChatApp::apply_pending_updates() {
         changed = true;
         if (!tts_update.error.empty()) {
             tts_speaking_key_.clear();
-            set_footer_status("TTS: " + tts_update.error);
+            set_footer_status("TTS: " + format_ui_error_inline(tts_update.error));
         } else if (tts_update.speaking) {
             tts_speaking_key_ = tts_update.key;
             set_footer_status("Reading aloud…");
@@ -7504,7 +7818,7 @@ bool ChatApp::apply_pending_updates() {
                 tts_speaking_key_.clear();
                 sync_tts_speaking_indicators();
                 if (!err.empty()) {
-                    set_footer_status("TTS: " + err);
+                    set_footer_status("TTS: " + format_ui_error_inline(err));
                 } else {
                     refresh_status_footer();
                 }
@@ -7772,7 +8086,7 @@ bool ChatApp::apply_pending_updates() {
             request_chat_layout_refresh();
         }
         if (!call_state_upd.error.empty()) {
-            set_footer_status(call_state_upd.error);
+            set_footer_status(format_ui_error_inline(call_state_upd.error));
         }
     }
 
@@ -7861,7 +8175,7 @@ bool ChatApp::apply_pending_updates() {
                 request_chat_layout_refresh();
             }
             if (!stt_update.error.empty()) {
-                set_footer_status(stt_update.error);
+                set_footer_status(format_ui_error_inline(stt_update.error));
             } else if (!stt_update.text.empty() && input_ != nullptr) {
                 std::string merged = stt_input_base_;
                 if (!merged.empty() && merged.back() != ' ' && merged.back() != '\n') {
@@ -7914,7 +8228,8 @@ bool ChatApp::apply_pending_updates() {
             refresh_context_sidebar();
             set_footer_status(ui_shell("status.compacted_ok"));
         } else {
-            set_footer_status(compact_update.error.empty() ? ui_shell("status.compaction_failed") : compact_update.error);
+            set_footer_status(compact_update.error.empty() ? ui_shell("status.compaction_failed")
+                                                           : format_ui_error_inline(compact_update.error));
         }
     }
 

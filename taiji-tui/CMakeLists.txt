@@ -231,6 +231,7 @@ set(TAIJI_TUI_SOURCES
     src/question_composer.cpp
     src/status_footer.cpp
     src/ui_layout.cpp
+    src/ui_error.cpp
     src/ui_theme.cpp
     src/ui_locale.cpp
     "${TAIJI_UI_LOCALES_EMBED_CPP}"
@@ -325,6 +326,8 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_message_composer.cpp
         tests/components/test_question_composer.cpp
         tests/components/test_queue_status_bar.cpp
+        tests/components/test_ui_error.cpp
+        tests/components/test_chat_json.cpp
         tests/components/test_turn_author_label.cpp
         tests/components/test_image_path_from_paste.cpp
         tests/components/test_model_picker.cpp
