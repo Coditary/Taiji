@@ -24,8 +24,9 @@ type State struct {
 	Goal       string             `json:"goal"`
 	Messages   []provider.Message `json:"messages"`
 	Stats      Stats              `json:"stats,omitempty"`
-	Settings   Settings           `json:"settings,omitempty"`
-	Graph      *GraphSession      `json:"graph,omitempty"`
+	Settings          Settings           `json:"settings,omitempty"`
+	Graph             *GraphSession      `json:"graph,omitempty"`
+	PendingPermission *PendingPermission `json:"pending_permission,omitempty"`
 }
 
 // Stats aggregates usage for a session.

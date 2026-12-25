@@ -19,6 +19,7 @@ class SessionSidebar : public tuinator::Widget {
         std::string created_at;
         std::string updated_at;
         bool active = false;
+        bool waiting_for_permission = false;
     };
 
     struct ProjectGroup {
@@ -61,6 +62,7 @@ class SessionSidebar : public tuinator::Widget {
     void expand_project(const std::string& project_root);
     void set_width_hint(int cols);
     void set_session_generating(const std::string& session_id, bool generating);
+    void set_session_waiting_permission(const std::string& session_id, bool waiting);
     void notify_session_generation_complete(const std::string& session_id);
     void tick_animations(int dt_ms);
     bool needs_animation_tick() const;
@@ -93,6 +95,7 @@ class SessionSidebar : public tuinator::Widget {
         std::string label;
         std::string suffix;
         bool active = false;
+        bool waiting_for_permission = false;
         bool section_add = false;
         bool is_project = false;
     };
@@ -150,6 +153,7 @@ class SessionSidebar : public tuinator::Widget {
     int drag_press_y_ = -1;
     int drag_target_row_ = -1;
     std::unordered_map<std::string, bool> session_generating_;
+    std::unordered_map<std::string, bool> session_waiting_permission_;
     std::unordered_map<std::string, int> session_complete_pulse_ms_;
     int anim_ms_ = 0;
     std::vector<std::unique_ptr<tuinator::Widget>> hit_regions_;

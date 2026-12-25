@@ -22,6 +22,11 @@ type Shell struct{}
 
 func (Shell) Name() string { return "shell" }
 
+func (Shell) PermissionTarget(args map[string]any) string {
+	cwd, _ := args["cwd"].(string)
+	return strings.TrimSpace(cwd)
+}
+
 // UseTailTruncation keeps compiler/test errors at the end of stdout/stderr visible.
 func (Shell) UseTailTruncation() bool { return true }
 

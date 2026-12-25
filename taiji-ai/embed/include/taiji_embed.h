@@ -103,6 +103,9 @@ char* taiji_init_error(void);
 
 int taiji_question_reply(uint64_t handle, char* request_id, char* answers_json);
 int taiji_question_reject(uint64_t handle, char* request_id);
+char* taiji_session_pending_permission(uint64_t handle);
+int taiji_session_resolve_pending_permission(uint64_t handle, char* request_id, char* answer);
+int taiji_session_resolve_pending_permission_with_goal(uint64_t handle, char* request_id, char* answer, char** goal_out);
 
 char* taiji_settings_get(uint64_t handle, char* scope);
 char* taiji_settings_get_local(uint64_t handle, char* scope);

@@ -207,6 +207,21 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			if content == "" {
 				continue
 			}
+			if msg.HiddenFromLLM && !msg.IsError && strings.HasPrefix(content, "⊘ Permission denied") {
+				turn := ChatTurn{
+					User:             pendingUser,
+					UserSentAt:       pendingUserAt,
+					Metrics:          buildTurnMetrics(msg),
+					TerminalNote:     content,
+					TerminalSeverity: "info",
+				}
+				if chrome, ok := DecodeActorChromeName(msg.Name); ok {
+					turn.AssistantAuthorLabel = chrome.AuthorLabel()
+				}
+				turns = append(turns, turn)
+				resetPending()
+				continue
+			}
 			turn := ChatTurn{
 				User:       pendingUser,
 				Assistant:  content,
@@ -277,11 +292,12 @@ func listSessionsForRootWithKey(root, orderKey string) ([]config.SessionEntry, e
 			continue
 		}
 		out = append(out, config.SessionEntry{
-			ID:        summary.ID,
-			Name:      displaySessionName(summary),
-			CreatedAt: summary.CreatedAt,
-			UpdatedAt: summary.UpdatedAt,
-			Messages:  summary.Messages,
+			ID:                   summary.ID,
+			Name:                 displaySessionName(summary),
+			CreatedAt:            summary.CreatedAt,
+			UpdatedAt:            summary.UpdatedAt,
+			Messages:             summary.Messages,
+			WaitingForPermission: summary.WaitingForPermission,
 		})
 	}
 

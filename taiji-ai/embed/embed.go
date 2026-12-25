@@ -149,7 +149,8 @@ type runtimeHandle struct {
 	webInfo *web.LANRuntimeInfo
 	webMDNS *web.MDNSAdvertiser
 
-	thinkLevel string
+	thinkLevel    string
+	oneShotAllows []permissions.Rule
 }
 
 func (h *runtimeHandle) thinkingLevel() string {
@@ -729,6 +730,33 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		result, err = h.runCouncilChat(ctx, runGoal, providerID, actors, rt, sendDelta, eventHandler)
 		restoreActor()
 	} else {
+		h.mu.Lock()
+		oneShot := h.oneShotAllows
+		h.oneShotAllows = nil
+		h.mu.Unlock()
+		if len(oneShot) > 0 && h.cfg != nil && rt.Tools != nil {
+			extra := make([]permissions.Rule, 0, len(h.cfg.Permissions)+len(oneShot))
+			for _, rule := range h.cfg.Permissions {
+				extra = append(extra, permissions.Rule{
+					Action:   rule.Action,
+					Resource: rule.Resource,
+					Effect:   permissions.Effect(rule.Effect),
+				})
+			}
+			extra = append(extra, oneShot...)
+			permissions.Bind(rt.Tools, extra)
+			defer func() {
+				base := make([]permissions.Rule, 0, len(h.cfg.Permissions))
+				for _, rule := range h.cfg.Permissions {
+					base = append(base, permissions.Rule{
+						Action:   rule.Action,
+						Resource: rule.Resource,
+						Effect:   permissions.Effect(rule.Effect),
+					})
+				}
+				permissions.Bind(rt.Tools, base)
+			}()
+		}
 		bus := agent.SessionBus(h.session.State.ID)
 		h.ensureBusWakeup(bus)
 		ctx = agent.WithAgentBus(ctx, bus)
@@ -796,7 +824,17 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	if err != nil {
 		userCanceled := ctx.Err() == context.Canceled || isUserCancellation(err)
 		if h.session != nil && goalText != "" {
-			persistIncompleteTurn(h.session, goalText, partialText.String(), sawToolEvent, userCanceled, result, providerID)
+			if userCanceled && h.session.State.PendingPermission != nil {
+				var runModel, runThink string
+				if result != nil {
+					runModel = result.Metrics.Model
+					runThink = result.Metrics.ThinkingLevel
+				}
+				h.session.RecordPausedPermissionTurn(goalText, providerID, runModel, runThink)
+				_ = h.session.Save()
+			} else {
+				persistIncompleteTurn(h.session, goalText, partialText.String(), sawToolEvent, userCanceled, result, providerID)
+			}
 		}
 		if userCanceled {
 			cErr := C.CString("cancelled")
@@ -2014,6 +2052,7 @@ func taiji_session_turns(handle C.uint64_t) *C.char {
 	}
 	msgs := session.SanitizeStoredMessages(h.session.State.Messages, h.session.State.Settings)
 	turns := session.TurnsWithActivity(msgs, all)
+	h.session.ApplyPendingPermissionToTurns(turns, time.Now().UTC())
 	raw, err := session.MarshalTurnsJSON(turns)
 	if err != nil {
 		return C.CString("[]")
@@ -2511,6 +2550,7 @@ func taiji_question_reply(handle C.uint64_t, requestID *C.char, answersJSON *C.c
 	if err := rt.Questions.Reply(question.ReplyInput{RequestID: id, Answers: answers}); err != nil {
 		return 0
 	}
+	h.clearPendingPermission(id)
 	return 1
 }
 
@@ -2533,7 +2573,136 @@ func taiji_question_reject(handle C.uint64_t, requestID *C.char) C.int {
 	if err := rt.Questions.Reject(id); err != nil {
 		return 0
 	}
+	h.clearPendingPermission(id)
 	return 1
+}
+
+func (h *runtimeHandle) clearPendingPermission(requestID string) {
+	if h == nil || h.session == nil {
+		return
+	}
+	h.mu.Lock()
+	p := h.session.State.PendingPermission
+	if p != nil && (requestID == "" || p.RequestID == requestID) {
+		h.session.State.PendingPermission = nil
+		_ = h.session.Save()
+	}
+	h.mu.Unlock()
+}
+
+//export taiji_session_pending_permission
+func taiji_session_pending_permission(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString("")
+	}
+	h.mu.Lock()
+	p := h.session.State.PendingPermission
+	if p != nil && session.IsPendingPermissionExpired(p, time.Now().UTC()) {
+		h.session.State.PendingPermission = nil
+		_ = h.session.Save()
+		p = nil
+	}
+	var raw []byte
+	if p != nil {
+		raw, _ = json.Marshal(p)
+	}
+	h.mu.Unlock()
+	return C.CString(string(raw))
+}
+
+//export taiji_session_resolve_pending_permission
+func taiji_session_resolve_pending_permission(handle C.uint64_t, requestID *C.char, answer *C.char) C.int {
+	return taiji_session_resolve_pending_permission_with_goal(handle, requestID, answer, nil)
+}
+
+//export taiji_session_resolve_pending_permission_with_goal
+func taiji_session_resolve_pending_permission_with_goal(handle C.uint64_t, requestID *C.char, answer *C.char, goalOut **C.char) C.int {
+	if goalOut != nil {
+		*goalOut = nil
+	}
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return -1
+	}
+	id := strings.TrimSpace(C.GoString(requestID))
+	choice := strings.ToLower(strings.TrimSpace(C.GoString(answer)))
+	approved := choice == "allow" || choice == "allow always" || choice == "allow_always"
+
+	h.mu.Lock()
+	p := h.session.State.PendingPermission
+	if p == nil || (id != "" && p.RequestID != id) {
+		h.mu.Unlock()
+		return 0
+	}
+	saved := *p
+	h.session.State.PendingPermission = nil
+	var poppedGoal string
+	if approved {
+		poppedGoal = h.session.PopTrailingPausedPermissionUser()
+	} else {
+		h.session.RecordDeniedPermissionTurn(saved.Action)
+	}
+	_ = h.session.Save()
+	h.mu.Unlock()
+	if approved && goalOut != nil && poppedGoal != "" {
+		*goalOut = C.CString(poppedGoal)
+	}
+
+	applyRule := func(effect string) {
+		if h.cfg == nil {
+			return
+		}
+		action := strings.TrimSpace(saved.Action)
+		resource := strings.TrimSpace(saved.Resource)
+		if resource == "" {
+			resource = "*"
+		}
+		if action == "" {
+			return
+		}
+		h.cfg.Permissions = append(h.cfg.Permissions, taijicfg.PermissionRule{
+			Action:   action,
+			Resource: resource,
+			Effect:   effect,
+		})
+		_ = taijicfg.SaveGlobalPermissions(h.cfg.Permissions)
+		if rt, err := h.getRuntime(); err == nil && rt != nil && rt.Tools != nil {
+			extra := make([]permissions.Rule, 0, len(h.cfg.Permissions))
+			for _, rule := range h.cfg.Permissions {
+				extra = append(extra, permissions.Rule{
+					Action:   rule.Action,
+					Resource: rule.Resource,
+					Effect:   permissions.Effect(rule.Effect),
+				})
+			}
+			permissions.Bind(rt.Tools, extra)
+		}
+	}
+
+	switch choice {
+	case "allow":
+		h.mu.Lock()
+		h.oneShotAllows = append(h.oneShotAllows, permissions.Rule{
+			Action:   strings.TrimSpace(saved.Action),
+			Resource: strings.TrimSpace(saved.Resource),
+			Effect:   permissions.Allow,
+		})
+		h.mu.Unlock()
+		return 1
+	case "allow always", "allow_always":
+		applyRule("allow")
+		return 1
+	case "deny always", "deny_always":
+		applyRule("deny")
+		return 0
+	default:
+		return 0
+	}
 }
 
 //export taiji_agent_transcript

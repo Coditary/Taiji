@@ -32,6 +32,20 @@ type SendMessageTool struct{}
 
 func (SendMessageTool) Name() string { return sendMessageToolName }
 
+func (SendMessageTool) PermissionResources(args map[string]any) []string {
+	if msg := strings.TrimSpace(stringArg(args, "message")); msg != "" {
+		return []string{msg}
+	}
+	return nil
+}
+
+func (SendMessageTool) PermissionTarget(args map[string]any) string {
+	if to := strings.TrimSpace(stringArg(args, "to")); to != "" {
+		return "→ " + to
+	}
+	return ""
+}
+
 func (SendMessageTool) Description() string {
 	return "Send a non-blocking message to another agent in this session (by agent id such as Researcher:1, Taiji, or 'parent'). " +
 		"The message is queued and wakes the recipient if idle. By default expect_reply=true so the recipient's final answer is automatically sent back to you; set expect_reply=false for fire-and-forget instructions or explicit replies."

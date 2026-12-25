@@ -16,6 +16,10 @@ type resourceSource interface {
 	PermissionResources(args map[string]any) []string
 }
 
+type targetSource interface {
+	PermissionTarget(args map[string]any) string
+}
+
 // Bind installs the permission gate on a tool registry.
 // Every later tool, including ones registered after this call, is checked in Run.
 func Bind(reg *tools.Registry, extra []Rule) {
@@ -36,6 +40,9 @@ func Bind(reg *tools.Registry, extra []Rule) {
 				if custom := src.PermissionResources(args); len(custom) > 0 {
 					resources = custom
 				}
+			}
+			if src, ok := t.(targetSource); ok {
+				ctx = withTarget(ctx, src.PermissionTarget(args))
 			}
 		}
 		return Check(ctx, engine, action, resources)
@@ -58,6 +65,9 @@ func WithQuestionDecider(ctx context.Context, svc *question.Service, remember fu
 			Questions: []question.Info{{
 				Header:   "Permission",
 				Question: "Allow " + action + " to use " + resource + "?",
+				Action:   action,
+				Resource: resource,
+				Target:   targetFrom(ctx),
 				Options: []question.Option{
 					{ID: "allow", Label: "Allow"},
 					{ID: "allow_always", Label: "Allow always"},

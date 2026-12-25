@@ -69,6 +69,7 @@ vertical_slots:
         active: { active_bar: "▎", full_row_bg: subtle_active_bg, bold_title: true }
         hovered: { full_row_bg: badge_bg, uniform_across_label_and_timestamp: true }
         generating: { status_glyph: braille_spinner }
+        waiting_for_permission: { status_glyph: "⚠", color: status_warn }
         just_completed: { status_glyph: "✓", pulse_ms: 2800, color: status_ok }
       interactions:
         click: select_session

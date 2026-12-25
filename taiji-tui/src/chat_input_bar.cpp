@@ -147,20 +147,40 @@ void ChatInputBar::layout(tuinator::Rect bounds) {
     if (column_ != nullptr) {
         column_->layout(col_bounds);
     }
-    if (mic_ != nullptr) {
-        QuestionComposer* question = column_ != nullptr ? active_question_in(column_.get()) : nullptr;
-        if (question != nullptr && question->is_active()) {
-            const int field_y = question->custom_field_local_y();
-            if (suppress_prompt_chrome_ || field_y < 0) {
+    QuestionComposer* question = column_ != nullptr ? active_question_in(column_.get()) : nullptr;
+    if (question != nullptr && question->is_active()) {
+        const int field_y = question->custom_field_local_y();
+        if (suppress_prompt_chrome_ || field_y < 0) {
+            if (mic_ != nullptr) {
                 mic_->layout({0, 0, 0, 0});
-            } else {
-                const tuinator::Size mic_size = mic_->preferred_size();
-                const int x = question->bounds().x + question->bounds().width - mic_size.width - 2;
-                const int y = question->bounds().y + field_y;
-                mic_->layout({std::max(question->bounds().x + 1, x), y, mic_size.width, 1});
             }
-        } else if (suppress_prompt_chrome_ || bounds_.width <= 0 || bounds_.height <= 0) {
+            if (call_button_ != nullptr) {
+                call_button_->layout({0, 0, 0, 0});
+            }
+        } else {
+            const int y = question->bounds().y + field_y;
+            int right_edge = question->bounds().x + question->bounds().width - 2;
+            if (mic_ != nullptr) {
+                const tuinator::Size mic_size = mic_->preferred_size();
+                const int mic_x = std::max(question->bounds().x + 1, right_edge - mic_size.width);
+                mic_->layout({mic_x, y, mic_size.width, 1});
+                right_edge = mic_x - 1;
+            }
+            if (call_button_ != nullptr) {
+                const tuinator::Size call_size = call_button_->preferred_size();
+                const int call_x = std::max(question->bounds().x + 1, right_edge - call_size.width);
+                call_button_->layout({call_x, y, call_size.width, 1});
+            }
+        }
+        return;
+    }
+
+    if (mic_ != nullptr) {
+        if (suppress_prompt_chrome_ || bounds_.width <= 0 || bounds_.height <= 0) {
             mic_->layout({0, 0, 0, 0});
+            if (call_button_ != nullptr) {
+                call_button_->layout({0, 0, 0, 0});
+            }
         } else {
             const tuinator::Rect inner = chat_stream_inner_abs(bounds_);
             if (inner.width > 2 && inner.height > 2) {

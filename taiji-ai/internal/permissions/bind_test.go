@@ -122,3 +122,51 @@ func TestResourcesIgnoreSideArguments(t *testing.T) {
 		t.Fatalf("got %#v", other)
 	}
 }
+
+type targetTool struct{}
+
+func (targetTool) Name() string { return "send_demo" }
+func (targetTool) Description() string { return "demo" }
+func (targetTool) Parameters() map[string]any { return map[string]any{"type": "object"} }
+func (targetTool) Run(context.Context, map[string]any) (string, error) { return "ok", nil }
+func (targetTool) PermissionAction() string { return "send_message" }
+func (targetTool) PermissionResources(args map[string]any) []string {
+	if s, ok := args["message"].(string); ok {
+		return []string{s}
+	}
+	return nil
+}
+func (targetTool) PermissionTarget(args map[string]any) string {
+	if s, ok := args["to"].(string); ok && s != "" {
+		return "→ " + s
+	}
+	return ""
+}
+
+type capturingPrompter struct {
+	req question.Request
+}
+
+func (p *capturingPrompter) Prompt(_ context.Context, req question.Request) ([]question.Answer, error) {
+	p.req = req
+	return []question.Answer{{"Allow"}}, nil
+}
+
+func TestQuestionDeciderPopulatesStructuredPermissionFields(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(targetTool{})
+	Bind(reg, nil)
+
+	prompter := &capturingPrompter{}
+	ctx := WithQuestionDecider(context.Background(), question.NewService(prompter), nil)
+	if _, err := reg.Run(ctx, "send_demo", `{"to":"Taiji:1","message":"Hallo Welt"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompter.req.Questions) != 1 {
+		t.Fatalf("expected 1 question, got %d", len(prompter.req.Questions))
+	}
+	q := prompter.req.Questions[0]
+	if q.Action != "send_message" || q.Resource != "Hallo Welt" || q.Target != "→ Taiji:1" {
+		t.Fatalf("got action=%q resource=%q target=%q", q.Action, q.Resource, q.Target)
+	}
+}

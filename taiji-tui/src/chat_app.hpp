@@ -210,6 +210,7 @@ class ChatApp {
     void focus_input();
     void show_question_prompt(const QuestionPromptUpdate& prompt);
     void hide_question_prompt();
+    void restore_pending_permission_from_backend();
     void submit_question_answers(const std::string& request_id, std::vector<std::vector<std::string>> answers);
     void reject_question_prompt(const std::string& request_id);
     void sync_workspace_layout();
@@ -550,6 +551,9 @@ class ChatApp {
     std::deque<QuestionPromptUpdate> pending_question_prompts_;
     std::unordered_map<std::string, QuestionPromptUpdate> pending_agent_questions_;
     bool question_prompt_active_ = false;
+    bool question_is_restored_ = false;
+    std::string question_restored_action_;
+    std::string pending_permission_resume_prompt_;
     std::string question_request_id_;
     std::unordered_map<std::size_t, std::string> pending_ask_user_args_;
     std::unordered_map<std::string, std::string> new_session_composer_drafts_;

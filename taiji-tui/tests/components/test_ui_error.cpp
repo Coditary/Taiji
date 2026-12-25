@@ -128,3 +128,20 @@ TAIJI_TUI_TEST(activity_log_cancel_replaces_generating_tail_with_terminal_node) 
     TAIJI_TUI_CHECK(canceled_snap.find("╰─") != std::string::npos);
     TAIJI_TUI_CHECK(canceled_snap.find("├─") != std::string::npos);
 }
+
+TAIJI_TUI_TEST(activity_log_renders_title_and_terminal_tail_without_entries) {
+    auto widget = std::make_unique<ActivityLog>(tuinator::Style{}, tuinator::Style{});
+    ActivityLog* log = widget.get();
+    log->set_wrap_width(80);
+    log->set_pipeline_title("Taiji (qwen3.8_27b)");
+    log->set_terminal_tail("⊘ Permission denied (memory_remember)", UiErrorSeverity::Info);
+
+    tuinator::testing::AppDriver driver({80, 6}, std::move(widget));
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("╭─") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Taiji (qwen3.8_27b)") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("╰─") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("⊘ Permission denied (memory_remember)") != std::string::npos);
+}

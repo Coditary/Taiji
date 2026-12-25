@@ -1,5 +1,6 @@
 #include "question_composer.hpp"
 
+#include "ui_anim.hpp"
 #include "ui_locale.hpp"
 #include "ui_theme.hpp"
 
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <ctime>
 #include <sstream>
 
 namespace {
@@ -275,6 +277,10 @@ QuestionComposer::QuestionInfo parse_question_info(const std::string& object_jso
     info.id = json_extract_string(object_json, "id");
     info.header = json_extract_string(object_json, "header");
     info.question = json_extract_string(object_json, "question");
+    info.action = json_extract_string(object_json, "action");
+    info.resource = json_extract_string(object_json, "resource");
+    info.target = json_extract_string(object_json, "target");
+    info.created_at = json_extract_string(object_json, "created_at");
     info.multiple = json_extract_bool(object_json, "multiple");
     if (object_json.find("\"custom\"") != std::string::npos) {
         info.custom = json_extract_bool(object_json, "custom");
@@ -289,6 +295,185 @@ QuestionComposer::QuestionInfo parse_question_info(const std::string& object_jso
         info.header = info.question.size() > 30 ? info.question.substr(0, 27) + "..." : info.question;
     }
     return info;
+}
+
+std::string to_lower_ascii(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char ch : text) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    return out;
+}
+
+std::string to_upper_ascii(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char ch : text) {
+        out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+    }
+    return out;
+}
+
+bool is_permission_question(const QuestionComposer::QuestionInfo& q) {
+    const std::string header = to_lower_ascii(trim_copy(q.header));
+    return header == "permission" || header.rfind("permission ", 0) == 0 ||
+           header.rfind("permission\xc2\xb7", 0) == 0 || header.rfind("permission:", 0) == 0;
+}
+
+bool parse_allow_wrapper(const std::string& text, std::string& action, std::string& resource) {
+    std::string trimmed = trim_copy(text);
+    const std::string lower = to_lower_ascii(trimmed);
+    if (lower.rfind("allow ", 0) != 0) {
+        return false;
+    }
+    std::string body = trimmed.substr(6);
+    if (!body.empty() && body.back() == '?') {
+        body.pop_back();
+    }
+    const std::string sep = " to use ";
+    const std::size_t at = body.find(sep);
+    if (at == std::string::npos) {
+        return false;
+    }
+    action = trim_copy(body.substr(0, at));
+    resource = trim_copy(body.substr(at + sep.size()));
+    return !action.empty();
+}
+
+std::string normalize_permission_action(const std::string& raw) {
+    const std::string key = to_lower_ascii(trim_copy(raw));
+    if (key.empty()) {
+        return "ACTION";
+    }
+    if (key.rfind("mcp:", 0) == 0 || key.rfind("mcp__", 0) == 0) {
+        return "MCP";
+    }
+    if (key == "send_message" || key == "agent_message" || key == "message") {
+        return "MESSAGE";
+    }
+    if (key == "read_file" || key == "read_mcp_resource" || key == "read_lints" || key == "list_dir" ||
+        key == "list_mcp_resources" || key == "file_outline" || key == "symbol_lookup" || key == "go_symbol_intel" ||
+        key == "git_inspect" || key == "read") {
+        return "READ";
+    }
+    if (key == "web_fetch" || key == "fetch") {
+        return "FETCH";
+    }
+    if (key == "grep" || key == "glob_search" || key == "workspace_find" || key == "rag_search" ||
+        key == "web_search" || key == "search_conversations" || key == "search") {
+        return "SEARCH";
+    }
+    if (key == "memory_recall") {
+        return "RECALL";
+    }
+    if (key == "memory_remember" || key == "remember_in_pack") {
+        return "REMEMBER";
+    }
+    if (key == "memory_revise") {
+        return "REVISE";
+    }
+    if (key == "update_actor_state") {
+        return "STATE";
+    }
+    if (key == "create_goal" || key == "update_goal") {
+        return "GOAL";
+    }
+    if (key == "write_file" || key == "edit_file" || key == "batch_edit" || key == "edit_notebook" ||
+        key == "manage_file" || key == "write") {
+        return "WRITE";
+    }
+    if (key == "rag_index") {
+        return "INDEX";
+    }
+    if (key == "create_chat_tool") {
+        return "TOOL";
+    }
+    if (key == "decision_remember") {
+        return "DECISION";
+    }
+    if (key == "decide") {
+        return "DECIDE";
+    }
+    if (key == "invoke_skill") {
+        return "SKILL";
+    }
+    if (key == "generate_image") {
+        return "IMAGE";
+    }
+    if (key == "shell" || key == "run_tests" || key == "bg_process" || key == "verify" || key == "exec" ||
+        key == "bash" || key == "sh") {
+        return "EXEC";
+    }
+    if (key == "delete_file" || key == "remove_file" || key == "delete" || key == "rm") {
+        return "DELETE";
+    }
+    if (key == "workspace_checkpoint") {
+        return "CHECKPOINT";
+    }
+    if (key == "switch_agent_mode") {
+        return "MODE";
+    }
+    if (key == "set_active_branch") {
+        return "BRANCH";
+    }
+    if (key == "todo_plan") {
+        return "PLAN";
+    }
+    if (key == "await") {
+        return "WAIT";
+    }
+    if (key == "delegate_task") {
+        return "DELEGATE";
+    }
+    std::string out = to_upper_ascii(key);
+    for (char& ch : out) {
+        if (ch == '_' || ch == '-') {
+            ch = ' ';
+        }
+    }
+    return out;
+}
+
+double rgb_luminance(tuinator::Rgb c) {
+    return 0.2126 * static_cast<double>(c.r) + 0.7152 * static_cast<double>(c.g) + 0.0722 * static_cast<double>(c.b);
+}
+
+tuinator::Rgb contrast_foreground(tuinator::Rgb bg) {
+    const tuinator::Rgb a = ui_main_bg();
+    const tuinator::Rgb b = ui_text();
+    const double lum_bg = rgb_luminance(bg);
+    const double diff_a = std::abs(lum_bg - rgb_luminance(a));
+    const double diff_b = std::abs(lum_bg - rgb_luminance(b));
+    const tuinator::Rgb best = diff_a >= diff_b ? a : b;
+    if (std::abs(lum_bg - rgb_luminance(best)) >= 60.0) {
+        return best;
+    }
+    return lum_bg > 140.0 ? tuinator::rgb(16, 18, 24) : tuinator::rgb(245, 246, 250);
+}
+
+std::string clip_to_cols(const std::string& text, int cols) {
+    if (cols <= 0) {
+        return {};
+    }
+    return text.substr(0, tuinator::text_byte_length_for_width(text, cols));
+}
+
+std::string ellipsize_to_cols(const std::string& text, int cols) {
+    if (cols <= 0) {
+        return {};
+    }
+    if (tuinator::text_display_width(text) <= cols) {
+        return text;
+    }
+    if (cols <= 3) {
+        return clip_to_cols(text, cols);
+    }
+    std::string head = clip_to_cols(text, cols - 3);
+    while (!head.empty() && head.back() == ' ') {
+        head.pop_back();
+    }
+    return head + "...";
 }
 
 constexpr int kMaxPromptRows = 16;
@@ -396,7 +581,8 @@ bool parse_user_prompt_event(const std::string& json, std::string& request_id,
     questions.clear();
     for (const std::string& item : json_extract_object_array(data_json, "questions")) {
         QuestionComposer::QuestionInfo info = parse_question_info(item);
-        if (!info.question.empty() && info.options.size() >= 2) {
+        const bool has_body = !info.question.empty() || !info.resource.empty();
+        if (has_body && info.options.size() >= 2) {
             questions.push_back(std::move(info));
         }
     }
@@ -450,6 +636,9 @@ void QuestionComposer::begin(std::string request_id, std::vector<QuestionInfo> q
     custom_input_.reset();
     active_ = !questions_.empty();
     rebuild_rows();
+    if (is_permission_mode()) {
+        selected_row_ = default_permission_selection();
+    }
     mark_layout_dirty();
     mark_dirty();
 }
@@ -518,6 +707,11 @@ int QuestionComposer::inner_width() const { return std::max(8, text_width() - 4)
 int QuestionComposer::card_height() const {
     if (!active_) {
         return 0;
+    }
+    if (is_permission_mode()) {
+        const int payload_cols = std::max(8, text_width() - 6);
+        const int payload_rows = std::max(1, static_cast<int>(permission_payload_lines(payload_cols).size()));
+        return std::min(kMaxPromptRows, 4 + payload_rows);
     }
     if (editing_custom_) {
         const int question_lines =
@@ -746,6 +940,9 @@ void QuestionComposer::advance_or_submit() {
         editing_custom_ = false;
         custom_input_.reset();
         rebuild_rows();
+        if (is_permission_mode()) {
+            selected_row_ = default_permission_selection();
+        }
         mark_layout_dirty();
         mark_dirty();
         return;
@@ -853,8 +1050,466 @@ void QuestionComposer::layout(tuinator::Rect bounds) {
     }
 }
 
+bool QuestionComposer::is_permission_mode() const {
+    return active_ && !editing_custom_ && is_permission_question(current_question());
+}
+
+std::string QuestionComposer::permission_action_label() const {
+    if (!active_) {
+        return "ACTION";
+    }
+    const QuestionInfo& q = current_question();
+    if (!trim_copy(q.action).empty()) {
+        return normalize_permission_action(q.action);
+    }
+    std::string parsed_action;
+    std::string parsed_resource;
+    if (parse_allow_wrapper(q.question, parsed_action, parsed_resource)) {
+        return normalize_permission_action(parsed_action);
+    }
+    return "ACTION";
+}
+
+QuestionComposer::PermissionRisk QuestionComposer::permission_risk() const {
+    const std::string action = permission_action_label();
+    if (action == "EXEC" || action == "DELETE") {
+        return PermissionRisk::High;
+    }
+    if (action == "READ" || action == "SEARCH" || action == "FETCH" || action == "RECALL" ||
+        action == "DECIDE" || action == "SKILL" || action == "PLAN" || action == "WAIT") {
+        return PermissionRisk::Low;
+    }
+    return PermissionRisk::Medium;
+}
+
+std::string format_permission_age(const std::string& iso_utc) {
+    if (iso_utc.size() < 19) {
+        return {};
+    }
+    std::tm tm{};
+    int y = 0, mo = 0, d = 0, hh = 0, mm = 0, ss = 0;
+    if (std::sscanf(iso_utc.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &hh, &mm, &ss) != 6) {
+        return {};
+    }
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = hh;
+    tm.tm_min = mm;
+    tm.tm_sec = ss;
+    const std::time_t created = timegm(&tm);
+    if (created <= 0) {
+        return {};
+    }
+    const std::time_t now = std::time(nullptr);
+    const long long diff = static_cast<long long>(now - created);
+    if (diff < 180) {
+        return {};
+    }
+    if (diff < 3600) {
+        return "pending · " + std::to_string(diff / 60) + "m ago";
+    }
+    if (diff < 86400) {
+        return "pending · " + std::to_string(diff / 3600) + "h ago";
+    }
+    return "pending · " + std::to_string(diff / 86400) + "d ago";
+}
+
+std::string QuestionComposer::permission_target_text() const {
+    if (!active_) {
+        return {};
+    }
+    const QuestionInfo& q = current_question();
+    std::string raw_action = to_lower_ascii(trim_copy(q.action));
+    if (raw_action.empty()) {
+        std::string parsed_action;
+        std::string parsed_resource;
+        if (parse_allow_wrapper(q.question, parsed_action, parsed_resource)) {
+            raw_action = to_lower_ascii(parsed_action);
+        }
+    }
+    const std::string target = trim_copy(q.target);
+    std::string label;
+    if (raw_action == "remember_in_pack") {
+        std::string pack = target;
+        const std::size_t slash = pack.find('/');
+        if (slash != std::string::npos) {
+            pack = pack.substr(0, slash);
+        }
+        label = pack.empty() ? "remember_in_pack" : ("pack: " + pack);
+    } else if (raw_action == "memory_remember" || raw_action == "memory_revise" || raw_action == "memory_recall") {
+        label = target.empty() ? raw_action : (raw_action + " · " + target);
+    } else {
+        label = target;
+    }
+
+    const std::string age = format_permission_age(q.created_at);
+    if (!age.empty()) {
+        return label.empty() ? age : (age + " · " + label);
+    }
+    return label;
+}
+
+std::vector<std::string> QuestionComposer::permission_payload_lines(int max_cols) const {
+    if (!active_) {
+        return {};
+    }
+    const QuestionInfo& q = current_question();
+    std::string payload = trim_copy(q.resource);
+    if (payload.empty()) {
+        std::string parsed_action;
+        std::string parsed_resource;
+        if (parse_allow_wrapper(q.question, parsed_action, parsed_resource) && !parsed_resource.empty()) {
+            payload = parsed_resource;
+        } else {
+            payload = trim_copy(q.question);
+        }
+    }
+
+    const std::string action = permission_action_label();
+    if (!payload.empty()) {
+        if ((action == "MESSAGE" || action == "REMEMBER") && payload.front() != '"' && payload.front() != '\'') {
+            payload = "\"" + payload + "\"";
+        } else if (action == "EXEC" && payload.rfind("$ ", 0) != 0) {
+            payload = "$ " + payload;
+        }
+    }
+
+    const int wrap_cols = std::max(8, max_cols);
+    std::vector<std::string> wrapped = wrap_question(payload, wrap_cols);
+    if (wrapped.empty()) {
+        wrapped.emplace_back();
+    }
+    constexpr std::size_t kMaxPayloadLines = 3;
+    if (wrapped.size() > kMaxPayloadLines) {
+        std::string last = wrapped[kMaxPayloadLines - 1];
+        wrapped.resize(kMaxPayloadLines);
+        if (tuinator::text_display_width(last) + 3 <= wrap_cols) {
+            while (!last.empty() && last.back() == ' ') {
+                last.pop_back();
+            }
+            last += "...";
+        } else {
+            last = ellipsize_to_cols(last, wrap_cols);
+        }
+        wrapped[kMaxPayloadLines - 1] = std::move(last);
+    }
+    return wrapped;
+}
+
+std::vector<QuestionComposer::PermissionButton> QuestionComposer::permission_buttons(int width) const {
+    std::vector<PermissionButton> buttons;
+    if (!active_) {
+        return buttons;
+    }
+    const QuestionInfo& q = current_question();
+    buttons.reserve(q.options.size());
+
+    int x = width >= 72 ? 2 : 1;
+    const int gap = width >= 72 ? 2 : (width >= 60 ? 1 : 0);
+    for (int i = 0; i < static_cast<int>(q.options.size()); ++i) {
+        const std::string raw_label = trim_copy(q.options[static_cast<std::size_t>(i)].label);
+        const std::string lower = to_lower_ascii(raw_label);
+        PermissionButton btn;
+        btn.option_index = i;
+        if (lower == "allow") {
+            btn.hotkey = 'y';
+            btn.label = " [y] Allow ";
+            btn.tone = PermissionButtonTone::Allow;
+        } else if (lower == "allow always" || lower == "allow_always" || lower == "always") {
+            btn.hotkey = 'a';
+            btn.label = " [a] Always ";
+            btn.tone = PermissionButtonTone::Always;
+        } else if (lower == "deny") {
+            btn.hotkey = 'n';
+            btn.label = " [n] Deny ";
+            btn.tone = PermissionButtonTone::Deny;
+        } else if (lower == "deny always" || lower == "deny_always" || lower == "never") {
+            btn.hotkey = 'd';
+            btn.label = " [d] Never ";
+            btn.tone = PermissionButtonTone::Deny;
+        } else {
+            btn.label = " " + raw_label + " ";
+            btn.tone = PermissionButtonTone::Allow;
+        }
+        btn.x = x;
+        btn.width = std::max(1, tuinator::text_display_width(btn.label));
+        x += btn.width + gap;
+        buttons.push_back(std::move(btn));
+    }
+    return buttons;
+}
+
+int QuestionComposer::default_permission_selection() const {
+    if (!active_) {
+        return 0;
+    }
+    const bool want_deny = permission_risk() == PermissionRisk::High;
+    const QuestionInfo& q = current_question();
+    for (int i = 0; i < static_cast<int>(q.options.size()); ++i) {
+        const std::string lower = to_lower_ascii(trim_copy(q.options[static_cast<std::size_t>(i)].label));
+        if (want_deny && lower == "deny") {
+            return i;
+        }
+        if (!want_deny && lower == "allow") {
+            return i;
+        }
+    }
+    return 0;
+}
+
+int QuestionComposer::permission_button_at(int local_x, int local_y) const {
+    if (!is_permission_mode()) {
+        return -1;
+    }
+    const int origin = content_origin();
+    const int payload_cols = std::max(8, text_width() - 6);
+    const int payload_rows = std::max(1, static_cast<int>(permission_payload_lines(payload_cols).size()));
+    const int bar_y = origin + 2 + payload_rows;
+    if (local_y != bar_y) {
+        return -1;
+    }
+    for (const PermissionButton& btn : permission_buttons(text_width())) {
+        if (local_x >= btn.x && local_x < btn.x + btn.width) {
+            return btn.option_index;
+        }
+    }
+    return -1;
+}
+
+int QuestionComposer::permission_option_for_hotkey(char ch) const {
+    const char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (const PermissionButton& btn : permission_buttons(text_width())) {
+        if (btn.hotkey != '\0' && btn.hotkey == lower) {
+            return btn.option_index;
+        }
+    }
+    return -1;
+}
+
+void QuestionComposer::paint_permission(tuinator::PaintContext& ctx) const {
+    const tuinator::Rect rect = bounds();
+    if (rect.width < 12 || rect.height < 5) {
+        return;
+    }
+
+    tuinator::Style backdrop;
+    backdrop.background_rgb = ui_main_bg();
+    backdrop.foreground_rgb = ui_text();
+
+    tuinator::Style card = backdrop;
+    card.background_rgb = ui_main_bg();
+    card.foreground_rgb = ui_text();
+
+    tuinator::Rgb tone = ui_status_warn();
+    const PermissionRisk risk = permission_risk();
+    if (risk == PermissionRisk::Low) {
+        tone = ui_lerp_rgb(ui_quick_action_code(), ui_secondary_text(), 0.35);
+    } else if (risk == PermissionRisk::High) {
+        tone = ui_danger();
+    }
+
+    tuinator::Style border = card;
+    border.foreground_rgb = ui_status_warn();
+
+    tuinator::Style title_style = border;
+    title_style.foreground_rgb = tone;
+    title_style.bold = true;
+
+    tuinator::Style target_style = card;
+    target_style.foreground_rgb = ui_secondary_text();
+
+    tuinator::Style payload_style = card;
+    payload_style.foreground_rgb = ui_text();
+
+    tuinator::Style esc_hint = card;
+    esc_hint.foreground_rgb = ui_secondary_text();
+    esc_hint.dim = true;
+
+    tuinator::Canvas& canvas = ctx.canvas;
+    canvas.fill_rect({0, 0, rect.width, rect.height}, ' ', backdrop);
+
+    const int payload_cols = std::max(8, rect.width - 6);
+    const std::vector<std::string> payload_lines = permission_payload_lines(payload_cols);
+    const int payload_rows = std::max(1, static_cast<int>(payload_lines.size()));
+    const int box_h = std::min(rect.height, 4 + payload_rows);
+    const int origin = std::max(0, rect.height - box_h);
+
+    const tuinator::BorderGlyphs glyphs = tuinator::border_glyphs_for(tuinator::BorderStyle::Rounded);
+    canvas.fill_rect({0, origin, rect.width, box_h}, ' ', card);
+    canvas.draw_box({0, origin, rect.width, box_h}, border, glyphs);
+
+    // Top border: ╭─ PERMISSION · <ACTION> ──────── <target> ─╮
+    const std::string action_badge = "PERMISSION · " + permission_action_label();
+    const std::string target_text = permission_target_text();
+    const int rule_w = std::max(1, tuinator::text_display_width(glyphs.horizontal));
+
+    int left_x = 1;
+    const std::string left_lead = glyphs.horizontal + " ";
+    canvas.draw_text({left_x, origin}, left_lead, border);
+    left_x += tuinator::text_display_width(left_lead);
+
+    const int max_title_cols = std::max(0, rect.width - left_x - 3);
+    const std::string badge_fit = ellipsize_to_cols(action_badge, max_title_cols);
+    canvas.draw_text({left_x, origin}, badge_fit, title_style);
+    left_x += painted_columns(badge_fit);
+    if (left_x < rect.width - 1) {
+        canvas.draw_text({left_x, origin}, " ", border);
+        left_x += 1;
+    }
+
+    int right_start = rect.width - 1;
+    if (!target_text.empty()) {
+        const std::string target_lead = " ";
+        const std::string target_trail = " " + glyphs.horizontal;
+        const int target_avail = rect.width - 1 - left_x - tuinator::text_display_width(target_lead) -
+                                 tuinator::text_display_width(target_trail) - 2;
+        if (target_avail >= 4) {
+            const std::string target_fit = ellipsize_to_cols(target_text, target_avail);
+            const int total_right = tuinator::text_display_width(target_lead) + painted_columns(target_fit) +
+                                    tuinator::text_display_width(target_trail);
+            right_start = rect.width - 1 - total_right;
+            int rx = right_start;
+            canvas.draw_text({rx, origin}, target_lead, border);
+            rx += tuinator::text_display_width(target_lead);
+            canvas.draw_text({rx, origin}, target_fit, target_style);
+            rx += painted_columns(target_fit);
+            canvas.draw_text({rx, origin}, target_trail, border);
+        }
+    }
+    for (int x = left_x; x + rule_w <= right_start; x += rule_w) {
+        canvas.draw_text({x, origin}, glyphs.horizontal, border);
+    }
+
+    // Upper section: payload lines (truncated to 3 lines with ellipsis)
+    const int avail_payload_rows = std::max(1, box_h - 4);
+    for (int i = 0; i < avail_payload_rows && i < static_cast<int>(payload_lines.size()); ++i) {
+        canvas.draw_text({2, origin + 1 + i}, clip_to_cols(payload_lines[static_cast<std::size_t>(i)], rect.width - 4),
+                         payload_style);
+    }
+
+    // Divider row: ├──────────────┤
+    const int divider_y = origin + 1 + avail_payload_rows;
+    canvas.draw_text({0, divider_y}, "├", border);
+    for (int x = 1; x + rule_w <= rect.width - 1; x += rule_w) {
+        canvas.draw_text({x, divider_y}, glyphs.horizontal, border);
+    }
+    canvas.draw_text({rect.width - 1, divider_y}, "┤", border);
+
+    // Lower section: horizontal action bar with filled pill highlight (no arrow shift)
+    const int bar_y = divider_y + 1;
+    const std::vector<PermissionButton> buttons = permission_buttons(rect.width);
+    int last_btn_end = 2;
+    for (const PermissionButton& btn : buttons) {
+        const bool selected = btn.option_index == selected_row_;
+        if (btn.x >= rect.width - 1) {
+            break;
+        }
+        const int draw_w = std::min(btn.width, rect.width - 1 - btn.x);
+        const std::string text = clip_to_cols(btn.label, draw_w);
+        if (selected) {
+            tuinator::Rgb fill = ui_status_ok();
+            if (btn.tone == PermissionButtonTone::Always) {
+                fill = ui_status_warn();
+            } else if (btn.tone == PermissionButtonTone::Deny) {
+                fill = ui_danger();
+            }
+            tuinator::Style pill;
+            pill.background_rgb = fill;
+            pill.foreground_rgb = contrast_foreground(fill);
+            pill.bold = true;
+            canvas.draw_text({btn.x, bar_y}, text, pill);
+        } else {
+            tuinator::Style plain = card;
+            plain.foreground_rgb = ui_text();
+            canvas.draw_text({btn.x, bar_y}, text, plain);
+        }
+        last_btn_end = std::max(last_btn_end, btn.x + draw_w);
+    }
+
+    const std::string skip_text = "Esc: skip";
+    const int skip_w = tuinator::text_display_width(skip_text);
+    const int skip_margin = rect.width >= 72 ? 2 : 1;
+    const int skip_x = rect.width - skip_margin - skip_w;
+    if (skip_x >= last_btn_end + 1) {
+        canvas.draw_text({skip_x, bar_y}, skip_text, esc_hint);
+    }
+}
+
+bool QuestionComposer::handle_permission_event(const tuinator::Event& event) {
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        if (!bounds_.contains(mouse->position)) {
+            return false;
+        }
+        if (mouse->action != tuinator::MouseAction::Move && mouse->action != tuinator::MouseAction::Press &&
+            mouse->action != tuinator::MouseAction::Click && mouse->action != tuinator::MouseAction::Release) {
+            return false;
+        }
+        const int idx = permission_button_at(mouse->position.x - bounds_.x, mouse->position.y - bounds_.y);
+        const bool choose = mouse->action == tuinator::MouseAction::Click || mouse->action == tuinator::MouseAction::Release;
+        if (idx >= 0) {
+            set_selected_row(idx);
+            if (choose) {
+                pick_single(idx, false);
+            }
+        }
+        return true;
+    }
+
+    const auto* key = std::get_if<tuinator::KeyPress>(&event);
+    if (!key) {
+        return true;
+    }
+
+    if (key->key == tuinator::Key::Escape) {
+        if (!on_reject_ || request_id_.empty()) {
+            clear();
+            return true;
+        }
+        const std::string request_id = request_id_;
+        clear();
+        on_reject_(request_id);
+        return true;
+    }
+
+    const int count = option_count();
+    if (key->key == tuinator::Key::Left || key->key == tuinator::Key::Up ||
+        (key->key == tuinator::Key::Tab && key->shift)) {
+        if (count > 0) {
+            set_selected_row((selected_row_ - 1 + count) % count);
+        }
+        return true;
+    }
+    if (key->key == tuinator::Key::Right || key->key == tuinator::Key::Down || key->key == tuinator::Key::Tab) {
+        if (count > 0) {
+            set_selected_row((selected_row_ + 1) % count);
+        }
+        return true;
+    }
+
+    if (key->key == tuinator::Key::Enter) {
+        pick_single(selected_row_, false);
+        return true;
+    }
+
+    if (!key->ctrl && !key->alt && key->character >= 32 && key->character < 127) {
+        const int hotkey_idx = permission_option_for_hotkey(static_cast<char>(key->character));
+        if (hotkey_idx >= 0) {
+            pick_single(hotkey_idx, false);
+            return true;
+        }
+    }
+
+    return true;
+}
+
 void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
     if (!active_) {
+        return;
+    }
+
+    if (is_permission_mode()) {
+        paint_permission(ctx);
         return;
     }
 
@@ -872,7 +1527,7 @@ void QuestionComposer::paint(tuinator::PaintContext& ctx) const {
     card.foreground_rgb = ui_text();
 
     tuinator::Style border = card;
-    border.foreground_rgb = ui_border_chrome();
+    border.foreground_rgb = ui_status_warn();
 
     tuinator::Style title_style = border;
     title_style.foreground_rgb = ui_text();
@@ -1049,6 +1704,10 @@ bool QuestionComposer::handle_event(const tuinator::Event& event) {
             return true;
         }
         return handled;
+    }
+
+    if (is_permission_mode()) {
+        return handle_permission_event(event);
     }
 
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {

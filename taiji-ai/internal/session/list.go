@@ -20,8 +20,9 @@ type Summary struct {
 	Provider  string
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	Requests  int
-	Messages  int
+	Requests             int
+	Messages             int
+	WaitingForPermission bool
 }
 
 // ListAll returns session summaries under root, newest first.
@@ -72,14 +73,16 @@ func loadSummary(dir string) (Summary, error) {
 	if updated.IsZero() {
 		updated = state.CreatedAt
 	}
+	waiting := state.PendingPermission != nil && !IsPendingPermissionExpired(state.PendingPermission, time.Now().UTC())
 	return Summary{
-		ID:        state.ID,
-		Name:      strings.TrimSpace(state.Name),
-		Goal:      state.Goal,
-		Provider:  state.Provider,
-		CreatedAt: state.CreatedAt,
-		UpdatedAt: updated,
-		Requests:  state.Stats.Requests,
-		Messages:  VisibleTurnCount(state.Messages),
+		ID:                   state.ID,
+		Name:                 strings.TrimSpace(state.Name),
+		Goal:                 state.Goal,
+		Provider:             state.Provider,
+		CreatedAt:            state.CreatedAt,
+		UpdatedAt:            updated,
+		Requests:             state.Stats.Requests,
+		Messages:             VisibleTurnCount(state.Messages),
+		WaitingForPermission: waiting,
 	}, nil
 }

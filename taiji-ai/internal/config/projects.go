@@ -49,11 +49,12 @@ type ProjectEntry struct {
 
 // SessionEntry is a lightweight session row for the sidebar.
 type SessionEntry struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
-	Messages  int       `json:"messages"`
+	ID                   string    `json:"id"`
+	Name                 string    `json:"name"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+	Messages             int       `json:"messages"`
+	WaitingForPermission bool      `json:"waiting_for_permission,omitempty"`
 }
 
 // ProjectSessions groups sessions under one project root.

@@ -176,6 +176,53 @@ question_composer:
   # Replaces message_composer inside chat.input-bar while ask_user / permission is pending
   framed: true
   max_rows: 16
+  chrome_visibility:
+    call_and_mic_buttons: "hidden during permission_ask and question option selection; shown only when editing a custom answer text input"
+  permission_ask:
+    # Structured two-section rounded box used when header == "Permission"
+    border_style: rounded
+    border_color: status_warn_theme_token
+    background: transparent_main_bg
+    divider: true
+    header:
+      left: "PERMISSION · <ACTION>"
+      normalized_actions: [MESSAGE, READ, SEARCH, FETCH, RECALL, REMEMBER, REVISE, STATE, GOAL, WRITE, INDEX, TOOL, DECISION, DECIDE, SKILL, IMAGE, EXEC, DELETE, CHECKPOINT, MODE, BRANCH, PLAN, WAIT, DELEGATE, MCP]
+      right_optional: "exact tool/destination context (e.g. 'memory_remember · insight', 'pack: sauerteig', '→ Taiji:1', '/workspace', or 'pending · 2h ago')"
+    payload:
+      raw_only: true
+      no_allow_wrapper_sentence: true
+      no_metadata_prefix_in_body: true
+      max_lines: 3
+      truncation: ellipsis
+      tool_specific_content: "upper area holds only the actual content/payload; category tags move to the header right side"
+    persistence:
+      survives_restart: true
+      staleness_indicator: "pending · <age> ago when restored permission is older than 3 minutes"
+      high_risk_expiry: "EXEC and DELETE expire after 24 hours; low/medium risk persist indefinitely"
+    action_bar:
+      layout: horizontal
+      options:
+        - { key: "y", label: "[y] Allow", fill_tone: success }
+        - { key: "a", label: "[a] Always", fill_tone: warning }
+        - { key: "n", label: "[n] Deny", fill_tone: danger }
+        - { key: "d", label: "[d] Never", fill_tone: danger }
+      right_hint: "Esc: skip"
+      active_style: filled_pill_no_shift
+    risk_coding:
+      low: { actions: [READ, SEARCH, FETCH, RECALL, DECIDE, SKILL, PLAN, WAIT], tone: muted_blue_or_neutral, default_selection: Allow }
+      medium: { actions: [MESSAGE, WRITE, REMEMBER, REVISE, PACK, STATE, GOAL, INDEX, TOOL, DECISION, IMAGE, CHECKPOINT, MODE, BRANCH, DELEGATE, MCP], tone: warning_amber, default_selection: Allow }
+      high: { actions: [EXEC, DELETE], tone: danger_red, default_selection: Deny }
+    keys:
+      y: allow_immediately
+      a: allow_always_immediately
+      n: deny_immediately
+      d: deny_always_immediately
+      ArrowLeft: previous_option
+      ArrowRight: next_option
+      Tab: next_option
+      Shift+Tab: previous_option
+      Enter: confirm_selected_option
+      Escape: skip_and_reject
   header:
     title: "<request.header || 'Question'>"
     suffix_custom_edit: " - Custom answer"

@@ -18,6 +18,10 @@ class QuestionComposer : public tuinator::Widget {
         std::string id;
         std::string header;
         std::string question;
+        std::string action;
+        std::string resource;
+        std::string target;
+        std::string created_at;
         std::vector<Option> options;
         bool multiple = false;
         bool custom = true;
@@ -57,6 +61,30 @@ class QuestionComposer : public tuinator::Widget {
         int option_row = -1;
         std::string text;
     };
+
+    enum class PermissionRisk { Low, Medium, High };
+    enum class PermissionButtonTone { Allow, Always, Deny };
+
+    struct PermissionButton {
+        int option_index = -1;
+        char hotkey = '\0';
+        std::string label;
+        int x = 0;
+        int width = 0;
+        PermissionButtonTone tone = PermissionButtonTone::Allow;
+    };
+
+    bool is_permission_mode() const;
+    std::string permission_action_label() const;
+    PermissionRisk permission_risk() const;
+    std::string permission_target_text() const;
+    std::vector<std::string> permission_payload_lines(int max_cols) const;
+    std::vector<PermissionButton> permission_buttons(int width) const;
+    int default_permission_selection() const;
+    int permission_button_at(int local_x, int local_y) const;
+    int permission_option_for_hotkey(char ch) const;
+    void paint_permission(tuinator::PaintContext& ctx) const;
+    bool handle_permission_event(const tuinator::Event& event);
 
     int option_count() const;
     int custom_index() const;

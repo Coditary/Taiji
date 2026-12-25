@@ -108,7 +108,28 @@ func globMatch(pattern, value string) bool {
 
 type deciderKey struct{}
 
+type targetKey struct{}
+
 type deciderFunc func(ctx context.Context, action, resource string) (bool, error)
+
+func withTarget(ctx context.Context, target string) context.Context {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, targetKey{}, target)
+}
+
+func targetFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	target, _ := ctx.Value(targetKey{}).(string)
+	return target
+}
 
 // WithDecider attaches a prompt callback. true means the user allowed the call.
 func WithDecider(ctx context.Context, decide func(ctx context.Context, action, resource string) (bool, error)) context.Context {
@@ -152,7 +173,11 @@ func Check(ctx context.Context, e Engine, action string, resources []string) err
 
 // primaryArgKeys are the argument names treated as the permission resource.
 // Other strings, such as a working directory, stay out of the match.
-var primaryArgKeys = []string{"command", "path", "file", "file_path", "url", "query", "pattern", "glob"}
+var primaryArgKeys = []string{
+	"command", "path", "file", "file_path", "target_notebook", "url", "query", "pattern", "glob",
+	"recall_text", "content", "text", "message", "prompt", "objective", "state", "revision_note",
+	"symbol", "job_id", "pkg",
+}
 
 // Resources collects the permission resources for a tool call.
 // Known argument names win. Otherwise every top-level string is used.

@@ -2690,7 +2690,8 @@ bool ActivityLog::should_show_pipeline_title() const {
     if (!ui_activity_show_pipeline_title()) {
         return false;
     }
-    return !pipeline_title_.empty() && !entries_.empty() && has_visible_layout_rows();
+    return !pipeline_title_.empty() &&
+           ((!entries_.empty() && has_visible_layout_rows()) || !terminal_tail_text_.empty());
 }
 
 bool ActivityLog::should_show_generating_tail() const {
@@ -2704,7 +2705,7 @@ bool ActivityLog::should_show_terminal_tail() const {
     if (terminal_tail_text_.empty() || trace_mode_ == ActivityTraceMode::Ignore) {
         return false;
     }
-    return has_visible_layout_rows();
+    return has_visible_layout_rows() || !pipeline_title_.empty();
 }
 
 int ActivityLog::total_lines() const {
@@ -2732,6 +2733,9 @@ tuinator::Size ActivityLog::preferred_size() const {
     int max_line_width = 0;
     if (!pipeline_title_.empty()) {
         max_line_width = std::max(max_line_width, tuinator::text_display_width(pipeline_title_) + kTreeTextCol + 2);
+    }
+    if (!terminal_tail_text_.empty()) {
+        max_line_width = std::max(max_line_width, tuinator::text_display_width(terminal_tail_text_) + 4);
     }
     for (const LayoutRow& row : build_layout()) {
         if (row.kind == LayoutRowKind::MundaneCluster) {

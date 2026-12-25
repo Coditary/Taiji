@@ -317,6 +317,20 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		ctx = question.AttachRun(ctx, question.RunConfig{
 			SessionID: sessionID,
 			OnAsk: func(r question.Request) {
+				if req.Session != nil && len(r.Questions) > 0 &&
+					strings.EqualFold(strings.TrimSpace(r.Questions[0].Header), "Permission") {
+					q := r.Questions[0]
+					req.Session.State.PendingPermission = &session.PendingPermission{
+						RequestID: r.ID,
+						ToolName:  q.Action,
+						Action:    q.Action,
+						Resource:  q.Resource,
+						Target:    q.Target,
+						Question:  q.Question,
+						CreatedAt: time.Now().UTC(),
+					}
+					_ = req.Session.Save()
+				}
 				emit(events.Event{
 					Type:      events.TypeUserPrompt,
 					SessionID: sessionID,

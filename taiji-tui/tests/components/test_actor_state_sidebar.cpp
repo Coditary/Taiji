@@ -748,9 +748,10 @@ TAIJI_TUI_TEST(subagent_permission_prompt_shows_asking_and_opens_when_selected) 
     screen = memory.snapshot();
     TAIJI_TUI_CHECK(chat.agent_transcript_open());
     TAIJI_TUI_CHECK(screen.find("create report.txt") != std::string::npos);
-    TAIJI_TUI_CHECK(screen.find("Allow write_file to use report.txt?") != std::string::npos);
-    TAIJI_TUI_CHECK(screen.find("Allow") != std::string::npos);
-    TAIJI_TUI_CHECK(screen.find("Deny") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("PERMISSION · WRITE") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Allow write_file to use report.txt?") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("[y] Allow") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("[n] Deny") != std::string::npos);
 }
 
 /// Spawning a subagent renders a clickable row inside the parent chat stream; clicking it

@@ -665,3 +665,133 @@ TAIJI_TUI_TEST(session_sidebar_rows_follow_live_theme_changes) {
 
     restore_sidebar_test_theme();
 }
+
+TAIJI_TUI_TEST(session_sidebar_shows_amber_warning_badge_for_waiting_permission) {
+    SessionSidebar sidebar(
+        tuinator::Theme{},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, const std::string&, tuinator::Point) {});
+    sidebar.apply_list_json(R"({
+        "current_project": "__user_chats__",
+        "current_session": "s-ok",
+        "chats": [
+            {"id": "s-wait", "name": "WaitingChat", "waiting_for_permission": true, "created_at": "2026-12-25T20:00:00Z"},
+            {"id": "s-ok", "name": "NormalChat", "created_at": "2026-12-25T20:01:00Z"}
+        ],
+        "folders": [
+            {"root": "/tmp/leodoras", "name": "Leodoras", "sessions": []}
+        ],
+        "projects": []
+    })");
+
+    constexpr int kW = 28;
+    constexpr int kH = 16;
+    tuinator::MemoryTerminalBackend backend({kW, kH});
+    paint_sidebar_into(sidebar, backend, kW, kH);
+
+    const int wait_y = find_cell_row(backend, "WaitingChat");
+    const int ok_y = find_cell_row(backend, "NormalChat");
+    const int folder_y = find_cell_row(backend, "Leodoras");
+    TAIJI_TUI_CHECK(wait_y >= 0 && ok_y >= 0 && folder_y >= 0);
+    if (wait_y >= 0 && ok_y >= 0 && folder_y >= 0) {
+        const auto& wait_row = backend.cells()[static_cast<std::size_t>(wait_y)];
+        const auto& ok_row = backend.cells()[static_cast<std::size_t>(ok_y)];
+        const auto& folder_row = backend.cells()[static_cast<std::size_t>(folder_y)];
+        int warn_col = -1;
+        int wait_title_col = -1;
+        int ok_title_col = -1;
+        int folder_icon_col = -1;
+        for (int x = 0; x < kW; ++x) {
+            if (wait_row[static_cast<std::size_t>(x)].glyph == "⚠") {
+                warn_col = x;
+                TAIJI_TUI_CHECK(wait_row[static_cast<std::size_t>(x)].style.foreground_rgb.has_value());
+                TAIJI_TUI_CHECK(*wait_row[static_cast<std::size_t>(x)].style.foreground_rgb == ui_status_warn());
+            }
+            if (wait_title_col < 0 && wait_row[static_cast<std::size_t>(x)].glyph == "W") {
+                wait_title_col = x;
+            }
+            if (ok_title_col < 0 && ok_row[static_cast<std::size_t>(x)].glyph == "N") {
+                ok_title_col = x;
+            }
+            if (folder_icon_col < 0 && folder_row[static_cast<std::size_t>(x)].glyph == kNfFolderOpen) {
+                folder_icon_col = x;
+            }
+        }
+        TAIJI_TUI_CHECK(warn_col >= 0);
+        TAIJI_TUI_CHECK(folder_icon_col >= 0);
+        TAIJI_TUI_CHECK(warn_col == folder_icon_col);
+        TAIJI_TUI_CHECK(wait_title_col >= 0 && wait_title_col == ok_title_col);
+        bool ok_has_warn = false;
+        for (const auto& cell : ok_row) {
+            if (cell.glyph == "⚠") {
+                ok_has_warn = true;
+            }
+        }
+        TAIJI_TUI_CHECK(!ok_has_warn);
+    }
+}
+
+TAIJI_TUI_TEST(session_sidebar_waiting_permission_overrides_generating_spinner) {
+    SessionSidebar sidebar(
+        tuinator::Theme{},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, const std::string&, tuinator::Point) {});
+    sidebar.apply_list_json(R"({
+        "current_project": "__user_chats__",
+        "current_session": "s-live",
+        "chats": [
+            {"id": "s-live", "name": "LiveAskChat", "created_at": "2026-12-25T20:00:00Z"}
+        ],
+        "folders": [
+            {"root": "/tmp/leodoras", "name": "Leodoras", "sessions": []}
+        ],
+        "projects": []
+    })");
+
+    sidebar.set_session_generating("s-live", true);
+    sidebar.set_session_waiting_permission("s-live", true);
+
+    constexpr int kW = 28;
+    constexpr int kH = 16;
+    tuinator::MemoryTerminalBackend backend({kW, kH});
+    paint_sidebar_into(sidebar, backend, kW, kH);
+
+    const int row_y = find_cell_row(backend, "LiveAskChat");
+    const int folder_y = find_cell_row(backend, "Leodoras");
+    TAIJI_TUI_CHECK(row_y >= 0 && folder_y >= 0);
+    if (row_y >= 0 && folder_y >= 0) {
+        const auto& row = backend.cells()[static_cast<std::size_t>(row_y)];
+        const auto& folder_row = backend.cells()[static_cast<std::size_t>(folder_y)];
+        int folder_col = -1;
+        int warn_col = -1;
+        for (int x = 0; x < kW; ++x) {
+            if (folder_row[static_cast<std::size_t>(x)].glyph == kNfFolderOpen) {
+                folder_col = x;
+            }
+            if (row[static_cast<std::size_t>(x)].glyph == "⚠") {
+                warn_col = x;
+                TAIJI_TUI_CHECK(row[static_cast<std::size_t>(x)].style.foreground_rgb.has_value());
+                TAIJI_TUI_CHECK(*row[static_cast<std::size_t>(x)].style.foreground_rgb == ui_status_warn());
+            }
+        }
+        TAIJI_TUI_CHECK(warn_col >= 0 && warn_col == folder_col);
+    }
+
+    // Once answered while still generating, spinner should take over again (no ⚠).
+    sidebar.set_session_waiting_permission("s-live", false);
+    tuinator::MemoryTerminalBackend backend2({kW, kH});
+    paint_sidebar_into(sidebar, backend2, kW, kH);
+    const int row_y2 = find_cell_row(backend2, "LiveAskChat");
+    TAIJI_TUI_CHECK(row_y2 >= 0);
+    if (row_y2 >= 0) {
+        bool still_warn = false;
+        for (const auto& cell : backend2.cells()[static_cast<std::size_t>(row_y2)]) {
+            if (cell.glyph == "⚠") {
+                still_warn = true;
+            }
+        }
+        TAIJI_TUI_CHECK(!still_warn);
+    }
+}

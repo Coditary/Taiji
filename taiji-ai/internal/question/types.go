@@ -12,6 +12,9 @@ type Info struct {
 	ID       string   `json:"id,omitempty"`
 	Header   string   `json:"header,omitempty"`
 	Question string   `json:"question"`
+	Action   string   `json:"action,omitempty"`
+	Resource string   `json:"resource,omitempty"`
+	Target   string   `json:"target,omitempty"`
 	Options  []Option `json:"options"`
 	Multiple bool     `json:"multiple,omitempty"`
 	Custom   *bool    `json:"custom,omitempty"`

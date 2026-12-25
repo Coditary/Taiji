@@ -286,6 +286,8 @@ void SessionSidebar::parse_project_groups(const std::string& json, const std::st
             item.created_at = json_extract_string(session_json, "created_at");
             item.updated_at = json_extract_string(session_json, "updated_at");
             item.active = !current_session.empty() && item.session_id == current_session;
+            item.waiting_for_permission = session_json.find("\"waiting_for_permission\":true") != std::string::npos ||
+                                          session_json.find("\"waiting_for_permission\": true") != std::string::npos;
             if (item.name.empty()) {
                 const std::string fallback = ui_shell("sidebar.new_session");
                 item.name = fallback.empty() ? "New Session" : fallback;
@@ -337,6 +339,8 @@ void SessionSidebar::parse_chats(const std::string& json, std::vector<SessionIte
         item.created_at = json_extract_string(session_json, "created_at");
         item.updated_at = json_extract_string(session_json, "updated_at");
         item.active = !current_session.empty() && item.session_id == current_session;
+        item.waiting_for_permission = session_json.find("\"waiting_for_permission\":true") != std::string::npos ||
+                                      session_json.find("\"waiting_for_permission\": true") != std::string::npos;
         if (item.name.empty()) {
             const std::string fallback = ui_shell("sidebar.new_session");
             item.name = fallback.empty() ? "New Session" : fallback;
@@ -464,6 +468,14 @@ void SessionSidebar::set_session_generating(const std::string& session_id, bool 
     } else {
         session_generating_.erase(session_id);
     }
+    mark_dirty();
+}
+
+void SessionSidebar::set_session_waiting_permission(const std::string& session_id, bool waiting) {
+    if (session_id.empty()) {
+        return;
+    }
+    session_waiting_permission_[session_id] = waiting;
     mark_dirty();
 }
 
@@ -629,6 +641,7 @@ void SessionSidebar::rebuild_rows() {
                     .label = std::move(label),
                     .suffix = format_relative_time(session.updated_at.empty() ? session.created_at : session.updated_at),
                     .active = session.active,
+                    .waiting_for_permission = session.waiting_for_permission,
                 });
             }
             if (project.sessions.empty() && !insert_draft_row) {
@@ -676,6 +689,7 @@ void SessionSidebar::rebuild_rows() {
                 .label = std::move(label),
                 .suffix = format_relative_time(session.updated_at.empty() ? session.created_at : session.updated_at),
                 .active = session.active,
+                .waiting_for_permission = session.waiting_for_permission,
             });
         }
         if (chats_.empty() && !insert_draft_row) {
@@ -1036,10 +1050,15 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         }
 
         bool session_generating = false;
+        bool session_waiting_permission = row.waiting_for_permission;
         int session_complete_ms = 0;
         if (row.kind == Row::Kind::Session && !row.session_id.empty()) {
             const auto gen_it = session_generating_.find(row.session_id);
             session_generating = gen_it != session_generating_.end() && gen_it->second;
+            const auto wait_it = session_waiting_permission_.find(row.session_id);
+            if (wait_it != session_waiting_permission_.end()) {
+                session_waiting_permission = wait_it->second;
+            }
             const auto pulse_it = session_complete_pulse_ms_.find(row.session_id);
             if (pulse_it != session_complete_pulse_ms_.end()) {
                 session_complete_ms = pulse_it->second;
@@ -1119,7 +1138,11 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
 
         std::string left_draw;
         tuinator::Style left_style = style;
-        if (session_generating) {
+        if (session_waiting_permission) {
+            left_draw = "⚠";
+            left_style.foreground_rgb = ui_status_warn();
+            left_style.bold = false;
+        } else if (session_generating) {
             left_draw = ui_braille_spinner_frame(anim_ms_, 1);
             left_style.foreground_rgb =
                 ui_pulse_rgb(ui_secondary_text(), ui_session_active_bar(), static_cast<double>(anim_ms_), 700.0);
@@ -1129,12 +1152,9 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
                 ui_status_ok(), ui_secondary_text(), static_cast<double>(2800 - session_complete_ms), 600.0);
             left_style.bold = true;
         }
-        const int left_indicator_cols =
-            left_draw.empty() ? 0 : tuinator::text_display_width(left_draw) + 1;
-
         const std::string suffix_draw = row.suffix;
         const int suffix_cols = suffix_draw.empty() ? 0 : tuinator::text_display_width(suffix_draw) + 1;
-        const int prefix_cols = row.kind == Row::Kind::Session ? kSessionIndentCols + left_indicator_cols : 0;
+        const int prefix_cols = row.kind == Row::Kind::Session ? kSessionIndentCols : 0;
         const int label_cols =
             std::max(4, bounds_.width - pad * 2 - suffix_cols - new_btn_cols - prefix_cols);
         if (row.kind == Row::Kind::Session && !left_draw.empty()) {
@@ -1156,19 +1176,15 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             bar.foreground_rgb = ui_session_active_bar();
             bar.bold = true;
             ctx.canvas.draw_text({0, paint_y}, "▎", bar);
-            int label_x = pad + kSessionIndentCols;
             if (!left_draw.empty()) {
-                ctx.canvas.draw_text({label_x, paint_y}, left_draw, left_draw_style);
-                label_x += tuinator::text_display_width(left_draw) + 1;
+                ctx.canvas.draw_text({pad, paint_y}, left_draw, left_draw_style);
             }
-            ctx.canvas.draw_text({label_x, paint_y}, text, draw_style);
+            ctx.canvas.draw_text({pad + kSessionIndentCols, paint_y}, text, draw_style);
         } else if (row.kind == Row::Kind::Session) {
-            int label_x = pad + kSessionIndentCols;
             if (!left_draw.empty()) {
-                ctx.canvas.draw_text({label_x, paint_y}, left_draw, left_draw_style);
-                label_x += tuinator::text_display_width(left_draw) + 1;
+                ctx.canvas.draw_text({pad, paint_y}, left_draw, left_draw_style);
             }
-            ctx.canvas.draw_text({label_x, paint_y}, text, draw_style);
+            ctx.canvas.draw_text({pad + kSessionIndentCols, paint_y}, text, draw_style);
         } else if (row.kind == Row::Kind::ProjectHeader) {
             int cursor_x = pad;
             const bool collapsed = is_project_collapsed(row.project_root);

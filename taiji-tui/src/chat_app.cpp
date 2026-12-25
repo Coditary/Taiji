@@ -1769,6 +1769,7 @@ void ChatApp::apply_bootstrap_handle(uint64_t handle, const std::string& error) 
         startup_project_root_.clear();
         create_new_session(root);
     } else {
+        restore_pending_permission_from_backend();
         focus_input();
     }
     app_.repaint_all();
@@ -1802,6 +1803,11 @@ void ChatApp::apply_runtime_ready() {
     refresh_todos_sidebar();
     refresh_speech_input_prefs();
     refresh_status_footer();
+    if (!pending_permission_resume_prompt_.empty()) {
+        const std::string resume = std::move(pending_permission_resume_prompt_);
+        pending_permission_resume_prompt_.clear();
+        submit_message(resume);
+    }
     app_.repaint_all();
 }
 
@@ -2002,6 +2008,8 @@ void ChatApp::hide_question_prompt() {
         composer_switch_->show_input();
     }
     question_prompt_active_ = false;
+    question_is_restored_ = false;
+    question_restored_action_.clear();
     question_request_id_.clear();
     set_footer_status(ui_shell("status.composer_submit"));
     request_chat_layout_refresh();
@@ -2009,8 +2017,52 @@ void ChatApp::hide_question_prompt() {
     app_.repaint_all();
 }
 
+void ChatApp::restore_pending_permission_from_backend() {
+    if (taiji_handle_ == 0 || question_prompt_active_) {
+        return;
+    }
+    char* raw = taiji_session_pending_permission(taiji_handle_);
+    if (raw == nullptr) {
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    if (json.empty() || json.front() != '{') {
+        return;
+    }
+    const std::string req_id = chat_json::extract_top_level_string(json, "request_id");
+    if (req_id.empty()) {
+        return;
+    }
+    QuestionComposer::QuestionInfo q;
+    q.header = "Permission";
+    q.action = chat_json::extract_top_level_string(json, "action");
+    if (q.action.empty()) {
+        q.action = chat_json::extract_top_level_string(json, "tool_name");
+    }
+    q.resource = chat_json::extract_top_level_string(json, "resource");
+    q.target = chat_json::extract_top_level_string(json, "target");
+    q.question = chat_json::extract_top_level_string(json, "question");
+    q.created_at = chat_json::extract_top_level_string(json, "created_at");
+    q.custom = false;
+    q.options = {
+        {"Allow", ""},
+        {"Allow always", ""},
+        {"Deny", ""},
+        {"Deny always", ""},
+    };
+    QuestionPromptUpdate prompt;
+    prompt.request_id = req_id;
+    prompt.questions.push_back(std::move(q));
+    question_is_restored_ = true;
+    question_restored_action_ = prompt.questions[0].action;
+    show_question_prompt(prompt);
+}
+
 void ChatApp::submit_question_answers(const std::string& request_id,
                                       std::vector<std::vector<std::string>> answers) {
+    const bool was_restored = question_is_restored_;
+    const std::string restored_action = question_restored_action_;
     std::string owner_id;
     for (auto it = pending_agent_questions_.begin(); it != pending_agent_questions_.end(); ++it) {
         if (it->second.request_id == request_id) {
@@ -2028,22 +2080,73 @@ void ChatApp::submit_question_answers(const std::string& request_id,
         refresh_viewed_agent_chrome();
         return;
     }
+    if (was_restored) {
+        const std::string answer = (!answers.empty() && !answers[0].empty()) ? answers[0][0] : "Deny";
+        char* resumed_goal_raw = nullptr;
+        const int res = taiji_session_resolve_pending_permission_with_goal(
+            taiji_handle_, const_cast<char*>(request_id.c_str()), const_cast<char*>(answer.c_str()),
+            &resumed_goal_raw);
+        std::string resumed_goal;
+        if (resumed_goal_raw != nullptr) {
+            resumed_goal = resumed_goal_raw;
+            std::free(resumed_goal_raw);
+        }
+        if (session_nav_ != nullptr) {
+            session_nav_->set_session_waiting_permission(current_session_id(), false);
+        }
+        hide_question_prompt();
+        reload_turns_from_backend();
+        refresh_session_sidebar();
+        refresh_viewed_agent_chrome();
+        if (res == 1) {
+            const std::string note =
+                !resumed_goal.empty()
+                    ? resumed_goal
+                    : (restored_action.empty()
+                           ? "Permission approved — please proceed."
+                           : ("Permission approved for " + restored_action + " — please proceed."));
+            if (runtime_ready_applied_ && taiji_runtime_ready(taiji_handle_) != 0) {
+                submit_message(note);
+            } else {
+                pending_permission_resume_prompt_ = note;
+                set_footer_status("Permission approved — resuming…");
+            }
+        }
+        return;
+    }
     const std::string payload = encode_question_answers_json(answers);
     char* request_id_buf = const_cast<char*>(request_id.c_str());
     char* answers_buf = const_cast<char*>(payload.c_str());
     if (taiji_question_reply(taiji_handle_, request_id_buf, answers_buf) == 0) {
         set_footer_status(ui_shell("status.could_not_send_answer"));
     }
+    if (session_nav_ != nullptr && owner_id.empty()) {
+        session_nav_->set_session_waiting_permission(current_session_id(), false);
+    }
     hide_question_prompt();
+    refresh_session_sidebar();
     refresh_viewed_agent_chrome();
 }
 
 void ChatApp::reject_question_prompt(const std::string& request_id) {
+    const bool was_restored = question_is_restored_;
     if (taiji_handle_ != 0 && !request_id.empty()) {
-        char* request_id_buf = const_cast<char*>(request_id.c_str());
-        taiji_question_reject(taiji_handle_, request_id_buf);
+        if (was_restored) {
+            taiji_session_resolve_pending_permission(
+                taiji_handle_, const_cast<char*>(request_id.c_str()), const_cast<char*>("deny"));
+        } else {
+            char* request_id_buf = const_cast<char*>(request_id.c_str());
+            taiji_question_reject(taiji_handle_, request_id_buf);
+        }
+    }
+    if (session_nav_ != nullptr) {
+        session_nav_->set_session_waiting_permission(current_session_id(), false);
     }
     hide_question_prompt();
+    if (was_restored) {
+        reload_turns_from_backend();
+    }
+    refresh_session_sidebar();
 }
 
 void ChatApp::request_chat_layout_refresh() {
@@ -4939,9 +5042,10 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         view.thinking->set_active(false);
         const std::string cancel_note =
             turn.terminal_note.empty() ? "⊘ Canceled before response" : turn.terminal_note;
-        const bool has_activity = view.activity != nullptr && view.activity->has_entries();
+        const bool show_in_tree =
+            view.activity != nullptr && ui_activity_trace_mode() != ActivityTraceMode::Ignore;
         if (view.activity != nullptr) {
-            if (has_activity) {
+            if (show_in_tree) {
                 std::string title = assistant_author_label_for_turn(turn);
                 if (title.empty()) {
                     title = std::string(kNfModel) + " Taiji";
@@ -4952,7 +5056,7 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
             }
             view.activity->finish_all();
             view.activity->set_generating_tail(false, "");
-            view.activity->set_terminal_tail(has_activity ? cancel_note : "", UiErrorSeverity::Info);
+            view.activity->set_terminal_tail(show_in_tree ? cancel_note : "", UiErrorSeverity::Info);
         }
         if (view.assistant_lead != nullptr && !turn.assistant_preamble.empty()) {
             view.assistant_lead->sync_from(turn.assistant_preamble, false);
@@ -4966,7 +5070,7 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         }
         if (view.metrics != nullptr) {
             view.metrics->clear();
-            if (!has_activity) {
+            if (!show_in_tree) {
                 view.metrics->set_status_note(cancel_note, UiErrorSeverity::Info);
             }
         }
@@ -6812,6 +6916,7 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     refresh_actor_state_from_backend();
     refresh_status_footer();
     apply_composer_after_session_nav(project_root);
+    restore_pending_permission_from_backend();
     focus_input();
 }
 
@@ -8204,9 +8309,16 @@ bool ChatApp::apply_pending_updates() {
                 publish_agent_state("");
             }
             if (qp.subagent_id == viewed_agent_id_) {
+                question_is_restored_ = false;
+                question_restored_action_.clear();
                 show_question_prompt(qp);
                 refresh_viewed_agent_chrome();
             }
+            if (qp.subagent_id.empty() && !qp.questions.empty() && qp.questions[0].header == "Permission" &&
+                session_nav_ != nullptr) {
+                session_nav_->set_session_waiting_permission(current_session_id(), true);
+            }
+            refresh_session_sidebar();
         }
     }
 
