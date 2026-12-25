@@ -449,7 +449,7 @@ void SettingsModal::open_surface(Surface surface) {
     switch (surface_) {
         case Surface::Personal:
             draft_.scope = "user";
-            category_ = Category::Appearance;
+            category_ = Category::General;
             break;
         case Surface::Project:
             draft_.scope = "project";
@@ -502,7 +502,7 @@ void SettingsModal::set_surface(Surface surface) {
         case Surface::Personal:
             draft_.scope = "user";
             if (!category_visible_on_surface(category_)) {
-                category_ = Category::Appearance;
+                category_ = Category::General;
             }
             break;
         case Surface::Project:
@@ -533,7 +533,7 @@ void SettingsModal::set_surface(Surface surface) {
 bool SettingsModal::category_visible_on_surface(Category cat) const {
     switch (surface_) {
         case Surface::Personal:
-            return cat == Category::Appearance || cat == Category::Audio || cat == Category::Shortcuts;
+            return true;
         case Surface::Project:
             return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills;
         case Surface::Chat:
@@ -548,7 +548,7 @@ bool SettingsModal::category_visible_on_surface(Category cat) const {
 std::string SettingsModal::surface_title() const {
     switch (surface_) {
         case Surface::Personal:
-            return "Personal Preferences";
+            return "Settings";
         case Surface::Project:
             return "Project Settings";
         case Surface::Chat:

@@ -233,6 +233,63 @@ func TestApplySettingsFollowTheNextFolder(t *testing.T) {
 	}
 }
 
+func TestApplyUserScopeDefaultsWithoutSessionInheritInNewProjectAndChat(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	rootA := t.TempDir()
+	cfgA := &taijicfg.Config{
+		Root:         rootA,
+		StorageLocal: true,
+		Providers: map[string]taijicfg.ProviderConfig{
+			"gemma4": {Model: "alpha"},
+		},
+	}
+	h := &runtimeHandle{cfg: cfgA, session: nil, workDir: rootA}
+	if err := applySettingsPayload(h, settingsPayload{
+		Scope:          "user",
+		Provider:       "gemma4",
+		Model:          "alpha-custom",
+		Presentation:   "story",
+		MaxSteps:       18,
+		ChainOfThought: "prompt",
+		UITheme:        "gruvbox_dark",
+	}); err != nil {
+		t.Fatalf("apply user scope without session: %v", err)
+	}
+
+	rootB := t.TempDir()
+	cfgB, err := taijicfg.LoadAt(rootB, taijicfg.LoadOptions{Local: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB, err := session.New(rootB, "new-chat", "", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &runtimeHandle{cfg: cfgB, workDir: rootB}
+	next.setSession(sessB)
+
+	if cfgB.UI.Theme != "gruvbox_dark" {
+		t.Fatalf("cfgB.UI.Theme = %q, want gruvbox_dark", cfgB.UI.Theme)
+	}
+	if sessB.State.Provider != "gemma4" {
+		t.Fatalf("sessB.State.Provider = %q, want gemma4", sessB.State.Provider)
+	}
+	if sessB.State.Settings.Model != "alpha-custom" {
+		t.Fatalf("sessB.State.Settings.Model = %q, want alpha-custom", sessB.State.Settings.Model)
+	}
+	if sessB.State.Settings.Presentation != "story" {
+		t.Fatalf("sessB.State.Settings.Presentation = %q, want story", sessB.State.Settings.Presentation)
+	}
+	if sessB.State.Settings.MaxSteps == nil || *sessB.State.Settings.MaxSteps != 18 {
+		t.Fatalf("sessB.State.Settings.MaxSteps = %v, want 18", sessB.State.Settings.MaxSteps)
+	}
+	if sessB.State.Settings.ChainOfThought != "prompt" {
+		t.Fatalf("sessB.State.Settings.ChainOfThought = %q, want prompt", sessB.State.Settings.ChainOfThought)
+	}
+}
+
 func TestSetActiveSessionModelFollowsTheNextFolder(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

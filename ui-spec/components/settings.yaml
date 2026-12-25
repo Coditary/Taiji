@@ -21,12 +21,12 @@ targets:
 # (always clamped by the user's Group Policy Envelope).
 surfaces:
   personal:
-    label: "Personal Preferences"
+    label: "Settings"
     entry: "sidebar.account_menu"
     presentation: modal
     test_id: settings.surface.personal
     visibility: "all_authenticated_users"
-    description: "Global personal ergonomics, accessibility, client STT, theme, and personal defaults."
+    description: "Base/default Settings hub. In TUI, exposes all 8 categories so global defaults can be configured in one place and inherited by new projects and new chats. In Web, remains Personal Preferences while Project/Chat/Admin stay split."
   project:
     label: "Project Settings"
     entry: "sidebar.project.gear"

@@ -642,18 +642,29 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		return saveGlobalChatSettings(st)
 	}
 
-	if h.session == nil {
+	if h.session == nil && scope != "user" {
 		return fmt.Errorf("no active session")
 	}
-	if tid := strings.TrimSpace(payload.ApplyTemplateID); tid != "" {
-		if err := session.ApplyChatTemplate(h.session, h.cfg.Root, tid); err != nil {
-			return err
+	if h.session != nil {
+		if tid := strings.TrimSpace(payload.ApplyTemplateID); tid != "" {
+			if err := session.ApplyChatTemplate(h.session, h.cfg.Root, tid); err != nil {
+				return err
+			}
 		}
 	}
-	st := h.session.State.Settings
-	if name := strings.TrimSpace(payload.SessionName); name != "" {
-		h.session.State.Name = name
-		h.session.State.NameManual = true
+	st := session.Settings{}
+	if h.session != nil {
+		st = h.session.State.Settings
+	} else if chat, ok := taijicfg.LoadGlobalChat(); ok {
+		if raw, err := yaml.Marshal(chat); err == nil {
+			_ = yaml.Unmarshal(raw, &st)
+		}
+	}
+	if h.session != nil {
+		if name := strings.TrimSpace(payload.SessionName); name != "" {
+			h.session.State.Name = name
+			h.session.State.NameManual = true
+		}
 	}
 	st.TemplateID = strings.TrimSpace(payload.TemplateID)
 	st.Preset = strings.TrimSpace(payload.Preset)
@@ -664,11 +675,19 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	if id := strings.TrimSpace(payload.Provider); id != "" {
 		st.Provider = id
-		h.session.State.Provider = id
+		if h.session != nil {
+			h.session.State.Provider = id
+		}
+		if scope == "user" {
+			h.cfg.DefaultProvider = id
+		}
 	}
 	providerID := strings.TrimSpace(payload.Provider)
 	if providerID == "" && h.session != nil {
 		providerID = h.session.ResolveProviderID(h.cfg)
+	}
+	if providerID == "" {
+		providerID = strings.TrimSpace(h.cfg.DefaultProvider)
 	}
 	applySessionModelOverride(h.cfg, providerID, payload.Model, payload.ModelDefault, &st)
 	syncProviderModelFromSessionSettings(h.cfg, providerID, &st)
@@ -688,9 +707,15 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 	if payload.MaxSteps > 0 {
 		v := payload.MaxSteps
 		st.MaxSteps = &v
+		if scope == "user" {
+			h.cfg.Agent.MaxSteps = v
+		}
 	}
 	if mode := strings.TrimSpace(payload.ChainOfThought); mode != "" {
 		st.ChainOfThought = mode
+		if scope == "user" {
+			h.cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+		}
 	}
 	if payload.ThoughtMaxChars > 0 {
 		v := payload.ThoughtMaxChars
@@ -740,6 +765,9 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		return err
 	}
 
+	if h.session == nil {
+		return nil
+	}
 	h.session.State.Settings = st
 	return h.session.Save()
 }
