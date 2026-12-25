@@ -6,6 +6,8 @@
 #include "ui_test_ids.hpp"
 #include "ui_theme.hpp"
 
+#include <tuinator/render/text.hpp>
+
 #include <algorithm>
 
 namespace {
@@ -71,11 +73,21 @@ void ChatInputBar::set_call_button(std::unique_ptr<CallToggleButton> call_button
 }
 
 bool ChatInputBar::captures_keyboard() const {
+    if (read_only_) {
+        return false;
+    }
     if (column_ == nullptr || column_->content() == nullptr) {
         return false;
     }
     const auto* prompt = dynamic_cast<const ComposerSwitch*>(column_->content());
     return prompt != nullptr && prompt->showing_question();
+}
+
+bool ChatInputBar::has_focused_descendant() const {
+    if (read_only_) {
+        return false;
+    }
+    return column_ != nullptr && column_->has_focused_descendant();
 }
 
 void ChatInputBar::set_suppress_prompt_chrome(bool suppress) {
@@ -87,8 +99,21 @@ void ChatInputBar::set_suppress_prompt_chrome(bool suppress) {
     mark_dirty();
 }
 
+void ChatInputBar::set_read_only(bool read_only, std::string notice) {
+    if (read_only_ == read_only && read_only_notice_ == notice) {
+        return;
+    }
+    read_only_ = read_only;
+    read_only_notice_ = std::move(notice);
+    mark_layout_dirty();
+    mark_dirty();
+}
+
 tuinator::Size ChatInputBar::preferred_size() const {
     const int width = bounds_.width > 0 ? bounds_.width : kChatStreamMaxCols;
+    if (read_only_) {
+        return {width, 1};
+    }
     const int bottom_pad = suppress_prompt_chrome_ ? 0 : 1;
     int height = suppress_prompt_chrome_ ? 0 : 3;
     if (column_ != nullptr) {
@@ -99,6 +124,24 @@ tuinator::Size ChatInputBar::preferred_size() const {
 
 void ChatInputBar::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
+    if (read_only_) {
+        const tuinator::Rect hidden{bounds_.x, bounds_.y, 0, 0};
+        if (column_ != nullptr) {
+            column_->layout(hidden);
+            column_->for_each_descendant([&](tuinator::Widget* w) {
+                if (auto* mc = dynamic_cast<MessageComposer*>(w); mc != nullptr && mc->text_input() != nullptr) {
+                    mc->text_input()->layout(hidden);
+                }
+            });
+        }
+        if (mic_ != nullptr) {
+            mic_->layout(hidden);
+        }
+        if (call_button_ != nullptr) {
+            call_button_->layout(hidden);
+        }
+        return;
+    }
     const int bottom_pad = (!suppress_prompt_chrome_ && bounds_.height > 1) ? 1 : 0;
     const tuinator::Rect col_bounds{bounds_.x, bounds_.y, bounds_.width, std::max(0, bounds_.height - bottom_pad)};
     if (column_ != nullptr) {
@@ -170,6 +213,21 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
     if (bounds_.width > 0 && bounds_.height > 0) {
         paint_bounds_background(ctx, ui_main_panel_style());
     }
+    if (read_only_) {
+        const std::string text = read_only_notice_.empty()
+                                     ? "Read-only subagent · Esc to return"
+                                     : read_only_notice_;
+        const int w = tuinator::text_display_width(text);
+        const int x = std::max(0, (bounds_.width - w) / 2);
+        tuinator::Style s = ui_main_panel_style();
+        s.foreground_rgb = ui_secondary_text();
+        s.dim = true;
+        const std::size_t bytes = tuinator::text_byte_length_for_width(text, std::max(0, bounds_.width - x));
+        if (bytes > 0) {
+            ctx.canvas.draw_text({x, 0}, text.substr(0, bytes), s);
+        }
+        return;
+    }
     if (column_ != nullptr) {
         column_->paint(ctx);
     }
@@ -195,6 +253,9 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
 }
 
 bool ChatInputBar::handle_event(const tuinator::Event& event) {
+    if (read_only_) {
+        return false;
+    }
     if (call_button_ != nullptr && call_button_->handle_event(event)) {
         return true;
     }
@@ -208,6 +269,9 @@ bool ChatInputBar::handle_event(const tuinator::Event& event) {
 }
 
 tuinator::Widget* ChatInputBar::hit_test(tuinator::Point point) {
+    if (read_only_) {
+        return bounds_.contains(point) ? this : nullptr;
+    }
     if (call_button_ != nullptr) {
         if (tuinator::Widget* hit = call_button_->hit_test(point)) {
             return hit;
@@ -225,10 +289,22 @@ tuinator::Widget* ChatInputBar::hit_test(tuinator::Point point) {
 }
 
 tuinator::Widget* ChatInputBar::hit_test_focusable(tuinator::Point point) {
+    if (read_only_) {
+        return nullptr;
+    }
     if (column_ != nullptr) {
         return column_->hit_test_focusable(point);
     }
     return nullptr;
+}
+
+void ChatInputBar::collect_focusable(std::vector<tuinator::Widget*>& out) {
+    if (read_only_) {
+        return;
+    }
+    if (column_ != nullptr) {
+        column_->collect_focusable(out);
+    }
 }
 
 void ChatInputBar::for_each_descendant(const std::function<void(tuinator::Widget*)>& visitor) {

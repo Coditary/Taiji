@@ -97,6 +97,7 @@ void ui_paint_rect_border_wave(tuinator::PaintContext& ctx, tuinator::Rect rect,
     if (rect.width < 3 || rect.height < 3) {
         return;
     }
+    const bool rounded = ui_corners_rounded();
     const tuinator::BorderGlyphs g = ui_frame_border_glyphs();
     const int perimeter = rect_perimeter(rect);
     if (perimeter <= 0) {
@@ -120,21 +121,31 @@ void ui_paint_rect_border_wave(tuinator::PaintContext& ctx, tuinator::Rect rect,
         return base;
     };
 
+    const std::string top_glyph = rounded ? g.top_left : std::string(" ");
+    const std::string top_right_glyph = rounded ? g.top_right : std::string(" ");
+    const std::string bottom_left_glyph = rounded ? g.bottom_left : std::string(" ");
+    const std::string bottom_right_glyph = rounded ? g.bottom_right : std::string(" ");
+    const std::string top_edge = rounded ? g.horizontal : std::string("▁");
+    const std::string bottom_edge = rounded ? g.horizontal : std::string("▔");
+    const std::string left_edge = rounded ? g.vertical : std::string("▕");
+    const std::string right_edge = rounded ? g.vertical : std::string("▏");
+
     for (int x = 0; x < rect.width; ++x) {
-        const std::string& glyph = x == 0 ? g.top_left : (x == rect.width - 1 ? g.top_right : g.horizontal);
+        const std::string& glyph =
+            x == 0 ? top_glyph : (x == rect.width - 1 ? top_right_glyph : top_edge);
         paint_border_glyph(ctx, rect.x + x, rect.y, glyph, color_at(step++), fill_bg);
     }
     for (int y = 1; y < rect.height - 1; ++y) {
-        paint_border_glyph(ctx, rect.x + rect.width - 1, rect.y + y, g.vertical, color_at(step++), fill_bg);
+        paint_border_glyph(ctx, rect.x + rect.width - 1, rect.y + y, right_edge, color_at(step++), fill_bg);
     }
     if (rect.height > 1) {
         for (int x = rect.width - 1; x >= 0; --x) {
             const std::string& glyph =
-                x == rect.width - 1 ? g.bottom_right : (x == 0 ? g.bottom_left : g.horizontal);
+                x == rect.width - 1 ? bottom_right_glyph : (x == 0 ? bottom_left_glyph : bottom_edge);
             paint_border_glyph(ctx, rect.x + x, rect.y + rect.height - 1, glyph, color_at(step++), fill_bg);
         }
     }
     for (int y = rect.height - 2; y >= 1; --y) {
-        paint_border_glyph(ctx, rect.x, rect.y + y, g.vertical, color_at(step++), fill_bg);
+        paint_border_glyph(ctx, rect.x, rect.y + y, left_edge, color_at(step++), fill_bg);
     }
 }

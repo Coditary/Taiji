@@ -10,7 +10,6 @@
 #include "search_modal.hpp"
 #include "composer_image_modal.hpp"
 #include "new_project_modal.hpp"
-#include "agent_transcript_view.hpp"
 #include "chat_input_bar.hpp"
 #include "speech_mic_button.hpp"
 #include "sidebar_divider.hpp"
@@ -37,6 +36,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include "ui_message_time.hpp"
 
 #include <ctime>
@@ -64,8 +64,6 @@ class AppShell : public tuinator::Widget {
         search_modal_ = std::make_unique<SearchModal>(theme);
         image_modal_ = std::make_unique<ComposerImageModal>(theme);
         new_project_modal_ = std::make_unique<NewProjectModal>(theme);
-        agent_transcript_owned_ = std::make_unique<AgentTranscriptView>(theme);
-        agent_transcript_ = agent_transcript_owned_.get();
     }
 
     SessionContextMenu* context_menu() { return context_menu_.get(); }
@@ -73,13 +71,6 @@ class AppShell : public tuinator::Widget {
     SearchModal* search_modal() { return search_modal_.get(); }
     ComposerImageModal* image_modal() { return image_modal_.get(); }
     NewProjectModal* new_project_modal() { return new_project_modal_.get(); }
-    AgentTranscriptView* agent_transcript() { return agent_transcript_; }
-
-    void install_transcript_overlay() {
-        if (agent_transcript_owned_ != nullptr) {
-            add_child(std::move(agent_transcript_owned_));
-        }
-    }
 
     void set_preprocess_event(std::function<bool(const tuinator::Event&)> handler) {
         preprocess_event_ = std::move(handler);
@@ -117,9 +108,6 @@ class AppShell : public tuinator::Widget {
         if (new_project_modal_ != nullptr) {
             new_project_modal_->layout(bounds_);
         }
-        if (agent_transcript_ != nullptr) {
-            agent_transcript_->layout(bounds_);
-        }
     }
 
     void set_on_dirty(std::function<void(tuinator::Rect)> callback) override {
@@ -139,19 +127,11 @@ class AppShell : public tuinator::Widget {
         if (new_project_modal_ != nullptr) {
             new_project_modal_->set_on_dirty(on_dirty_);
         }
-        if (agent_transcript_ != nullptr) {
-            agent_transcript_->set_on_dirty(on_dirty_);
-        }
     }
 
     tuinator::Widget* hit_test(tuinator::Point point) override {
         if (!bounds_.contains(point)) {
             return nullptr;
-        }
-        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
-            if (tuinator::Widget* hit = agent_transcript_->hit_test(point)) {
-                return hit;
-            }
         }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             if (tuinator::Widget* hit = new_project_modal_->hit_test(point)) {
@@ -185,9 +165,6 @@ class AppShell : public tuinator::Widget {
     }
 
     bool captures_keyboard() const override {
-        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
-            return true;
-        }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             return true;
         }
@@ -221,9 +198,6 @@ class AppShell : public tuinator::Widget {
             ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
             search_modal_->paint(ctx);
         }
-        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
-            agent_transcript_->paint(ctx);
-        }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             new_project_modal_->paint(ctx);
         }
@@ -239,12 +213,6 @@ class AppShell : public tuinator::Widget {
         if (preprocess_event_ && preprocess_event_(event)) {
             mark_dirty();
             return true;
-        }
-        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
-            if (agent_transcript_->handle_event(event)) {
-                mark_dirty();
-                return true;
-            }
         }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             if (new_project_modal_->handle_event(event)) {
@@ -292,9 +260,6 @@ class AppShell : public tuinator::Widget {
         if (!bounds_.contains(point)) {
             return nullptr;
         }
-        if (agent_transcript_ != nullptr && agent_transcript_->is_open()) {
-            return agent_transcript_->hit_test_focusable(point);
-        }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             return new_project_modal_->hit_test_focusable(point);
         }
@@ -324,8 +289,6 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<SearchModal> search_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
     std::unique_ptr<NewProjectModal> new_project_modal_;
-    AgentTranscriptView* agent_transcript_ = nullptr;
-    std::unique_ptr<AgentTranscriptView> agent_transcript_owned_;
     std::function<bool(const tuinator::Event&)> preprocess_event_;
 };
 
@@ -919,16 +882,28 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
     if (type == "think_delta") {
         update.kind = ToolEventUpdate::Kind::ThinkDelta;
         update.text = json_extract_string(json, "text");
+        const std::string data_json = json_extract_value(json, "data");
+        if (!data_json.empty()) {
+            update.subagent_id = json_extract_string(data_json, "subagent_id");
+        }
         return true;
     }
     if (type == "thought_start") {
         update.kind = ToolEventUpdate::Kind::ThoughtStart;
+        const std::string data_json = json_extract_value(json, "data");
+        if (!data_json.empty()) {
+            update.subagent_id = json_extract_string(data_json, "subagent_id");
+        }
         return true;
     }
     if (type == "thought") {
         update.kind = ToolEventUpdate::Kind::Thought;
         update.text = json_extract_string(json, "text");
         update.duration_ms = json_extract_int(json, "duration_ms", -1);
+        const std::string data_json = json_extract_value(json, "data");
+        if (!data_json.empty()) {
+            update.subagent_id = json_extract_string(data_json, "subagent_id");
+        }
         return true;
     }
     return false;
@@ -988,6 +963,13 @@ ChatApp::~ChatApp() {
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
     if (compact_thread_.joinable()) {
         compact_thread_.join();
     }
@@ -1030,7 +1012,6 @@ void ChatApp::set_root() {
     }
     image_preview_modal_ = shell->image_modal();
     new_project_modal_ = shell->new_project_modal();
-    agent_transcript_ = shell->agent_transcript();
     settings_modal_->set_handle(taiji_handle_);
     settings_modal_->set_on_preview_baseline([this](const SettingsModal::Draft& draft) {
         preview_layout_baseline_ = draft;
@@ -1341,9 +1322,8 @@ void ChatApp::set_root() {
         }
         const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
         const bool search_open = search_modal_ != nullptr && search_modal_->is_open();
-        const bool transcript_open = agent_transcript_ != nullptr && agent_transcript_->is_open();
         const bool new_project_open = new_project_modal_ != nullptr && new_project_modal_->is_open();
-        if (settings_open || search_open || transcript_open || new_project_open) {
+        if (settings_open || search_open || new_project_open) {
             return false;
         }
         if (ui_key_ctrl_char(*key, 'f')) {
@@ -1434,6 +1414,19 @@ void ChatApp::set_root() {
                 cancel_speech_input();
                 return true;
             }
+            if (is_viewing_subagent() && !viewed_agent_interactive_) {
+                close_agent_transcript();
+                return true;
+            }
+            if (is_viewing_subagent() && viewed_agent_interactive_) {
+                const auto bit = subagent_busy_.find(viewed_agent_id_);
+                if (bit != subagent_busy_.end() && bit->second && taiji_handle_ != 0) {
+                    taiji_cancel_agent(taiji_handle_, const_cast<char*>(viewed_agent_id_.c_str()));
+                    return true;
+                }
+                close_agent_transcript();
+                return true;
+            }
             if (worker_busy_) {
                 taiji_cancel(taiji_handle_);
                 return true;
@@ -1500,6 +1493,9 @@ void ChatApp::set_root() {
                 }
                 app_.repaint_all();
             }
+            return true;
+        }
+        if (is_viewing_subagent() && !viewed_agent_interactive_ && !question_prompt_active_) {
             return true;
         }
         return false;
@@ -1684,7 +1680,6 @@ void ChatApp::set_root() {
     workspace_root->add_child(std::move(outer_split));
 
     shell->add_child(std::move(workspace_root));
-    shell->install_transcript_overlay();
     refresh_appearance_prefs();
     app_.set_root(std::move(shell));
     app_.set_pointer_hover_tracking(true);
@@ -1751,6 +1746,7 @@ void ChatApp::apply_bootstrap_handle(uint64_t handle, const std::string& error) 
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
+    refresh_actor_state_from_backend();
     refresh_status_footer();
     refresh_speech_input_prefs();
     if (startup_new_session_) {
@@ -2001,8 +1997,21 @@ void ChatApp::hide_question_prompt() {
 
 void ChatApp::submit_question_answers(const std::string& request_id,
                                       std::vector<std::vector<std::string>> answers) {
+    std::string owner_id;
+    for (auto it = pending_agent_questions_.begin(); it != pending_agent_questions_.end(); ++it) {
+        if (it->second.request_id == request_id) {
+            owner_id = it->first;
+            pending_agent_questions_.erase(it);
+            break;
+        }
+    }
+    if (!owner_id.empty()) {
+        update_agent_live_status(owner_id, "running", "THINKING");
+        publish_agent_state("");
+    }
     if (taiji_handle_ == 0 || request_id.empty()) {
         hide_question_prompt();
+        refresh_viewed_agent_chrome();
         return;
     }
     const std::string payload = encode_question_answers_json(answers);
@@ -2012,6 +2021,7 @@ void ChatApp::submit_question_answers(const std::string& request_id,
         set_footer_status(ui_shell("status.could_not_send_answer"));
     }
     hide_question_prompt();
+    refresh_viewed_agent_chrome();
 }
 
 void ChatApp::reject_question_prompt(const std::string& request_id) {
@@ -2906,6 +2916,17 @@ void ChatApp::submit_message(const std::string& text) {
         return;
     }
 
+    if (is_viewing_subagent() && !viewed_agent_interactive_) {
+        return;
+    }
+    if (is_viewing_subagent() && viewed_agent_interactive_) {
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        submit_subagent_message(viewed_agent_id_, trimmed);
+        return;
+    }
+
     if (session_nav_ != nullptr) {
         session_nav_->set_draft_title(trimmed);
     }
@@ -3039,6 +3060,13 @@ void ChatApp::run_job(std::size_t turn_index, const std::string& goal) {
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
 
     worker_session_id_ = current_session_id();
     worker_turn_index_ = turn_index;
@@ -4381,6 +4409,7 @@ void ChatApp::branch_turn(std::size_t turn_index) {
         std::free(error);
     }
 
+    close_agent_transcript_for_session_switch();
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns_.clear();
@@ -4570,6 +4599,9 @@ void ChatApp::ensure_turn_widgets(std::size_t count) {
         activity->set_trace_mode(ui_activity_trace_mode());
         activity->set_file_diff_layout(ui_file_diff_layout());
         activity->set_layout_row_gap(ui_activity_spacing_lines());
+        activity->set_on_open_subagent([this](const std::string& sub_id) {
+            open_agent_view(sub_id);
+        });
         auto assistant = std::make_unique<AssistantMarkdown>(assistant_options);
 
         const std::size_t index = turn_views_.size();
@@ -4805,65 +4837,14 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
     }
     if (view.metrics != nullptr) {
         const std::string full_text = combined_assistant_text(turn.assistant_preamble, turn.assistant);
-        const TurnMetricsInput metrics_input{
-            turn.metrics.valid,
-            turn.metrics.total_duration_ms,
-            turn.metrics.wait_duration_ms,
-            turn.metrics.thinking_duration_ms,
-            turn.metrics.generation_duration_ms,
-            turn.metrics.output_tokens,
-            turn.metrics.input_tokens,
-            turn.metrics.estimated_cost_usd,
-            turn.metrics.tokens_per_sec,
-            turn.metrics.had_thinking,
-            turn.metrics.tool_calls,
-            turn.metrics.tool_duration_ms,
-            turn.metrics.steps,
-            turn.metrics.context_tokens,
-            turn.metrics.context_window,
-            turn.metrics.context_used_pct,
-        };
         const std::size_t version_count =
             turn.versions.empty() ? (full_text.empty() ? 0 : 1) : turn.versions.size();
         const bool turn_actions = turn.status == TurnStatus::Done && !full_text.empty();
         const bool show_actions = turn_actions && taiji_turn_metrics_show_actions(taiji_handle_) != 0;
-        int stats_width = 48;
-        if (main_column_ != nullptr && main_column_->bounds().width > 0) {
-            const ChatStreamLayout column = chat_stream_layout_for_panel(main_column_->bounds().width);
-            stats_width = std::max(16, column.content_width -
-                                            TurnMetricsNote::reserved_right_width(show_actions, version_count));
-        }
-        const std::string note = format_turn_metrics_line(taiji_handle_, metrics_input, stats_width);
+        std::string note;
         std::string agent_label;
         std::string model_label;
-        if (turn.status == TurnStatus::Done && !note.empty()) {
-            const std::string& raw_author = turn.assistant_author_label;
-            const std::size_t lp = raw_author.find(" (");
-            const std::size_t rp = raw_author.rfind(')');
-            if (lp != std::string::npos && rp != std::string::npos && rp > lp + 2) {
-                agent_label = raw_author.substr(0, lp);
-                model_label = raw_author.substr(lp + 2, rp - (lp + 2));
-            } else {
-                agent_label = !raw_author.empty() ? raw_author : (!template_display_name_.empty() ? template_display_name_ : "Taiji");
-                // Never fall back to the currently selected live model on a finished turn.
-                model_label.clear();
-            }
-            if (!turn.metrics.model.empty()) {
-                model_label = turn.metrics.model;
-            } else if (!turn.metrics.provider.empty()) {
-                model_label = turn.metrics.provider;
-            }
-            if (!turn.metrics.thinking_level.empty() && turn.metrics.thinking_level != "off") {
-                model_label = model_label.empty()
-                                  ? turn.metrics.thinking_level
-                                  : (model_label + " · " + turn.metrics.thinking_level);
-            }
-            // Strip leading nerd-font icon glyph if present so agent name reads cleanly in metrics.
-            const std::string icon_prefix = std::string(kNfModel) + " ";
-            if (agent_label.compare(0, icon_prefix.size(), icon_prefix) == 0) {
-                agent_label.erase(0, icon_prefix.size());
-            }
-        }
+        build_turn_metrics_display(turn, show_actions, version_count, note, agent_label, model_label);
         if (!show_actions && note.empty() && agent_label.empty() && model_label.empty()) {
             view.metrics->clear();
         } else {
@@ -4872,6 +4853,67 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
         }
     }
     refresh_user_edit_highlights();
+}
+
+void ChatApp::build_turn_metrics_display(const ChatTurn& turn, bool show_actions, std::size_t version_count,
+                                         std::string& out_note, std::string& out_agent,
+                                         std::string& out_model) const {
+    const TurnMetricsInput metrics_input{
+        turn.metrics.valid,
+        turn.metrics.total_duration_ms,
+        turn.metrics.wait_duration_ms,
+        turn.metrics.thinking_duration_ms,
+        turn.metrics.generation_duration_ms,
+        turn.metrics.output_tokens,
+        turn.metrics.input_tokens,
+        turn.metrics.estimated_cost_usd,
+        turn.metrics.tokens_per_sec,
+        turn.metrics.had_thinking,
+        turn.metrics.tool_calls,
+        turn.metrics.tool_duration_ms,
+        turn.metrics.steps,
+        turn.metrics.context_tokens,
+        turn.metrics.context_window,
+        turn.metrics.context_used_pct,
+    };
+    int stats_width = 48;
+    if (main_column_ != nullptr && main_column_->bounds().width > 0) {
+        const ChatStreamLayout column = chat_stream_layout_for_panel(main_column_->bounds().width);
+        stats_width = std::max(16, column.content_width -
+                                        TurnMetricsNote::reserved_right_width(show_actions, version_count));
+    }
+    out_note = format_turn_metrics_line(taiji_handle_, metrics_input, stats_width);
+    out_agent.clear();
+    out_model.clear();
+    if (turn.status == TurnStatus::Done && !out_note.empty()) {
+        const std::string& raw_author = turn.assistant_author_label;
+        const std::size_t lp = raw_author.find(" (");
+        const std::size_t rp = raw_author.rfind(')');
+        if (lp != std::string::npos && rp != std::string::npos && rp > lp + 2) {
+            out_agent = raw_author.substr(0, lp);
+            out_model = raw_author.substr(lp + 2, rp - (lp + 2));
+        } else {
+            out_agent = !raw_author.empty() ? raw_author
+                                            : (!template_display_name_.empty() ? template_display_name_ : "Taiji");
+            // Never fall back to the currently selected live model on a finished turn.
+            out_model.clear();
+        }
+        if (!turn.metrics.model.empty()) {
+            out_model = turn.metrics.model;
+        } else if (!turn.metrics.provider.empty()) {
+            out_model = turn.metrics.provider;
+        }
+        if (!turn.metrics.thinking_level.empty() && turn.metrics.thinking_level != "off") {
+            out_model = out_model.empty()
+                            ? turn.metrics.thinking_level
+                            : (out_model + " · " + turn.metrics.thinking_level);
+        }
+        // Strip leading nerd-font icon glyph if present so agent name reads cleanly in metrics.
+        const std::string icon_prefix = std::string(kNfModel) + " ";
+        if (out_agent.compare(0, icon_prefix.size(), icon_prefix) == 0) {
+            out_agent.erase(0, icon_prefix.size());
+        }
+    }
 }
 
 void ChatApp::refresh_turn_view(std::size_t index) {
@@ -5238,7 +5280,11 @@ void ChatApp::publish_agent_state(const std::string& settings_json) {
             item.id = id;
             item.label = id;
             if (const auto pit = agent_parents_.find(id); pit != agent_parents_.end()) {
-                item.parent_id = pit->second;
+                const auto sit = subagent_info_.find(id);
+                const bool is_peer_async = sit != subagent_info_.end() && sit->second.execution_mode == "async";
+                if (!is_peer_async) {
+                    item.parent_id = pit->second;
+                }
             }
             if (const auto sit = agent_live_status_.find(id); sit != agent_live_status_.end()) {
                 item.status_kind = sit->second.first;
@@ -5385,6 +5431,10 @@ void ChatApp::note_subagent(const std::string& id, const std::string& status, co
         return;
     }
     if (status == "running" || status == "thinking") {
+        if (pending_agent_questions_.count(id) > 0) {
+            update_agent_live_status(id, "waiting", "ASKING");
+            return;
+        }
         agent_active_tool_.erase(id);
         update_agent_live_status(id, "running", "THINKING");
         if (!effective_parent.empty()) {
@@ -5434,16 +5484,88 @@ void ChatApp::set_agent_transcript_for_test(std::string id, std::string text) {
     agent_transcripts_for_test_[std::move(id)] = std::move(text);
 }
 
+void ChatApp::set_agent_transcript_view_for_test(std::string id, std::string view_json) {
+    agent_transcript_views_for_test_[std::move(id)] = std::move(view_json);
+}
+
+void ChatApp::set_turn_metrics_for_test(std::size_t index, std::string model, std::string thinking_level,
+                                        int64_t total_duration_ms, int output_tokens) {
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (index >= turns_.size()) {
+            return;
+        }
+        ChatTurn& turn = turns_[index];
+        turn.metrics.valid = true;
+        turn.metrics.model = std::move(model);
+        turn.metrics.thinking_level = std::move(thinking_level);
+        turn.metrics.total_duration_ms = total_duration_ms;
+        turn.metrics.output_tokens = output_tokens;
+    }
+    refresh_turn_view(index);
+}
+
 bool ChatApp::agent_transcript_open() const {
-    return agent_transcript_ != nullptr && agent_transcript_->is_open();
+    return is_viewing_subagent();
 }
 
 std::string ChatApp::agent_transcript_title() const {
-    return agent_transcript_ == nullptr ? std::string{} : agent_transcript_->title();
+    return viewed_agent_id_;
 }
 
 std::string ChatApp::agent_transcript_body() const {
-    return agent_transcript_ == nullptr ? std::string{} : agent_transcript_->body();
+    return viewed_agent_raw_body_;
+}
+
+bool ChatApp::is_root_agent_id(const std::string& id) const {
+    if (id.empty()) {
+        return true;
+    }
+    return id.find(':') == std::string::npos &&
+           (active_primary_agent_id_.empty() || id == active_primary_agent_id_);
+}
+
+bool ChatApp::agent_can_accept_user_input(const std::string& id) const {
+    if (is_root_agent_id(id)) {
+        return true;
+    }
+    const auto it = subagent_info_.find(id);
+    if (it != subagent_info_.end()) {
+        return it->second.interactive;
+    }
+    return false;
+}
+
+void ChatApp::refresh_viewed_agent_chrome() {
+    if (middle_pane_ != nullptr) {
+        if (is_viewing_subagent() && viewed_agent_context_mode_ == "clone" && viewed_agent_hidden_count_ > 0) {
+            const std::string noun =
+                viewed_agent_hidden_count_ == 1 ? "inherited message hidden" : "inherited messages hidden";
+            middle_pane_->set_top_banner("Cloned context (" + std::to_string(viewed_agent_hidden_count_) + " " +
+                                         noun + ")");
+        } else {
+            middle_pane_->set_top_banner("");
+        }
+    }
+    if (input_bar_ != nullptr) {
+        const bool ro = is_viewing_subagent() && !viewed_agent_interactive_ && !question_prompt_active_;
+        input_bar_->set_read_only(ro, ro ? "Read-only subagent · Esc to return" : "");
+        if (ro && input_ != nullptr) {
+            input_->layout({0, 0, 0, 0});
+        }
+    }
+    if (main_column_ != nullptr) {
+        main_column_->mark_layout_dirty();
+    }
+    if (chat_header_ != nullptr) {
+        if (is_viewing_subagent()) {
+            chat_header_->set_template_persona(viewed_agent_id_, template_theme_color_);
+            chat_header_->set_read_only_badge(!viewed_agent_interactive_);
+        } else {
+            chat_header_->set_read_only_badge(false);
+            refresh_chat_header();
+        }
+    }
 }
 
 std::string ChatApp::visible_chat_transcript(const std::string& id) const {
@@ -5483,22 +5605,539 @@ std::string ChatApp::transcript_for_agent(const std::string& id) const {
     return text;
 }
 
+void ChatApp::close_agent_transcript_for_session_switch() {
+    viewed_agent_id_.clear();
+    viewed_agent_raw_body_.clear();
+    viewed_agent_interactive_ = true;
+    viewed_agent_context_mode_.clear();
+    viewed_agent_hidden_count_ = 0;
+    root_turns_backup_.clear();
+    root_activity_backup_.clear();
+    root_turns_backed_up_ = false;
+    subagent_turns_.clear();
+    subagent_activity_.clear();
+    subagent_info_.clear();
+    subagent_queues_.clear();
+    pending_agent_messages_.clear();
+    pending_agent_questions_.clear();
+    if (question_prompt_active_) {
+        hide_question_prompt();
+    }
+    refresh_viewed_agent_chrome();
+}
+
+void ChatApp::close_agent_transcript() {
+    if (!is_viewing_subagent()) {
+        refresh_viewed_agent_chrome();
+        return;
+    }
+    const std::string prev_id = viewed_agent_id_;
+    if (viewed_agent_interactive_) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        subagent_turns_[prev_id] = turns_;
+    }
+    viewed_agent_id_.clear();
+    viewed_agent_raw_body_.clear();
+    viewed_agent_interactive_ = true;
+    viewed_agent_context_mode_.clear();
+    viewed_agent_hidden_count_ = 0;
+    if (root_turns_backed_up_) {
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            turns_ = std::move(root_turns_backup_);
+            root_turns_backup_.clear();
+        }
+        root_turns_backed_up_ = false;
+        apply_turns_to_chat_ui();
+        for (std::size_t i = 0; i < turn_views_.size(); ++i) {
+            if (turn_views_[i].activity == nullptr) {
+                continue;
+            }
+            if (i < root_activity_backup_.size() && root_activity_backup_[i] != nullptr &&
+                root_activity_backup_[i]->has_entries()) {
+                turn_views_[i].activity->copy_entries_from(*root_activity_backup_[i]);
+            } else {
+                turn_views_[i].activity->clear();
+            }
+        }
+        root_activity_backup_.clear();
+        // Re-sync turn views so inline/split lead placement matches ActivityLog entries.
+        apply_turns_to_chat_ui();
+    }
+    if (const auto qit = pending_agent_questions_.find(""); qit != pending_agent_questions_.end()) {
+        show_question_prompt(qit->second);
+    } else if (question_prompt_active_) {
+        hide_question_prompt();
+    }
+    refresh_viewed_agent_chrome();
+    sync_empty_state();
+    request_chat_layout_refresh();
+    flush_chat_layout(true);
+    focus_input();
+    app_.repaint_all();
+}
+
+void ChatApp::open_agent_view(const std::string& id) {
+    if (is_root_agent_id(id)) {
+        close_agent_transcript();
+        return;
+    }
+
+    // Back up root chat turns and ActivityLog widgets on first transition away from root.
+    if (!is_viewing_subagent()) {
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            root_turns_backup_ = turns_;
+        }
+        root_activity_backup_.clear();
+        root_activity_backup_.reserve(turn_views_.size());
+        for (const TurnView& view : turn_views_) {
+            if (view.activity != nullptr && view.activity->has_entries()) {
+                auto copy = std::make_unique<ActivityLog>(thinking_style_, theme_.muted);
+                copy->copy_entries_from(*view.activity);
+                root_activity_backup_.push_back(std::move(copy));
+            } else {
+                root_activity_backup_.push_back(nullptr);
+            }
+        }
+        root_turns_backed_up_ = true;
+    } else if (viewed_agent_interactive_) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        subagent_turns_[viewed_agent_id_] = turns_;
+    }
+
+    bool interactive = agent_can_accept_user_input(id);
+    std::string context_mode;
+    int hidden_count = 0;
+    std::vector<ChatTurn> parsed_turns;
+    std::vector<std::vector<ToolEventUpdate>> parsed_activity;
+    std::string raw_body;
+
+    auto parse_view_json = [&](const std::string& view_json) {
+        const std::vector<std::string> msgs = json_extract_object_array(view_json, "messages");
+        const bool has_info = subagent_info_.count(id) > 0;
+        const bool live_active = (subagent_busy_.count(id) && subagent_busy_[id]) ||
+                                 pending_agent_questions_.count(id) > 0 ||
+                                 (agent_live_status_.count(id) &&
+                                  (agent_live_status_[id].first == "running" ||
+                                   agent_live_status_[id].first == "waiting"));
+        if (view_json.find("\"interactive\"") != std::string::npos &&
+            (!has_info || (!live_active && !msgs.empty()))) {
+            interactive = json_extract_bool(view_json, "interactive");
+        }
+        context_mode = json_extract_string(view_json, "context_mode");
+        hidden_count = static_cast<int>(json_extract_int(view_json, "hidden_inherited_count", 0));
+        for (const std::string& obj : msgs) {
+            const std::string role_str = json_extract_string(obj, "role");
+            const std::string author = json_extract_string(obj, "author");
+            const std::string content = json_extract_string(obj, "content");
+            const std::vector<std::string> tc_objs = json_extract_object_array(obj, "tool_calls");
+            if (content.empty() && tc_objs.empty()) {
+                continue;
+            }
+            if (role_str == "user") {
+                ChatTurn t;
+                t.user = content;
+                t.status = TurnStatus::Done;
+                parsed_turns.push_back(std::move(t));
+                parsed_activity.emplace_back();
+            } else if (role_str == "tool") {
+                if (parsed_turns.empty()) {
+                    parsed_turns.push_back(ChatTurn{.status = TurnStatus::Done});
+                    parsed_activity.emplace_back();
+                }
+                ToolEventUpdate ev;
+                ev.kind = ToolEventUpdate::Kind::ToolCall;
+                ev.turn_index = parsed_turns.size() - 1;
+                ev.tool_name = "tool";
+                parsed_activity.back().push_back(ev);
+                ToolEventUpdate obs;
+                obs.kind = ToolEventUpdate::Kind::Observation;
+                obs.turn_index = parsed_turns.size() - 1;
+                obs.tool_name = "tool";
+                obs.text = content;
+                parsed_activity.back().push_back(obs);
+            } else {
+                if (parsed_turns.empty() || !parsed_turns.back().assistant.empty()) {
+                    parsed_turns.push_back(ChatTurn{.status = TurnStatus::Done});
+                    parsed_activity.emplace_back();
+                }
+                ChatTurn& cur = parsed_turns.back();
+                cur.assistant_author_label = author.empty() ? id : author;
+                cur.status = TurnStatus::Done;
+                const std::size_t tidx = parsed_turns.size() - 1;
+                for (const std::string& tc_obj : tc_objs) {
+                    const std::string tc_name = json_extract_string(tc_obj, "name");
+                    if (tc_name.empty()) {
+                        continue;
+                    }
+                    ToolEventUpdate call_ev;
+                    call_ev.kind = ToolEventUpdate::Kind::ToolCall;
+                    call_ev.turn_index = tidx;
+                    call_ev.tool_name = tc_name;
+                    call_ev.args = json_extract_string(tc_obj, "args");
+                    parsed_activity[tidx].push_back(std::move(call_ev));
+                    ToolEventUpdate obs_ev;
+                    obs_ev.kind = ToolEventUpdate::Kind::Observation;
+                    obs_ev.turn_index = tidx;
+                    obs_ev.tool_name = tc_name;
+                    obs_ev.text = json_extract_string(tc_obj, "result");
+                    parsed_activity[tidx].push_back(std::move(obs_ev));
+                }
+                if (!content.empty()) {
+                    cur.assistant = content;
+                    if (!raw_body.empty()) {
+                        raw_body += "\n\n";
+                    }
+                    raw_body += content;
+                }
+            }
+        }
+    };
+
+    if (const auto tv = agent_transcript_views_for_test_.find(id); tv != agent_transcript_views_for_test_.end()) {
+        parse_view_json(tv->second);
+    } else if (const auto stored = agent_transcripts_for_test_.find(id); stored != agent_transcripts_for_test_.end()) {
+        raw_body = stored->second;
+        ChatTurn t;
+        t.assistant = stored->second;
+        t.assistant_author_label = id;
+        t.status = TurnStatus::Done;
+        parsed_turns.push_back(std::move(t));
+        parsed_activity.emplace_back();
+    } else if (taiji_handle_ != 0) {
+        if (char* raw_json = taiji_agent_transcript_view_json(taiji_handle_, const_cast<char*>(id.c_str()))) {
+            const std::string json_str(raw_json);
+            std::free(raw_json);
+            parse_view_json(json_str);
+        }
+    }
+
+    if (const auto it = subagent_info_.find(id); it != subagent_info_.end()) {
+        if (context_mode.empty()) {
+            context_mode = it->second.context_mode;
+        }
+    }
+
+    // Prefer in-memory live turns/activity while a subagent is running/waiting/asking (sync or async)
+    // or for an interactive async subagent that already has newer in-memory messages.
+    {
+        auto mem_it = subagent_turns_.find(id);
+        const bool live_active = (subagent_busy_.count(id) && subagent_busy_[id]) ||
+                                 pending_agent_questions_.count(id) > 0 ||
+                                 (agent_live_status_.count(id) &&
+                                  (agent_live_status_[id].first == "running" ||
+                                   agent_live_status_[id].first == "waiting"));
+        if (mem_it != subagent_turns_.end() && !mem_it->second.empty() &&
+            (live_active || (interactive && mem_it->second.size() > parsed_turns.size()))) {
+            parsed_turns = mem_it->second;
+            if (auto act_it = subagent_activity_.find(id); act_it != subagent_activity_.end()) {
+                parsed_activity = act_it->second;
+            }
+        } else if (auto act_it = subagent_activity_.find(id); act_it != subagent_activity_.end()) {
+            // Preserve delivered agent_message entries even when opening an IDLE subagent
+            // whose base transcript came from the backend.
+            for (const auto& turn_evs : act_it->second) {
+                for (const ToolEventUpdate& ev : turn_evs) {
+                    if (ev.tool_name != "agent_message") {
+                        continue;
+                    }
+                    if (parsed_turns.empty()) {
+                        parsed_turns.push_back(ChatTurn{.assistant_author_label = id, .status = TurnStatus::Done});
+                    }
+                    if (parsed_activity.size() < parsed_turns.size()) {
+                        parsed_activity.resize(parsed_turns.size());
+                    }
+                    ToolEventUpdate copy = ev;
+                    copy.turn_index = parsed_turns.size() - 1;
+                    parsed_activity.back().push_back(std::move(copy));
+                }
+            }
+        }
+    }
+
+    viewed_agent_id_ = id;
+    viewed_agent_raw_body_ = raw_body;
+    viewed_agent_interactive_ = interactive;
+    viewed_agent_context_mode_ = context_mode;
+    viewed_agent_hidden_count_ = hidden_count;
+
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        turns_ = std::move(parsed_turns);
+    }
+    const std::size_t turn_count = turns_.size();
+    ensure_turn_widgets(turn_count);
+    for (std::size_t i = 0; i < turn_views_.size(); ++i) {
+        if (turn_views_[i].activity != nullptr) {
+            turn_views_[i].activity->clear();
+        }
+        if (i < turn_count) {
+            ChatTurn t;
+            {
+                std::lock_guard<std::mutex> lock(state_mu_);
+                t = turns_[i];
+            }
+            const bool live_busy = (subagent_busy_.count(id) && subagent_busy_[id]) ||
+                                   pending_agent_questions_.count(id) > 0 ||
+                                   (agent_live_status_.count(id) &&
+                                    (agent_live_status_[id].first == "running" ||
+                                     agent_live_status_[id].first == "waiting"));
+            const bool active = live_busy && t.status == TurnStatus::Running;
+            sync_turn_view(i, t, active, active, i);
+            if (i < parsed_activity.size()) {
+                for (const ToolEventUpdate& ev : parsed_activity[i]) {
+                    apply_tool_event(ev, false);
+                }
+                if (!parsed_activity[i].empty()) {
+                    sync_turn_view(i, t, active, active, i);
+                }
+            }
+        } else {
+            clear_turn_view(i);
+        }
+    }
+
+    if (const auto qit = pending_agent_questions_.find(id); qit != pending_agent_questions_.end()) {
+        show_question_prompt(qit->second);
+    } else if (question_prompt_active_) {
+        hide_question_prompt();
+    }
+    refresh_viewed_agent_chrome();
+    sync_empty_state();
+    request_chat_layout_refresh();
+    flush_chat_layout(true);
+    if (viewed_agent_interactive_ || question_prompt_active_) {
+        focus_input();
+    }
+    app_.repaint_all();
+}
+
 void ChatApp::show_agent_transcript(int index) {
-    if (agents_section_ == nullptr || agent_transcript_ == nullptr || index < 0 ||
-        index >= static_cast<int>(agents_section_->items().size())) {
+    if (agents_section_ == nullptr || index < 0 || index >= static_cast<int>(agents_section_->items().size())) {
         return;
     }
     const std::string id = agents_section_->items()[static_cast<std::size_t>(index)];
-    std::string text = transcript_for_agent(id);
-    if (text.empty() && id.find(':') == std::string::npos) {
-        text = visible_chat_transcript(id);
+    open_agent_view(id);
+}
+
+void ChatApp::on_subagent_delta(const char* delta, void* user_data) {
+    if (delta == nullptr || user_data == nullptr || delta[0] == '\0') {
+        return;
     }
-    tuinator::Rect viewport{};
-    if (main_column_ != nullptr) {
-        viewport = main_column_->bounds();
+    auto* ctx = static_cast<SubAgentCallbackCtx*>(user_data);
+    if (ctx->app == nullptr) {
+        return;
     }
-    agent_transcript_->open(id, text, viewport);
-    app_.repaint_all();
+    std::lock_guard<std::mutex> lock(ctx->app->state_mu_);
+    ctx->app->pending_subagent_streams_.push_back(SubAgentStreamUpdate{
+        .agent_id = ctx->agent_id,
+        .turn_index = ctx->turn_index,
+        .delta = delta,
+    });
+}
+
+void ChatApp::on_subagent_done(int ok, const char* error, const char* answer, void* user_data) {
+    if (user_data == nullptr) {
+        return;
+    }
+    auto* ctx = static_cast<SubAgentCallbackCtx*>(user_data);
+    if (ctx->app == nullptr) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(ctx->app->state_mu_);
+    ctx->app->pending_subagent_streams_.push_back(SubAgentStreamUpdate{
+        .agent_id = ctx->agent_id,
+        .turn_index = ctx->turn_index,
+        .finished = true,
+        .ok = ok != 0,
+        .error = error != nullptr ? std::string(error) : std::string{},
+        .answer = answer != nullptr ? std::string(answer) : std::string{},
+    });
+}
+
+void ChatApp::start_subagent_turn(const std::string& agent_id, const std::string& text) {
+    if (agent_id.empty() || text.empty()) {
+        return;
+    }
+    std::size_t turn_index = 0;
+    const std::string sent_at = message_time_now_iso_utc();
+    ChatTurn turn{
+        .user = text,
+        .user_sent_at = sent_at,
+        .user_time_label = format_message_time_label(sent_at, message_time_clock_),
+        .assistant = "",
+        .assistant_author_label = agent_id,
+        .status = TurnStatus::Running,
+    };
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (viewed_agent_id_ == agent_id) {
+            turn_index = turns_.size();
+            turns_.push_back(turn);
+            subagent_turns_[agent_id] = turns_;
+        } else {
+            auto& vec = subagent_turns_[agent_id];
+            turn_index = vec.size();
+            vec.push_back(turn);
+        }
+    }
+    subagent_busy_[agent_id] = true;
+    update_agent_live_status(agent_id, "running", "THINKING");
+    publish_agent_state("");
+    if (viewed_agent_id_ == agent_id) {
+        ensure_turn_widgets(turn_index + 1);
+        sync_turn_view(turn_index, turn, true, true, turn_index);
+        sync_empty_state();
+        flush_chat_layout(true);
+        focus_input();
+    }
+
+    auto ctx = std::make_unique<SubAgentCallbackCtx>(SubAgentCallbackCtx{
+        .app = this,
+        .agent_id = agent_id,
+        .turn_index = turn_index,
+    });
+    SubAgentCallbackCtx* raw_ctx = ctx.get();
+    subagent_ctxs_.push_back(std::move(ctx));
+    const uint64_t handle = taiji_handle_;
+    subagent_threads_.emplace_back([handle, agent_id, text, raw_ctx]() {
+        std::vector<char> id_buf(agent_id.begin(), agent_id.end());
+        id_buf.push_back('\0');
+        std::vector<char> goal_buf(text.begin(), text.end());
+        goal_buf.push_back('\0');
+        taiji_chat_agent(handle, id_buf.data(), goal_buf.data(), nullptr, &ChatApp::on_subagent_delta,
+                         &ChatApp::on_subagent_done, raw_ctx);
+    });
+}
+
+void ChatApp::submit_subagent_message(const std::string& agent_id, const std::string& text) {
+    if (agent_id.empty() || text.empty()) {
+        return;
+    }
+    if (subagent_busy_.count(agent_id) && subagent_busy_[agent_id]) {
+        auto& q = subagent_queues_[agent_id];
+        q.push_back(text);
+        set_footer_status("Queued for " + agent_id + " (" + std::to_string(q.size()) + ")");
+        return;
+    }
+    start_subagent_turn(agent_id, text);
+}
+
+void ChatApp::record_agent_message(const std::string& from, const std::string& to, const std::string& text,
+                                   bool expect_reply, bool is_reply) {
+    if (text.empty() && from.empty() && to.empty()) {
+        return;
+    }
+    const std::string root_id = active_primary_agent_id_.empty() ? std::string("Taiji") : active_primary_agent_id_;
+    const std::string out_label = is_reply
+        ? (to.empty() ? ("● " + from) : ("→ Reply to " + to))
+        : (expect_reply ? ("→ Message to " + to + " (expects reply)") : ("→ Message to " + to));
+    const std::string in_label = is_reply
+        ? ("← Reply from " + from)
+        : (expect_reply ? ("← Message from " + from + " (expects reply)") : ("← Message from " + from));
+
+    auto append_to_agent = [&](const std::string& agent_id, const std::string& label) {
+        if (agent_id.empty()) {
+            return;
+        }
+        if (agent_id == root_id || agent_id == "parent") {
+            if (!is_viewing_subagent()) {
+                std::size_t tidx = 0;
+                {
+                    std::lock_guard<std::mutex> lock(state_mu_);
+                    if (turns_.empty()) {
+                        turns_.push_back(ChatTurn{.status = TurnStatus::Running});
+                    }
+                    tidx = turns_.size() - 1;
+                }
+                ensure_turn_widgets(tidx + 1);
+                if (tidx < turn_views_.size() && turn_views_[tidx].activity != nullptr) {
+                    turn_views_[tidx].activity->add_agent_message(label, text);
+                    ChatTurn t;
+                    {
+                        std::lock_guard<std::mutex> lock(state_mu_);
+                        t = turns_[tidx];
+                    }
+                    sync_turn_view(tidx, t, false, false, tidx);
+                    sync_empty_state();
+                    request_chat_layout_refresh();
+                }
+            } else if (root_turns_backed_up_) {
+                if (root_turns_backup_.empty()) {
+                    root_turns_backup_.push_back(ChatTurn{.status = TurnStatus::Done});
+                }
+                const std::size_t tidx = root_turns_backup_.size() - 1;
+                if (root_activity_backup_.size() <= tidx) {
+                    root_activity_backup_.resize(tidx + 1);
+                }
+                if (root_activity_backup_[tidx] == nullptr) {
+                    root_activity_backup_[tidx] = std::make_unique<ActivityLog>(thinking_style_, theme_.muted);
+                }
+                root_activity_backup_[tidx]->add_agent_message(label, text);
+            }
+            return;
+        }
+
+        const std::size_t tidx = ensure_live_subagent_turn(agent_id);
+        // Remember for future opens via subagent_activity_ using a Thinking/AgentMessage-compatible entry.
+        ToolEventUpdate ev;
+        ev.kind = ToolEventUpdate::Kind::Thought;
+        ev.turn_index = tidx;
+        ev.subagent_id = agent_id;
+        ev.tool_name = "agent_message";
+        ev.args = label;
+        ev.text = text;
+        subagent_activity_[agent_id][tidx].push_back(ev);
+        if (viewed_agent_id_ == agent_id) {
+            ensure_turn_widgets(tidx + 1);
+            if (tidx < turn_views_.size() && turn_views_[tidx].activity != nullptr) {
+                turn_views_[tidx].activity->add_agent_message(label, text);
+                ChatTurn t;
+                {
+                    std::lock_guard<std::mutex> lock(state_mu_);
+                    if (tidx >= turns_.size()) {
+                        turns_ = subagent_turns_[agent_id];
+                    }
+                    t = turns_[tidx];
+                }
+                sync_turn_view(tidx, t, false, false, tidx);
+                sync_empty_state();
+                request_chat_layout_refresh();
+            }
+        }
+    };
+
+    auto resolve_canonical = [&](const std::string& raw) -> std::string {
+        auto ieq = [](const std::string& a, const std::string& b) {
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                if (std::tolower(static_cast<unsigned char>(a[i])) !=
+                    std::tolower(static_cast<unsigned char>(b[i]))) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (ieq(raw, root_id) || ieq(raw, "parent")) {
+            return root_id;
+        }
+        for (const std::string& sid : live_subagent_ids_) {
+            if (ieq(sid, raw)) {
+                return sid;
+            }
+        }
+        return raw;
+    };
+
+    const std::string canon_from = resolve_canonical(from);
+    const std::string canon_to = to.empty() ? std::string{} : resolve_canonical(to);
+    append_to_agent(canon_from, out_label);
+    if (!canon_to.empty() && canon_to != canon_from) {
+        append_to_agent(canon_to, in_label);
+    }
 }
 
 void ChatApp::refresh_chat_header() {
@@ -5863,6 +6502,7 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
         std::free(error);
     }
 
+    close_agent_transcript_for_session_switch();
     if (!try_reattach_worker_for_session(session_id)) {
         reload_turns_from_backend();
     } else {
@@ -5972,6 +6612,7 @@ void ChatApp::delete_project(const std::string& project_root) {
     new_session_composer_drafts_.erase(project);
 
     if (deleting_current) {
+        close_agent_transcript_for_session_switch();
         {
             std::lock_guard<std::mutex> lock(state_mu_);
             turns_.clear();
@@ -6034,6 +6675,7 @@ void ChatApp::delete_session(const std::string& project_root, const std::string&
     }
 
     if (deleting_current) {
+        close_agent_transcript_for_session_switch();
         {
             std::lock_guard<std::mutex> lock(state_mu_);
             turns_.clear();
@@ -6113,6 +6755,13 @@ void ChatApp::create_standalone_project(const std::string& name) {
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
     worker_busy_ = false;
     has_active_turn_ = false;
 
@@ -6128,6 +6777,7 @@ void ChatApp::create_standalone_project(const std::string& name) {
         std::free(error);
     }
 
+    close_agent_transcript_for_session_switch();
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns_.clear();
@@ -6169,6 +6819,13 @@ void ChatApp::open_workspace_folder(const std::string& path) {
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
     worker_busy_ = false;
     has_active_turn_ = false;
 
@@ -6185,6 +6842,7 @@ void ChatApp::open_workspace_folder(const std::string& path) {
         std::free(error);
     }
 
+    close_agent_transcript_for_session_switch();
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns_.clear();
@@ -6271,6 +6929,13 @@ void ChatApp::create_new_session(const std::string& project_root) {
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
     worker_busy_ = false;
     has_active_turn_ = false;
 
@@ -6287,6 +6952,7 @@ void ChatApp::create_new_session(const std::string& project_root) {
         std::free(error);
     }
 
+    close_agent_transcript_for_session_switch();
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns_.clear();
@@ -6402,6 +7068,13 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
     if (worker_.joinable()) {
         worker_.join();
     }
+    for (std::thread& t : subagent_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+    subagent_threads_.clear();
+    subagent_ctxs_.clear();
 
     has_active_turn_ = false;
     worker_busy_ = false;
@@ -6487,6 +7160,109 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
     }
 
     pump_worker();
+}
+
+std::size_t ChatApp::ensure_live_subagent_turn(const std::string& id, const std::string& prompt) {
+    auto& vec = subagent_turns_[id];
+    auto& act = subagent_activity_[id];
+    if (!prompt.empty()) {
+        if (!vec.empty() && vec.back().user == prompt && vec.back().status == TurnStatus::Running) {
+            if (act.size() < vec.size()) {
+                act.resize(vec.size());
+            }
+            return vec.size() - 1;
+        }
+        const std::string sent_at = message_time_now_iso_utc();
+        ChatTurn turn{
+            .user = prompt,
+            .user_sent_at = sent_at,
+            .user_time_label = format_message_time_label(sent_at, message_time_clock_),
+            .assistant = "",
+            .assistant_author_label = id,
+            .status = TurnStatus::Running,
+        };
+        vec.push_back(std::move(turn));
+        act.resize(vec.size());
+        return vec.size() - 1;
+    }
+    if (vec.empty()) {
+        ChatTurn turn{
+            .assistant = "",
+            .assistant_author_label = id,
+            .status = TurnStatus::Running,
+        };
+        vec.push_back(std::move(turn));
+        act.resize(vec.size());
+    } else if (act.size() < vec.size()) {
+        act.resize(vec.size());
+    }
+    return vec.size() - 1;
+}
+
+void ChatApp::route_subagent_tool_event(const ToolEventUpdate& update) {
+    const std::string& sub_id = update.subagent_id;
+    if (sub_id.empty()) {
+        return;
+    }
+    const std::size_t tidx = ensure_live_subagent_turn(sub_id);
+    ToolEventUpdate stored = update;
+    stored.turn_index = tidx;
+    subagent_activity_[sub_id][tidx].push_back(stored);
+
+    // Keep AGENTS panel live status accurate even when the primary worker is idle.
+    switch (update.kind) {
+    case ToolEventUpdate::Kind::ToolCall:
+        if (update.is_ask_user || update.tool_name == "ask_user") {
+            update_agent_live_status(sub_id, "waiting", "WAITING");
+        } else {
+            agent_active_tool_[sub_id] = update.tool_name;
+            if (update.tool_name == "delegate_task") {
+                update_agent_live_status(sub_id, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(sub_id, "running", "TOOL:" + shorten_agent_tool_name(update.tool_name));
+            }
+        }
+        publish_agent_state("");
+        break;
+    case ToolEventUpdate::Kind::Observation: {
+        agent_active_tool_.erase(sub_id);
+        if (pending_agent_questions_.count(sub_id) > 0) {
+            update_agent_live_status(sub_id, "waiting", "ASKING");
+        } else {
+            const auto cit = agent_active_children_.find(sub_id);
+            if (cit != agent_active_children_.end() && !cit->second.empty()) {
+                update_agent_live_status(sub_id, "waiting", "WAITING");
+            } else {
+                update_agent_live_status(sub_id, "running", "THINKING");
+            }
+        }
+        publish_agent_state("");
+        break;
+    }
+    default:
+        break;
+    }
+
+    if (viewed_agent_id_ == sub_id) {
+        ChatTurn current;
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            if (tidx >= turns_.size()) {
+                turns_ = subagent_turns_[sub_id];
+            }
+            current = turns_[tidx];
+        }
+        const bool live_busy = (subagent_busy_.count(sub_id) && subagent_busy_[sub_id]) ||
+                               (agent_live_status_.count(sub_id) && agent_live_status_[sub_id].first == "running");
+        const bool active = live_busy && current.status == TurnStatus::Running;
+        ensure_turn_widgets(tidx + 1);
+        sync_turn_view(tidx, current, active, active, tidx);
+        apply_tool_event(stored, false);
+        sync_turn_view(tidx, current, active, active, tidx);
+        sync_empty_state();
+        request_chat_layout_refresh();
+        scroll_chat_to_bottom(false);
+    }
 }
 
 void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_agent_status) {
@@ -6599,7 +7375,11 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_a
         view.activity->begin_thinking();
         break;
     case ToolEventUpdate::Kind::Thought:
-        view.activity->add_thought(update.text, update.duration_ms);
+        if (update.tool_name == "agent_message") {
+            view.activity->add_agent_message(update.args, update.text);
+        } else {
+            view.activity->add_thought(update.text, update.duration_ms);
+        }
         break;
     }
     refresh_turn_view(update.turn_index);
@@ -6613,8 +7393,7 @@ bool ChatApp::apply_pending_updates() {
     std::deque<ToolEventUpdate> tool_events;
     TerminalUpdate terminal{};
     bool has_terminal = false;
-    QuestionPromptUpdate question_prompt{};
-    bool has_question_prompt = false;
+    std::deque<QuestionPromptUpdate> question_prompts;
     PendingSttUpdate stt_update{};
     bool has_stt = false;
     std::string stt_partial;
@@ -6649,9 +7428,11 @@ bool ChatApp::apply_pending_updates() {
             has_terminal = true;
             has_pending_terminal_ = false;
         }
+        if (!pending_question_prompts_.empty()) {
+            question_prompts.swap(pending_question_prompts_);
+        }
         if (has_pending_question_prompt_) {
-            question_prompt = pending_question_prompt_;
-            has_question_prompt = true;
+            question_prompts.push_back(std::move(pending_question_prompt_));
             has_pending_question_prompt_ = false;
         }
         if (has_pending_stt_) {
@@ -6757,16 +7538,184 @@ bool ChatApp::apply_pending_updates() {
         publish_agent_state("");
     }
     std::vector<ChatApp::SubAgentNote> subagent_notes;
+    std::vector<ChatApp::AgentMsgNote> agent_messages;
+    std::vector<ChatApp::SubAgentStreamUpdate> subagent_streams;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         subagent_notes.swap(pending_subagent_notes_);
+        agent_messages.swap(pending_agent_messages_);
+        subagent_streams.swap(pending_subagent_streams_);
     }
     if (!subagent_notes.empty()) {
         changed = true;
         for (const SubAgentNote& note : subagent_notes) {
+            if (!note.id.empty() && note.status != "gone") {
+                SubAgentInfo& info = subagent_info_[note.id];
+                info.id = note.id;
+                if (!note.persona.empty()) {
+                    info.persona = note.persona;
+                }
+                if (!note.parent_id.empty()) {
+                    info.parent_id = note.parent_id;
+                }
+                if (!note.execution_mode.empty()) {
+                    info.execution_mode = note.execution_mode;
+                }
+                if (!note.context_mode.empty()) {
+                    info.context_mode = note.context_mode;
+                }
+                if (note.has_persistent) {
+                    info.persistent = note.persistent;
+                }
+                if (note.display_start_index > 0) {
+                    info.display_start_index = note.display_start_index;
+                }
+                if (note.has_interactive) {
+                    info.interactive = note.interactive;
+                } else if (note.execution_mode == "async") {
+                    info.interactive = true;
+                } else if (note.execution_mode == "sync") {
+                    info.interactive = false;
+                }
+                info.status = note.status;
+            }
+            if (note.status == "gone") {
+                subagent_info_.erase(note.id);
+            }
             note_subagent(note.id, note.status, note.parent_id);
+            if (!is_viewing_subagent() && !note.id.empty() && note.status != "gone" &&
+                (note.status == "running" || note.status == "idle" || note.status == "done" ||
+                 note.status == "error")) {
+                std::size_t p_idx = 0;
+                bool has_parent_turn = false;
+                {
+                    std::lock_guard<std::mutex> lock(state_mu_);
+                    if (!turns_.empty()) {
+                        p_idx = turns_.size() - 1;
+                        has_parent_turn = true;
+                    }
+                }
+                if (has_parent_turn && !note.parent_id.empty()) {
+                    ensure_turn_widgets(p_idx + 1);
+                    if (p_idx < turn_views_.size() && turn_views_[p_idx].activity != nullptr) {
+                        const auto& st_it = agent_live_status_.find(note.id);
+                        const std::string badge =
+                            st_it != agent_live_status_.end() ? st_it->second.second : note.status;
+                        const auto& info_it = subagent_info_.find(note.id);
+                        const std::string mode =
+                            !note.execution_mode.empty()
+                                ? note.execution_mode
+                                : (info_it != subagent_info_.end() ? info_it->second.execution_mode : std::string{});
+                        turn_views_[p_idx].activity->upsert_subagent_link(note.id, badge, mode, note.prompt);
+                        ChatTurn pt;
+                        {
+                            std::lock_guard<std::mutex> lock(state_mu_);
+                            pt = turns_[p_idx];
+                        }
+                        sync_turn_view(p_idx, pt, false, false, p_idx);
+                        request_chat_layout_refresh();
+                    }
+                }
+            }
+            if (note.status == "running" && !note.prompt.empty()) {
+                const std::size_t tidx = ensure_live_subagent_turn(note.id, note.prompt);
+                if (viewed_agent_id_ == note.id) {
+                    {
+                        std::lock_guard<std::mutex> lock(state_mu_);
+                        turns_ = subagent_turns_[note.id];
+                    }
+                    ensure_turn_widgets(tidx + 1);
+                    sync_turn_view(tidx, subagent_turns_[note.id][tidx], true, true, tidx);
+                    sync_empty_state();
+                    request_chat_layout_refresh();
+                }
+            } else if (note.status == "idle" || note.status == "done") {
+                auto it = subagent_turns_.find(note.id);
+                if (it != subagent_turns_.end() && !it->second.empty() &&
+                    it->second.back().status == TurnStatus::Running) {
+                    it->second.back().status = TurnStatus::Done;
+                    const std::size_t tidx = it->second.size() - 1;
+                    if (viewed_agent_id_ == note.id) {
+                        {
+                            std::lock_guard<std::mutex> lock(state_mu_);
+                            if (tidx < turns_.size()) {
+                                turns_[tidx] = it->second.back();
+                            }
+                        }
+                        ensure_turn_widgets(tidx + 1);
+                        sync_turn_view(tidx, it->second.back(), false, false, tidx);
+                        request_chat_layout_refresh();
+                    }
+                }
+            }
         }
         publish_agent_state("");
+    }
+    if (!agent_messages.empty()) {
+        changed = true;
+        for (const AgentMsgNote& am : agent_messages) {
+            record_agent_message(am.from, am.to, am.text, am.expect_reply, am.is_reply);
+        }
+    }
+    for (const SubAgentStreamUpdate& su : subagent_streams) {
+        changed = true;
+        std::size_t tidx = su.turn_index;
+        if (tidx == std::numeric_limits<std::size_t>::max()) {
+            tidx = ensure_live_subagent_turn(su.agent_id);
+        }
+        auto& vec = subagent_turns_[su.agent_id];
+        if (tidx >= vec.size()) {
+            continue;
+        }
+        ChatTurn& st_turn = vec[tidx];
+        if (!su.delta.empty()) {
+            st_turn.assistant += su.delta;
+        }
+        if (su.finished) {
+            subagent_busy_[su.agent_id] = false;
+            if (su.ok) {
+                if (st_turn.assistant.empty() && !su.answer.empty()) {
+                    st_turn.assistant = su.answer;
+                }
+                st_turn.status = TurnStatus::Done;
+                update_agent_live_status(su.agent_id, "done", "DONE");
+            } else {
+                if (st_turn.assistant.empty()) {
+                    st_turn.assistant = su.error.empty() ? "Error" : su.error;
+                }
+                st_turn.status = TurnStatus::Done;
+                update_agent_live_status(su.agent_id, "error", "ERROR");
+            }
+            publish_agent_state("");
+            // Drain next queued user message for this async subagent if one is waiting.
+            if (auto qit = subagent_queues_.find(su.agent_id); qit != subagent_queues_.end() && !qit->second.empty()) {
+                const std::string next_text = std::move(qit->second.front());
+                qit->second.pop_front();
+                start_subagent_turn(su.agent_id, next_text);
+            }
+        }
+        if (viewed_agent_id_ == su.agent_id) {
+            {
+                std::lock_guard<std::mutex> lock(state_mu_);
+                if (tidx >= turns_.size()) {
+                    turns_ = vec;
+                } else {
+                    turns_[tidx] = st_turn;
+                }
+            }
+            const bool live_busy = (subagent_busy_.count(su.agent_id) && subagent_busy_[su.agent_id]) ||
+                                   (agent_live_status_.count(su.agent_id) &&
+                                    agent_live_status_[su.agent_id].first == "running");
+            const bool active = live_busy && st_turn.status == TurnStatus::Running;
+            ensure_turn_widgets(tidx + 1);
+            if (!su.delta.empty() && tidx < turn_views_.size() && turn_views_[tidx].activity != nullptr) {
+                turn_views_[tidx].activity->end_thinking();
+            }
+            sync_turn_view(tidx, st_turn, active, active, tidx);
+            sync_empty_state();
+            request_chat_layout_refresh();
+            scroll_chat_to_bottom(false);
+        }
     }
 
     if (actor_chrome_refresh) {
@@ -6932,9 +7881,19 @@ bool ChatApp::apply_pending_updates() {
         }
     }
 
-    if (has_question_prompt) {
+    if (!question_prompts.empty()) {
         changed = true;
-        show_question_prompt(question_prompt);
+        for (const QuestionPromptUpdate& qp : question_prompts) {
+            pending_agent_questions_[qp.subagent_id] = qp;
+            if (!qp.subagent_id.empty()) {
+                update_agent_live_status(qp.subagent_id, "waiting", "ASKING");
+                publish_agent_state("");
+            }
+            if (qp.subagent_id == viewed_agent_id_) {
+                show_question_prompt(qp);
+                refresh_viewed_agent_chrome();
+            }
+        }
     }
 
     bool has_pending_compact = false;
@@ -7003,8 +7962,12 @@ bool ChatApp::apply_pending_updates() {
     if (!tool_events.empty()) {
         changed = true;
     }
-    if (worker_visible) {
-        for (const auto& event : tool_events) {
+    for (const auto& event : tool_events) {
+        if (!event.subagent_id.empty()) {
+            route_subagent_tool_event(event);
+            continue;
+        }
+        if (worker_visible) {
             apply_tool_event(event);
         }
     }
@@ -7102,6 +8065,7 @@ void ChatApp::apply_agent_event_for_test(const char* event_json) {
 }
 
 void ChatApp::apply_switched_session_settings_for_test(const std::string& settings_json) {
+    close_agent_transcript_for_session_switch();
     show_actor_state_for_settings(settings_json);
 }
 
@@ -7117,6 +8081,7 @@ void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
     agent_live_status_.clear();
     agent_active_tool_.clear();
     agent_active_children_.clear();
+    subagent_info_.clear();
     active_primary_agent_id_.clear();
     const bool session_actively_running = worker_busy_ && is_worker_session_visible();
     for (const std::string& obj : json_extract_object_array(settings_json, "subagents")) {
@@ -7126,6 +8091,25 @@ void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
         if (id.empty()) {
             continue;
         }
+        SubAgentInfo info;
+        info.id = id;
+        info.persona = json_extract_string(obj, "persona");
+        info.parent_id = parent_id;
+        info.persistent = json_extract_bool(obj, "persistent");
+        info.execution_mode = json_extract_string(obj, "execution_mode");
+        info.context_mode = json_extract_string(obj, "context_mode");
+        info.display_start_index = static_cast<int>(json_extract_int(obj, "display_start_index", 0));
+        info.status = st;
+        if (obj.find("\"interactive\"") != std::string::npos) {
+            info.interactive = json_extract_bool(obj, "interactive");
+        } else if (info.execution_mode == "async") {
+            info.interactive = true;
+        } else if (info.execution_mode == "sync") {
+            info.interactive = false;
+        } else {
+            info.interactive = info.persistent;
+        }
+        subagent_info_[id] = std::move(info);
         add_unique_name(live_subagent_ids_, id);
         if (!parent_id.empty()) {
             agent_parents_[id] = parent_id;
@@ -7225,28 +8209,84 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
             self->has_pending_actor_state_summary_ = true;
         }
     }
+    if (json_extract_string(json, "type") == "agent_message") {
+        const std::string data_json = json_extract_value(json, "data");
+        const std::string& src = data_json.empty() ? json : data_json;
+        AgentMsgNote am;
+        am.from = json_extract_string(src, "from");
+        am.to = json_extract_string(src, "to");
+        am.text = json_extract_string(json, "text");
+        if (am.text.empty()) {
+            am.text = json_extract_string(src, "text");
+        }
+        am.expect_reply = json_extract_bool(src, "expect_reply");
+        am.is_reply = json_extract_bool(src, "is_reply");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_agent_messages_.push_back(std::move(am));
+        return;
+    }
     if (json_extract_string(json, "type") == "subagent") {
         const std::string data_json = json_extract_value(json, "data");
-        const std::string id = json_extract_string(json, "text");
-        const std::string status = data_json.empty() ? json_extract_string(json, "status")
-                                                     : json_extract_string(data_json, "status");
-        const std::string parent_id = data_json.empty() ? json_extract_string(json, "parent_id")
-                                                        : json_extract_string(data_json, "parent_id");
+        const std::string& src = data_json.empty() ? json : data_json;
+        SubAgentNote note;
+        note.id = json_extract_string(json, "text");
+        if (note.id.empty()) {
+            note.id = json_extract_string(src, "id");
+        }
+        note.status = json_extract_string(src, "status");
+        if (note.status.empty()) {
+            note.status = "running";
+        }
+        note.parent_id = json_extract_string(src, "parent_id");
+        note.persona = json_extract_string(src, "persona");
+        note.prompt = json_extract_string(src, "prompt");
+        note.execution_mode = json_extract_string(src, "execution_mode");
+        note.context_mode = json_extract_string(src, "context_mode");
+        note.has_interactive = src.find("\"interactive\"") != std::string::npos;
+        if (note.has_interactive) {
+            note.interactive = json_extract_bool(src, "interactive");
+        }
+        note.has_persistent = src.find("\"persistent\"") != std::string::npos;
+        if (note.has_persistent) {
+            note.persistent = json_extract_bool(src, "persistent");
+        }
+        note.display_start_index = static_cast<int>(json_extract_int(src, "display_start_index", 0));
         std::lock_guard<std::mutex> lock(self->state_mu_);
-        self->pending_subagent_notes_.push_back({id, status.empty() ? "running" : status, parent_id});
+        self->pending_subagent_notes_.push_back(std::move(note));
         return;
     }
     {
         const std::string ev_type = json_extract_string(json, "type");
-        if (ev_type == "tool_call" || ev_type == "observation") {
-            const std::string data_json = json_extract_value(json, "data");
-            const std::string sub_id = data_json.empty() ? std::string{} : json_extract_string(data_json, "subagent_id");
-            if (!sub_id.empty()) {
+        const std::string data_json = json_extract_value(json, "data");
+        const std::string sub_id = data_json.empty() ? std::string{} : json_extract_string(data_json, "subagent_id");
+        if (!sub_id.empty()) {
+            if (ev_type == "message" && json_extract_bool(data_json, "delta")) {
+                const std::string delta = json_extract_string(json, "text");
+                if (!delta.empty()) {
+                    std::lock_guard<std::mutex> lock(self->state_mu_);
+                    self->pending_subagent_streams_.push_back(SubAgentStreamUpdate{
+                        .agent_id = sub_id,
+                        .turn_index = std::numeric_limits<std::size_t>::max(),
+                        .delta = delta,
+                    });
+                }
+                return;
+            }
+            if (ev_type == "tool_call" || ev_type == "observation") {
                 const std::string tool_name = json_extract_string(json, "tool_name");
                 const std::string next_status =
                     ev_type == "tool_call" ? ("tool:" + tool_name) : std::string("running");
                 std::lock_guard<std::mutex> lock(self->state_mu_);
-                self->pending_subagent_notes_.push_back({sub_id, next_status, ""});
+                SubAgentNote note;
+                note.id = sub_id;
+                note.status = next_status;
+                self->pending_subagent_notes_.push_back(std::move(note));
+            }
+            ToolEventUpdate update;
+            if (ChatApp::parse_tool_event(json, 0, update)) {
+                std::lock_guard<std::mutex> lock(self->state_mu_);
+                self->pending_tool_events_.push_back(std::move(update));
+                return;
             }
         }
     }
@@ -7306,16 +8346,21 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
         }
         return;
     }
-    if (!self->worker_busy_) {
-        return;
-    }
     if (json_extract_string(json, "type") == "user_prompt") {
         QuestionPromptUpdate prompt;
         if (parse_user_prompt_event(json, prompt.request_id, prompt.questions)) {
-            std::lock_guard<std::mutex> lock(self->state_mu_);
-            self->pending_question_prompt_ = std::move(prompt);
-            self->has_pending_question_prompt_ = true;
+            const std::string data_json = json_extract_value(json, "data");
+            if (!data_json.empty()) {
+                prompt.subagent_id = json_extract_string(data_json, "subagent_id");
+            }
+            if (!prompt.subagent_id.empty() || self->worker_busy_) {
+                std::lock_guard<std::mutex> lock(self->state_mu_);
+                self->pending_question_prompts_.push_back(std::move(prompt));
+            }
         }
+        return;
+    }
+    if (!self->worker_busy_) {
         return;
     }
 

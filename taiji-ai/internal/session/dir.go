@@ -97,3 +97,85 @@ func ClearDirBinding(root, workDir string) error {
 	}
 	return err
 }
+
+// LastSession records the most recently opened chat globally across projects,
+// folders, and standalone CHATS so restarting Taiji returns to that exact chat.
+type LastSession struct {
+	ProjectRoot string    `json:"project_root"`
+	SessionID   string    `json:"session_id"`
+	IsChats     bool      `json:"is_chats,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func lastSessionPath() (string, error) {
+	dir := config.GlobalStateDir()
+	if dir == "" {
+		return "", fmt.Errorf("cannot resolve global state dir")
+	}
+	return filepath.Join(dir, "last-session.json"), nil
+}
+
+// LoadLastSession reads the globally last opened chat pointer, if present.
+func LoadLastSession() (LastSession, bool, error) {
+	path, err := lastSessionPath()
+	if err != nil {
+		return LastSession{}, false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return LastSession{}, false, nil
+	}
+	if err != nil {
+		return LastSession{}, false, err
+	}
+	var last LastSession
+	if err := json.Unmarshal(raw, &last); err != nil {
+		return LastSession{}, false, fmt.Errorf("parse last session: %w", err)
+	}
+	if last.ProjectRoot == "" || last.SessionID == "" {
+		return LastSession{}, false, nil
+	}
+	return last, true, nil
+}
+
+// SaveLastSession persists the globally last opened chat pointer.
+func SaveLastSession(projectRoot, sessionID string, isChats bool) error {
+	if projectRoot == "" || sessionID == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(filepath.Clean(projectRoot))
+	if err != nil {
+		return err
+	}
+	path, err := lastSessionPath()
+	if err != nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	last := LastSession{
+		ProjectRoot: abs,
+		SessionID:   sessionID,
+		IsChats:     isChats,
+		UpdatedAt:   time.Now().UTC(),
+	}
+	raw, err := json.MarshalIndent(last, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
+}
+
+// ClearLastSession removes the globally last opened chat pointer, if any.
+func ClearLastSession() error {
+	path, err := lastSessionPath()
+	if err != nil {
+		return nil
+	}
+	err = os.Remove(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}

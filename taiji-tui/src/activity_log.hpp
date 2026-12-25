@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,8 @@ class ActivityLog : public tuinator::Widget {
     ActivityLog(tuinator::Style active_style, tuinator::Style muted_style);
 
     void clear();
+    /// Copies entries and display settings from another ActivityLog (used for read-only transcripts).
+    void copy_entries_from(const ActivityLog& source);
     /// Stops all running entries (turn finished or was cancelled).
     void finish_all();
 
@@ -42,6 +45,10 @@ class ActivityLog : public tuinator::Widget {
                      int64_t duration_ms, const std::string& skill_name = "", bool is_decision = false,
                      const std::string& decision_driver = "", bool is_ask_user = false);
     void finish_question(const std::string& args, const std::string& text, int64_t duration_ms);
+    void upsert_subagent_link(const std::string& subagent_id, const std::string& status, const std::string& mode,
+                              const std::string& prompt = "");
+    void add_agent_message(const std::string& direction_label, const std::string& text);
+    void set_on_open_subagent(std::function<void(const std::string&)> callback);
 
     bool has_entries() const { return !entries_.empty(); }
     bool has_running() const;
@@ -71,7 +78,7 @@ class ActivityLog : public tuinator::Widget {
     bool handle_event(const tuinator::Event& event) override;
 
   private:
-    enum class Scope { Thinking, Tool, MCP, Skill, Decision, Question, FileDiff };
+    enum class Scope { Thinking, Tool, MCP, Skill, Decision, Question, FileDiff, SubAgent, AgentMessage };
 
     enum class BodyLineKind : std::uint8_t { Normal, DiffHeader, DiffHunk, DiffSplit };
 
@@ -104,6 +111,9 @@ class ActivityLog : public tuinator::Widget {
         std::string skill_name;
         std::string decision_driver;
         std::string question_header;
+        std::string subagent_id;
+        std::string subagent_mode;
+        std::string subagent_status;
         std::string args;
         std::string body;
         bool spacer_after = false;
@@ -215,5 +225,6 @@ class ActivityLog : public tuinator::Widget {
     FileDiffLayout file_diff_layout_ = FileDiffLayout::Stacked;
     int layout_row_gap_ = 1;
     std::unordered_map<int, bool> mundane_cluster_open_;
+    std::function<void(const std::string&)> on_open_subagent_;
     // bounds_ is inherited from tuinator::Widget (hit-testing relies on it).
 };

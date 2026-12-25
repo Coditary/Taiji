@@ -21,4 +21,5 @@ func WireRuntimeTools(rt *runtime.Runtime) {
 		Config:    rt.Config,
 		WorkDir:   workDir,
 	})
+	EnableSendMessage(rt.Tools)
 }

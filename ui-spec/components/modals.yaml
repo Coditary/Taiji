@@ -1,12 +1,11 @@
 # Modal & Popup Overlays specification
-# Derived from: taiji-tui/src/settings_modal*, agent_transcript_view.*, composer_image_modal.*, session_context_menu.*
+# Derived from: taiji-tui/src/settings_modal*, composer_image_modal.*, session_context_menu.*
 version: 1
 id: modals
 
 targets:
   tui:
     - taiji-tui/src/settings_modal_ui.cpp
-    - taiji-tui/src/agent_transcript_view.cpp
     - taiji-tui/src/composer_image_modal.cpp
     - taiji-tui/src/session_context_menu.cpp
   web:
@@ -30,8 +29,13 @@ search_modal:
 
 agent_transcript_modal:
   test_id: agent.transcript-modal
-  read_only: true
+  read_only: sync_subagents_only
+  reuses_main_chat_renderer: true
   scrollable: true
+  interactive_agents: ["root", "async_subagent"]
+  read_only_agents: ["sync_subagent"]
+  cloned_context_divider: true
+  closes_on_session_switch: true
   close_keys: ["Escape"]
 
 composer_image_modal:

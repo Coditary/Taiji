@@ -310,3 +310,40 @@ TAIJI_TUI_TEST(startup_first_frame_without_session_keeps_saved_theme) {
         TAIJI_TUI_CHECK(*frame.main_background != tuinator::Rgb(26, 27, 38));
     }
 }
+
+/// Resumed sessions with saved persistent/async subagents must list them under AGENTS
+/// immediately on the first frame, without needing to switch chats or send a message first.
+TAIJI_TUI_TEST(startup_first_frame_shows_resumed_subagents_in_agents_panel) {
+    TempTree tree;
+    TAIJI_TUI_CHECK(!tree.root().empty());
+    if (tree.root().empty()) {
+        return;
+    }
+    const fs::path xdg = tree.root() / "xdg";
+    write_global_theme(xdg, "high_contrast");
+    write_resumed_session(tree.root(), "sesssubs", "SubChat", "SubMsgStart");
+    write_text(tree.root() / ".taiji" / "sessions" / "sesssubs" / "state.json",
+               "{\n"
+               "  \"id\": \"sesssubs\",\n"
+               "  \"name\": \"SubChat\",\n"
+               "  \"created_at\": \"2026-01-01T00:00:00Z\",\n"
+               "  \"goal\": \"tui-chat\",\n"
+               "  \"messages\": [\n"
+               "    {\"role\": \"user\", \"content\": \"SubMsgStart\"},\n"
+               "    {\"role\": \"assistant\", \"content\": \"ready\"}\n"
+               "  ],\n"
+               "  \"settings\": {\n"
+               "    \"subagents\": [\n"
+               "      {\"id\": \"Worker:1\", \"persona\": \"Worker\", \"parent_id\": \"Taiji\", \"persistent\": true, \"interactive\": true, \"execution_mode\": \"async\", \"context_mode\": \"clean\", \"status\": \"idle\"}\n"
+               "    ]\n"
+               "  }\n"
+               "}\n");
+
+    EnvScope env;
+    GoEnv go;
+    isolate_home(env, go, tree.root(), xdg);
+
+    const FirstFrame frame = present_once(tree.root());
+    TAIJI_TUI_CHECK(frame.screen.find("SubMsgStart") != std::string::npos);
+    TAIJI_TUI_CHECK(frame.screen.find("Worker:1") != std::string::npos);
+}

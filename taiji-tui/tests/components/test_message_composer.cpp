@@ -1,4 +1,5 @@
 #include <tuinator/backend/memory_backend.hpp>
+#include <tuinator/core/application.hpp>
 #include <tuinator/core/event.hpp>
 #include <tuinator/testing/app_driver.hpp>
 #include <tuinator/testing/widget_query.hpp>
@@ -10,6 +11,7 @@
 #include "speech_mic_button.hpp"
 #include "support/test_harness.hpp"
 #include "ui_test_ids.hpp"
+#include "ui_theme.hpp"
 
 #include <sstream>
 #include <string>
@@ -343,4 +345,89 @@ TAIJI_TUI_TEST(composer_grows_and_wraps_long_programmatic_text) {
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(box.height >= 6);
     TAIJI_TUI_CHECK(snap.find("ZweiteZeileEnde") != std::string::npos);
+}
+
+namespace {
+void restore_composer_test_theme() {
+    static tuinator::Application anchor(tuinator::MemoryTerminalBackend::create({1, 1}));
+    ui_apply_stylesheet(anchor, "dark");
+    ui_apply_corners_pref("rounded");
+}
+} // namespace
+
+TAIJI_TUI_TEST(composer_busy_border_keeps_normal_background_rounded) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+
+    tuinator::testing::AppDriver driver({80, 12}, std::move(bar));
+    ui_apply_stylesheet(driver.app(), "dark");
+    ui_apply_corners_pref("rounded");
+    mc->text_input()->sync_frame_border_style();
+    driver.present();
+
+    const tuinator::Rect box = mc->text_input()->bounds();
+    const tuinator::Rgb expected_bg = ui_main_bg();
+    const tuinator::Rgb wrong_bg = ui_input_chrome_fill();
+    TAIJI_TUI_CHECK(box.width >= 6 && box.height >= 4);
+    TAIJI_TUI_CHECK(!(expected_bg == wrong_bg));
+
+    mc->text_input()->set_chrome_busy(true);
+    driver.present();
+
+    const auto& cells = driver.backend().cells();
+    const int top = box.y;
+    const int bottom = box.y + box.height - 1;
+    const int left = box.x;
+    const int right = box.x + box.width - 1;
+    for (int x = left; x <= right; ++x) {
+        TAIJI_TUI_CHECK(cells[top][x].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[bottom][x].style.background_rgb == expected_bg);
+    }
+    for (int y = top; y <= bottom; ++y) {
+        TAIJI_TUI_CHECK(cells[y][left].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[y][right].style.background_rgb == expected_bg);
+    }
+    restore_composer_test_theme();
+}
+
+TAIJI_TUI_TEST(composer_busy_border_keeps_normal_hairlines_and_background_square) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+
+    tuinator::testing::AppDriver driver({80, 12}, std::move(bar));
+    ui_apply_stylesheet(driver.app(), "dark");
+    ui_apply_corners_pref("square");
+    mc->text_input()->sync_frame_border_style();
+    driver.present();
+
+    const tuinator::Rect box = mc->text_input()->bounds();
+    const tuinator::Rgb expected_bg = ui_main_bg();
+    TAIJI_TUI_CHECK(box.width >= 6 && box.height >= 4);
+
+    mc->text_input()->set_chrome_busy(true);
+    driver.present();
+
+    const auto& cells = driver.backend().cells();
+    const int top = box.y;
+    const int bottom = box.y + box.height - 1;
+    const int left = box.x;
+    const int right = box.x + box.width - 1;
+    for (int x = left + 1; x < right; ++x) {
+        TAIJI_TUI_CHECK(cells[top][x].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[bottom][x].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[top][x].glyph == "▁");
+        TAIJI_TUI_CHECK(cells[bottom][x].glyph == "▔");
+    }
+    for (int y = top + 1; y < bottom; ++y) {
+        TAIJI_TUI_CHECK(cells[y][left].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[y][right].style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(cells[y][left].glyph == "▕");
+        TAIJI_TUI_CHECK(cells[y][right].glyph == "▏");
+    }
+
+    restore_composer_test_theme();
 }

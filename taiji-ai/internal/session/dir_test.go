@@ -91,3 +91,30 @@ func TestDirBindingStoredUnderRuntimeRoot(t *testing.T) {
 		t.Fatalf("binding files = %d, want 1", len(entries))
 	}
 }
+
+func TestLastSessionRoundTripAndClear(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	if _, ok, err := LoadLastSession(); err != nil || ok {
+		t.Fatalf("expected no last session initially, got ok=%v err=%v", ok, err)
+	}
+
+	proj := t.TempDir()
+	if err := SaveLastSession(proj, "sess-42", true); err != nil {
+		t.Fatalf("SaveLastSession: %v", err)
+	}
+	got, ok, err := LoadLastSession()
+	if err != nil || !ok {
+		t.Fatalf("LoadLastSession: ok=%v err=%v", ok, err)
+	}
+	if got.SessionID != "sess-42" || !got.IsChats {
+		t.Fatalf("unexpected last session: %+v", got)
+	}
+
+	if err := ClearLastSession(); err != nil {
+		t.Fatalf("ClearLastSession: %v", err)
+	}
+	if _, ok, err := LoadLastSession(); err != nil || ok {
+		t.Fatalf("expected cleared last session, got ok=%v err=%v", ok, err)
+	}
+}

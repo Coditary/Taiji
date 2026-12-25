@@ -1201,6 +1201,86 @@ void ActivityLog::clear() {
     mark_layout_dirty();
 }
 
+void ActivityLog::copy_entries_from(const ActivityLog& source) {
+    entries_ = source.entries_;
+    for (Entry& entry : entries_) {
+        entry.body_cache_valid = false;
+    }
+    thinking_phase_streamed_ = source.thinking_phase_streamed_;
+    spinner_ms_ = source.spinner_ms_;
+    taiji_handle_ = source.taiji_handle_;
+    pipeline_title_ = source.pipeline_title_;
+    generating_tail_ = false;
+    trace_mode_ = source.trace_mode_;
+    file_diff_layout_ = source.file_diff_layout_;
+    layout_row_gap_ = source.layout_row_gap_;
+    mundane_cluster_open_ = source.mundane_cluster_open_;
+    on_open_subagent_ = source.on_open_subagent_;
+    hovered_entry_index_ = -1;
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void ActivityLog::set_on_open_subagent(std::function<void(const std::string&)> callback) {
+    on_open_subagent_ = std::move(callback);
+}
+
+void ActivityLog::upsert_subagent_link(const std::string& subagent_id, const std::string& status,
+                                       const std::string& mode, const std::string& prompt) {
+    if (subagent_id.empty()) {
+        return;
+    }
+    const bool is_running = (status == "running" || status == "thinking" || status == "THINKING" ||
+                             status == "WAITING" || status == "ASKING" || status.rfind("TOOL:", 0) == 0);
+    for (Entry& entry : entries_) {
+        if (entry.scope == Scope::SubAgent && entry.subagent_id == subagent_id) {
+            if (!status.empty()) {
+                entry.subagent_status = status;
+                entry.running = is_running;
+                entry.failed = (status == "error" || status == "ERROR");
+            }
+            if (!mode.empty()) {
+                entry.subagent_mode = mode;
+            }
+            if (!prompt.empty()) {
+                entry.body = prompt;
+                invalidate_body_cache(entry);
+            }
+            mark_dirty();
+            mark_layout_dirty();
+            return;
+        }
+    }
+    Entry entry;
+    entry.scope = Scope::SubAgent;
+    entry.subagent_id = subagent_id;
+    entry.name = subagent_id;
+    entry.subagent_mode = mode;
+    entry.subagent_status = status.empty() ? "THINKING" : status;
+    entry.body = prompt;
+    entry.running = is_running;
+    entry.failed = (status == "error" || status == "ERROR");
+    entry.started_at = std::chrono::steady_clock::now();
+    entries_.push_back(std::move(entry));
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void ActivityLog::add_agent_message(const std::string& direction_label, const std::string& text) {
+    if (direction_label.empty() && text.empty()) {
+        return;
+    }
+    Entry entry;
+    entry.scope = Scope::AgentMessage;
+    entry.name = direction_label;
+    entry.body = text;
+    entry.expanded = !text.empty();
+    entry.running = false;
+    entries_.push_back(std::move(entry));
+    mark_dirty();
+    mark_layout_dirty();
+}
+
 void ActivityLog::set_pipeline_title(std::string title) {
     if (pipeline_title_ == title) {
         return;
@@ -1244,6 +1324,12 @@ std::string ActivityLog::scope_label(Scope scope) {
     case Scope::Question:
         key = "scopes.question";
         break;
+    case Scope::SubAgent:
+        return "Subagent";
+    case Scope::AgentMessage:
+        return "Message";
+    case Scope::FileDiff:
+        return "Diff";
     }
     const std::string translated = ui_tr("tools", key);
     if (!translated.empty()) {
@@ -1262,6 +1348,12 @@ std::string ActivityLog::scope_label(Scope scope) {
         return "Decision";
     case Scope::Question:
         return "Question";
+    case Scope::SubAgent:
+        return "Subagent";
+    case Scope::AgentMessage:
+        return "Message";
+    case Scope::FileDiff:
+        return "Diff";
     }
     return "Tool";
 }
@@ -2211,6 +2303,19 @@ std::string ActivityLog::entry_title(const Entry& entry) const {
         }
         return text;
     }
+    if (entry.scope == Scope::SubAgent) {
+        std::string text = "Subagent " + entry.subagent_id;
+        if (!entry.subagent_mode.empty()) {
+            text += " (" + entry.subagent_mode + ")";
+        }
+        if (!entry.subagent_status.empty()) {
+            text += " · " + entry.subagent_status;
+        }
+        return text;
+    }
+    if (entry.scope == Scope::AgentMessage) {
+        return entry.name.empty() ? scope_label(entry.scope) : entry.name;
+    }
     if (entry.scope == Scope::Question) {
         const std::string q = scope_label(entry.scope);
         if (!entry.question_header.empty()) {
@@ -2234,6 +2339,12 @@ std::string ActivityLog::entry_title(const Entry& entry) const {
 }
 
 bool ActivityLog::entry_has_expandable_body(const Entry& entry) const {
+    if (entry.scope == Scope::SubAgent) {
+        return true;
+    }
+    if (entry.scope == Scope::AgentMessage) {
+        return has_non_blank_text(entry.body);
+    }
     if (entry.scope == Scope::Thinking || entry.scope == Scope::Decision || entry.scope == Scope::Question) {
         return true;
     }
@@ -2256,6 +2367,9 @@ bool ActivityLog::entry_has_expandable_body(const Entry& entry) const {
 bool ActivityLog::entry_header_expandable(const Entry& entry) const {
     if (entry.scope == Scope::FileDiff) {
         return false;
+    }
+    if (entry.scope == Scope::SubAgent) {
+        return true;
     }
     // A running tool has no body yet. Thinking does, and it grows while streaming.
     if (entry.running && entry.scope != Scope::Thinking) {
@@ -2516,7 +2630,7 @@ const std::vector<ActivityLog::BodyLine>& ActivityLog::body_lines(const Entry& e
     }
     Entry& cache_entry = const_cast<Entry&>(entry);
     std::vector<BodyLine> lines;
-    if (entry.scope == Scope::Thinking) {
+    if (entry.scope == Scope::Thinking || entry.scope == Scope::AgentMessage) {
         lines = thinking_body_lines(entry);
     } else if (entry.scope == Scope::Decision) {
         lines = decision_body_lines(entry);
@@ -2741,9 +2855,12 @@ bool ActivityLog::entry_visible_when_ignoring_tool_rows(std::size_t entry_index)
     case Scope::Question:
     case Scope::Decision:
     case Scope::Skill:
+    case Scope::SubAgent:
+    case Scope::AgentMessage:
         return true;
     case Scope::Tool:
     case Scope::MCP:
+    case Scope::FileDiff:
         break;
     }
     if (is_file_edit_tool(entry.name) && entry_followed_by_file_diff(entry_index)) {
@@ -2762,6 +2879,8 @@ bool ActivityLog::entry_is_prominent(const Entry& entry) const {
     case Scope::Decision:
     case Scope::Skill:
     case Scope::Thinking:
+    case Scope::SubAgent:
+    case Scope::AgentMessage:
         return true;
     case Scope::Tool:
     case Scope::MCP:
@@ -3356,7 +3475,12 @@ bool ActivityLog::handle_event(const tuinator::Event& event) {
             return true;
         }
         if (local_y == y && entry_header_expandable(entries_[row.entry_index])) {
-            entries_[row.entry_index].expanded = !entries_[row.entry_index].expanded;
+            Entry& clicked = entries_[row.entry_index];
+            if (clicked.scope == Scope::SubAgent && on_open_subagent_ && !clicked.subagent_id.empty()) {
+                on_open_subagent_(clicked.subagent_id);
+                return true;
+            }
+            clicked.expanded = !clicked.expanded;
             mark_dirty();
             mark_layout_dirty();
         }

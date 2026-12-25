@@ -84,6 +84,7 @@ import (
 	"github.com/coditary/taiji/internal/modelthink"
 	"github.com/coditary/taiji/internal/packs"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/permissions"
 	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/runtime"
 	"github.com/coditary/taiji/internal/server/web"
@@ -111,6 +112,7 @@ type runtimeHandle struct {
 
 	mu              sync.Mutex
 	cancel          context.CancelFunc
+	agentCancels    map[string]context.CancelFunc
 	lastTurnMetrics agent.RunMetrics
 	activeSkills    []string
 	onEvent         C.taiji_event_cb
@@ -246,13 +248,22 @@ func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t 
 	// afterwards misses the last chat on the first open of a local project.
 	_ = taijicfg.RegisterProject(cfg.Root, localMode != 0)
 
-	sess, resumed, err := resolveEmbedSession(cfg.Root, dir)
+	sess, resolvedRoot, resumed, err := resolveStartupSession(cfg.Root, dir, localMode != 0)
 	if err != nil {
 		setInitError(err.Error())
 		if errorOut != nil {
 			*errorOut = C.CString(err.Error())
 		}
 		return 0
+	}
+	if resolvedRoot != "" && resolvedRoot != cfg.Root {
+		if loadedCfg, loadErr := taijicfg.LoadAt(resolvedRoot, taijicfg.LoadOptions{Local: false}); loadErr == nil {
+			cfg = loadedCfg
+		} else {
+			cfg.Root = resolvedRoot
+		}
+		dir = resolvedRoot
+		_ = os.Chdir(resolvedRoot)
 	}
 	if sess != nil && !resumed {
 		if err := session.SaveDirBinding(cfg.Root, dir, sess.State.ID); err != nil {
@@ -576,6 +587,10 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		result, err = h.runCouncilChat(ctx, runGoal, providerID, actors, rt, sendDelta, eventHandler)
 		restoreActor()
 	} else {
+		bus := agent.SessionBus(h.session.State.ID)
+		h.ensureBusWakeup(bus)
+		ctx = agent.WithAgentBus(ctx, bus)
+		ctx = agent.WithAgentID(ctx, h.session.State.Settings.ActiveAgentID())
 		result, err = agent.Run(ctx, agent.RunRequest{
 			Goal:              runGoal,
 			Think:             h.thinkingLevel(),
@@ -1306,6 +1321,45 @@ func taiji_init_error() *C.char {
 	return C.CString(msg)
 }
 
+func resolveStartupSession(root, workDir string, localMode bool) (*session.Session, string, bool, error) {
+	if !localMode {
+		if last, ok, err := session.LoadLastSession(); err == nil && ok {
+			lastRoot := strings.TrimSpace(last.ProjectRoot)
+			if lastRoot != "" && strings.TrimSpace(last.SessionID) != "" {
+				if sess, loadErr := session.Load(lastRoot, last.SessionID); loadErr == nil {
+					return sess, lastRoot, true, nil
+				}
+			}
+		}
+	}
+	sess, resumed, err := resolveEmbedSession(root, workDir)
+	return sess, root, resumed, err
+}
+
+func saveLastSessionForHandle(h *runtimeHandle, projectRoot, sessionID string, isChats bool) {
+	if h == nil || h.localMode {
+		return
+	}
+	_ = session.SaveLastSession(projectRoot, sessionID, isChats)
+}
+
+func clearLastSessionIfMatches(projectRoot, sessionID string) {
+	last, ok, err := session.LoadLastSession()
+	if err != nil || !ok {
+		return
+	}
+	if projectRoot != "" {
+		if abs, err := filepath.Abs(filepath.Clean(projectRoot)); err == nil {
+			projectRoot = abs
+		}
+	}
+	if sessionID != "" && last.SessionID == sessionID && (projectRoot == "" || last.ProjectRoot == projectRoot) {
+		_ = session.ClearLastSession()
+	} else if sessionID == "" && projectRoot != "" && last.ProjectRoot == projectRoot {
+		_ = session.ClearLastSession()
+	}
+}
+
 func resolveEmbedSession(root, workDir string) (*session.Session, bool, error) {
 	if binding, ok, err := session.LoadDirBinding(root, workDir); err != nil {
 		return nil, false, err
@@ -1333,6 +1387,7 @@ func (h *runtimeHandle) ensureSession() (*session.Session, error) {
 	if err := session.SaveDirBinding(h.cfg.Root, h.workDir, sess.State.ID); err != nil {
 		return nil, err
 	}
+	saveLastSessionForHandle(h, h.cfg.Root, sess.State.ID, false)
 	h.setSession(sess)
 	_ = taijicfg.RegisterProject(h.cfg.Root, h.localMode)
 	return sess, nil
@@ -1369,6 +1424,7 @@ func (h *runtimeHandle) abandonCurrentDraft() error {
 	id := h.session.State.ID
 	h.setSession(nil)
 	_ = session.ClearDirBinding(projectRoot, h.workDir)
+	clearLastSessionIfMatches(projectRoot, id)
 	return session.Delete(projectRoot, id)
 }
 
@@ -1933,6 +1989,7 @@ func taiji_session_branch(handle C.uint64_t, throughTurn C.int32_t, errorOut **C
 		}
 		return 0
 	}
+	saveLastSessionForHandle(h, root, br.State.ID, false)
 	h.mu.Lock()
 	h.setSession(br)
 	h.mu.Unlock()
@@ -2087,6 +2144,7 @@ func taiji_session_switch(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 		}
 		return 0
 	}
+	saveLastSessionForHandle(h, root, sess.State.ID, isChats)
 	h.setSession(sess)
 	if !isChats {
 		_ = taijicfg.RegisterProject(root, h.localMode)
@@ -2162,6 +2220,7 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		}
 		return 0
 	}
+	saveLastSessionForHandle(h, root, sess.State.ID, isChats)
 	h.setSession(sess)
 	if !isChats {
 		_ = taijicfg.RegisterProject(root, h.localMode)
@@ -2223,6 +2282,7 @@ func taiji_session_delete(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 	}
 
 	_ = session.ClearDirBinding(h.cfg.Root, h.workDir)
+	clearLastSessionIfMatches(root, id)
 	h.setSession(nil)
 	return 1
 }
@@ -2272,6 +2332,7 @@ func taiji_project_delete(handle C.uint64_t, projectRoot *C.char, errorOut **C.c
 
 	if deletingCurrent {
 		_ = session.ClearDirBinding(h.cfg.Root, h.workDir)
+		clearLastSessionIfMatches(root, "")
 		h.setSession(nil)
 	}
 	return 1
@@ -2341,6 +2402,697 @@ func taiji_agent_transcript(handle C.uint64_t, agentID *C.char) *C.char {
 	text := session.FormatAgentTranscript(h.session.State.Settings, h.session.State.Messages, C.GoString(agentID))
 	h.mu.Unlock()
 	return C.CString(text)
+}
+
+//export taiji_cancel_agent
+func taiji_cancel_agent(handle C.uint64_t, agentID *C.char) {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return
+	}
+	id := strings.TrimSpace(C.GoString(agentID))
+	h.mu.Lock()
+	var cancel context.CancelFunc
+	if id != "" && h.agentCancels != nil {
+		cancel = h.agentCancels[id]
+	} else {
+		cancel = h.cancel
+	}
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+//export taiji_agent_transcript_view_json
+func taiji_agent_transcript_view_json(handle C.uint64_t, agentID *C.char) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString(`{"messages":[]}`)
+	}
+	h.mu.Lock()
+	view := session.AgentTranscriptView(h.session.State.Settings, h.session.State.Messages, C.GoString(agentID))
+	h.mu.Unlock()
+	data, err := json.Marshal(view)
+	if err != nil {
+		return C.CString(`{"messages":[]}`)
+	}
+	return C.CString(string(data))
+}
+
+func (h *runtimeHandle) ensureBusWakeup(bus *agent.AgentBus) {
+	if h == nil || bus == nil {
+		return
+	}
+	bus.SetOnDeliver(func(msg agent.AgentMessage) {
+		target := strings.TrimSpace(msg.To)
+		if target == "" {
+			return
+		}
+		h.mu.Lock()
+		sess := h.session
+		if sess == nil {
+			h.mu.Unlock()
+			return
+		}
+		if h.agentCancels == nil {
+			h.agentCancels = map[string]context.CancelFunc{}
+		}
+		if _, running := h.agentCancels[target]; running {
+			h.mu.Unlock()
+			return
+		}
+		sub, found := sess.State.Settings.FindSubAgent(target)
+		if found {
+			if !sub.IsInteractive() && !sub.Persistent {
+				h.mu.Unlock()
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			h.agentCancels[target] = cancel
+			h.mu.Unlock()
+			go h.runSubAgentFromMailbox(ctx, bus, target)
+			return
+		}
+		primaryID := sess.State.Settings.ActiveAgentID()
+		if strings.EqualFold(target, primaryID) || strings.EqualFold(target, "Taiji") {
+			if h.cancel != nil {
+				h.mu.Unlock()
+				return
+			}
+			if _, running := h.agentCancels[primaryID]; running {
+				h.mu.Unlock()
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			h.agentCancels[primaryID] = cancel
+			h.mu.Unlock()
+			go h.runRootFromMailbox(ctx, bus, primaryID)
+			return
+		}
+		h.mu.Unlock()
+	})
+}
+
+func sendAutoReplies(
+	bus *agent.AgentBus,
+	senderID string,
+	replyText string,
+	runErr error,
+	msgs []agent.AgentMessage,
+	tracker *agent.SentTargetsTracker,
+	maxHop int,
+	sendEvent func(events.Event),
+) []string {
+	if bus == nil {
+		return nil
+	}
+	targets := agent.CollectAutoReplyTargets(msgs, senderID, tracker)
+	if len(targets) == 0 {
+		return nil
+	}
+	text := strings.TrimSpace(replyText)
+	if runErr != nil {
+		text = fmt.Sprintf("[Error from %s]: %s", senderID, runErr.Error())
+	}
+	if text == "" {
+		return nil
+	}
+	var sent []string
+	for _, to := range targets {
+		err := bus.SendEnvelope(agent.AgentMessage{
+			From:        senderID,
+			To:          to,
+			Text:        text,
+			Hop:         maxHop,
+			IsReply:     true,
+			ExpectReply: false,
+		})
+		if err != nil {
+			continue
+		}
+		sent = append(sent, to)
+		if sendEvent != nil {
+			sendEvent(events.Event{
+				Type: events.TypeAgentMessage,
+				Text: text,
+				Data: map[string]any{
+					"from":         senderID,
+					"to":           to,
+					"hop":          maxHop,
+					"is_reply":     true,
+					"expect_reply": false,
+					"subagent_id":  senderID,
+				},
+			})
+		}
+	}
+	return sent
+}
+
+func (h *runtimeHandle) runRootFromMailbox(ctx context.Context, bus *agent.AgentBus, primaryID string) {
+	defer func() {
+		h.mu.Lock()
+		if h.agentCancels != nil {
+			delete(h.agentCancels, primaryID)
+		}
+		h.mu.Unlock()
+	}()
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		h.mu.Lock()
+		sess := h.session
+		userBusy := h.cancel != nil
+		onEvent := h.onEvent
+		onEventUser := h.onEventUser
+		h.mu.Unlock()
+		if sess == nil || userBusy {
+			return
+		}
+		msgs := bus.Drain(primaryID)
+		if len(msgs) == 0 {
+			return
+		}
+		var goalParts []string
+		maxHop := 0
+		for _, m := range msgs {
+			if m.Hop+1 > maxHop {
+				maxHop = m.Hop + 1
+			}
+			goalParts = append(goalParts, agent.FormatIncomingAgentMessage(m))
+		}
+		goalText := strings.Join(goalParts, "\n\n")
+		rt, err := h.getRuntime()
+		if err != nil {
+			return
+		}
+		sendEvent := func(ev events.Event) {
+			if onEvent == nil {
+				return
+			}
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			cJSON := C.CString(string(raw))
+			C.call_event(onEvent, cJSON, onEventUser)
+			C.free(unsafe.Pointer(cJSON))
+		}
+		tracker := agent.NewSentTargetsTracker()
+		runCtx := agent.WithAgentBus(ctx, bus)
+		runCtx = agent.WithAgentID(runCtx, primaryID)
+		runCtx = agent.WithAgentHop(runCtx, maxHop)
+		runCtx = agent.WithSentTargetsTracker(runCtx, tracker)
+
+		providerID := chatProviderID("", sess, h.cfg)
+		res, runErr := agent.Run(runCtx, agent.RunRequest{
+			Goal:             goalText,
+			Think:            h.thinkingLevel(),
+			ProviderID:       providerID,
+			Session:          sess,
+			Providers:        rt.Providers,
+			Tools:            rt.Tools,
+			Skills:           rt.Skills,
+			SkillsCatalog:    rt.SkillsCatalog,
+			Config:           h.cfg,
+			RAG:              rt.RAG,
+			Memory:           rt.Memory,
+			MCP:              rt.MCP,
+			DecisionProfiles: rt.DecisionProfiles,
+			PackIndex:        rt.PackIndex,
+			Hooks:            rt.Hooks,
+			Questions:        rt.Questions,
+			WorkDir:          h.workDir,
+		})
+		if runErr != nil {
+			sendAutoReplies(bus, primaryID, "", runErr, msgs, tracker, maxHop, sendEvent)
+			return
+		}
+		h.mu.Lock()
+		if h.session != nil {
+			_ = h.session.Save()
+		}
+		h.mu.Unlock()
+		answer := strings.TrimSpace(res.Answer)
+		sentReplies := sendAutoReplies(bus, primaryID, answer, nil, msgs, tracker, maxHop, sendEvent)
+		if len(sentReplies) == 0 && answer != "" {
+			sendEvent(events.Event{
+				Type: events.TypeAgentMessage,
+				Text: answer,
+				Data: map[string]any{
+					"from":         primaryID,
+					"to":           "",
+					"hop":          maxHop,
+					"is_reply":     true,
+					"expect_reply": false,
+				},
+			})
+		}
+	}
+}
+
+func (h *runtimeHandle) runSubAgentFromMailbox(ctx context.Context, bus *agent.AgentBus, targetID string) {
+	defer func() {
+		h.mu.Lock()
+		if h.agentCancels != nil {
+			delete(h.agentCancels, targetID)
+		}
+		h.mu.Unlock()
+	}()
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		msgs := bus.Drain(targetID)
+		if len(msgs) == 0 {
+			return
+		}
+		var goalParts []string
+		maxHop := 0
+		for _, m := range msgs {
+			if m.Hop+1 > maxHop {
+				maxHop = m.Hop + 1
+			}
+			goalParts = append(goalParts, agent.FormatIncomingAgentMessage(m))
+		}
+		goalText := strings.Join(goalParts, "\n\n")
+
+		h.mu.Lock()
+		sub, found := h.session.State.Settings.FindSubAgent(targetID)
+		sess := h.session
+		onEvent := h.onEvent
+		onEventUser := h.onEventUser
+		h.mu.Unlock()
+		if !found || sess == nil {
+			return
+		}
+		rt, err := h.getRuntime()
+		if err != nil {
+			return
+		}
+		sendEvent := func(ev events.Event) {
+			if onEvent == nil {
+				return
+			}
+			if ev.Data == nil {
+				ev.Data = map[string]any{}
+			}
+			ev.Data["subagent_id"] = targetID
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			cJSON := C.CString(string(raw))
+			C.call_event(onEvent, cJSON, onEventUser)
+			C.free(unsafe.Pointer(cJSON))
+		}
+		sendEvent(events.Event{
+			Type: events.TypeSubAgent,
+			Text: sub.ID,
+			Data: map[string]any{
+				"id":                  sub.ID,
+				"persona":             sub.Persona,
+				"parent_id":           sub.ParentID,
+				"status":              "running",
+				"persistent":          sub.Persistent,
+				"interactive":         sub.IsInteractive(),
+				"execution_mode":      sub.ExecutionMode,
+				"context_mode":        sub.ContextMode,
+				"display_start_index": sub.DisplayStartIndex,
+				"prompt":              goalText,
+			},
+		})
+		tracker := agent.NewSentTargetsTracker()
+		runCtx := agent.WithAgentBus(ctx, bus)
+		runCtx = agent.WithAgentID(runCtx, sub.ID)
+		runCtx = agent.WithAgentParentID(runCtx, sub.ParentID)
+		runCtx = agent.WithAgentHop(runCtx, maxHop)
+		runCtx = agent.WithSentTargetsTracker(runCtx, tracker)
+		if rt.Questions != nil {
+			runCtx = permissions.WithQuestionDecider(runCtx, rt.Questions, nil)
+			runCtx = question.AttachRun(runCtx, question.RunConfig{
+				SessionID: sess.State.ID,
+				OnAsk: func(r question.Request) {
+					sendEvent(events.Event{
+						Type:      events.TypeUserPrompt,
+						SessionID: sess.State.ID,
+						IsAskUser: true,
+						Data: map[string]any{
+							"request_id": r.ID,
+							"questions":  r.Questions,
+						},
+					})
+				},
+			})
+		}
+		maxSteps := 12
+		if h.cfg != nil && h.cfg.Agent.MaxSteps > 0 {
+			maxSteps = h.cfg.Agent.MaxSteps
+		}
+		providerID := chatProviderID("", sess, h.cfg)
+		res, runErr := agent.Run(runCtx, agent.RunRequest{
+			Goal:       goalText,
+			Think:      h.thinkingLevel(),
+			ProviderID: providerID,
+			Providers:  rt.Providers,
+			Tools:      rt.Tools,
+			Config:     h.cfg,
+			WorkDir:    h.workDir,
+			History:    append([]provider.Message(nil), sub.Messages...),
+			EventHandler: func(ev events.Event) {
+				switch ev.Type {
+				case events.TypeDone, events.TypeTurnMetrics, events.TypeMessage:
+					return
+				}
+				sendEvent(ev)
+			},
+			StreamDelta: func(delta string) error {
+				if delta == "" {
+					return nil
+				}
+				sendEvent(events.Event{
+					Type: events.TypeMessage,
+					Text: delta,
+					Data: map[string]any{"delta": true},
+				})
+				return nil
+			},
+			StreamThinkDelta: func(delta string) error {
+				if delta == "" {
+					return nil
+				}
+				sendEvent(events.Event{
+					Type: events.TypeThinkDelta,
+					Text: delta,
+				})
+				return nil
+			},
+			StreamThoughtStart: func(thoughtNum int) error {
+				sendEvent(events.Event{
+					Type: events.TypeThoughtStart,
+					Data: map[string]any{"thought_num": thoughtNum},
+				})
+				return nil
+			},
+			SubRun: agent.SubRunConfig{
+				Enabled:          true,
+				MaxSteps:         maxSteps,
+				SkipTurnRouter:   true,
+				SkipHooks:        true,
+				SkipMemoryPasses: true,
+			},
+		})
+		if runErr != nil {
+			sendEvent(events.Event{
+				Type: events.TypeSubAgent,
+				Text: sub.ID,
+				Data: map[string]any{"id": sub.ID, "parent_id": sub.ParentID, "status": "error", "interactive": sub.IsInteractive()},
+			})
+			sendAutoReplies(bus, sub.ID, "", runErr, msgs, tracker, maxHop, sendEvent)
+			return
+		}
+		transcript := res.Messages
+		if len(transcript) > 0 && transcript[0].Role == provider.RoleSystem {
+			transcript = transcript[1:]
+		}
+		h.mu.Lock()
+		h.session.State.Settings.KeepSubAgent(sub.ID, transcript)
+		_ = h.session.Save()
+		h.mu.Unlock()
+		sendEvent(events.Event{
+			Type: events.TypeSubAgent,
+			Text: sub.ID,
+			Data: map[string]any{
+				"id":                  sub.ID,
+				"persona":             sub.Persona,
+				"parent_id":           sub.ParentID,
+				"status":              "idle",
+				"persistent":          sub.Persistent,
+				"interactive":         sub.IsInteractive(),
+				"execution_mode":      sub.ExecutionMode,
+				"context_mode":        sub.ContextMode,
+				"display_start_index": sub.DisplayStartIndex,
+			},
+		})
+		sendAutoReplies(bus, sub.ID, res.Answer, nil, msgs, tracker, maxHop, sendEvent)
+	}
+}
+
+//export taiji_chat_agent
+func taiji_chat_agent(handle C.uint64_t, agentID *C.char, goal *C.char, providerName *C.char, onDelta C.taiji_delta_cb, onDone C.taiji_done_cb, userData unsafe.Pointer) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		cErr := C.CString("invalid taiji handle")
+		C.call_done(onDone, 0, cErr, nil, userData)
+		C.free(unsafe.Pointer(cErr))
+		return 0
+	}
+	targetID := strings.TrimSpace(C.GoString(agentID))
+	h.mu.Lock()
+	sub, found := h.session.State.Settings.FindSubAgent(targetID)
+	primaryID := h.session.State.Settings.ActiveAgentID()
+	h.mu.Unlock()
+	if targetID == "" || (!found && targetID == primaryID) {
+		return taiji_chat(handle, goal, providerName, onDelta, onDone, userData)
+	}
+	if !found {
+		cErr := C.CString("sub-agent not found")
+		C.call_done(onDone, 0, cErr, nil, userData)
+		C.free(unsafe.Pointer(cErr))
+		return 0
+	}
+	if !sub.IsInteractive() {
+		cErr := C.CString("sub-agent is read-only")
+		C.call_done(onDone, 0, cErr, nil, userData)
+		C.free(unsafe.Pointer(cErr))
+		return 0
+	}
+
+	goalText := strings.TrimSpace(C.GoString(goal))
+	providerID := chatProviderID(C.GoString(providerName), h.session, h.cfg)
+	rt, rtErr := h.getRuntime()
+	if rtErr != nil {
+		cErr := C.CString(rtErr.Error())
+		C.call_done(onDone, 0, cErr, nil, userData)
+		C.free(unsafe.Pointer(cErr))
+		return 0
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	h.mu.Lock()
+	if h.agentCancels == nil {
+		h.agentCancels = map[string]context.CancelFunc{}
+	}
+	h.agentCancels[targetID] = cancel
+	onEvent := h.onEvent
+	onEventUser := h.onEventUser
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		if h.agentCancels != nil {
+			delete(h.agentCancels, targetID)
+		}
+		h.mu.Unlock()
+	}()
+
+	sendEvent := func(ev events.Event) {
+		if onEvent == nil {
+			return
+		}
+		if ev.Data == nil {
+			ev.Data = map[string]any{}
+		}
+		ev.Data["subagent_id"] = targetID
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		cJSON := C.CString(string(raw))
+		C.call_event(onEvent, cJSON, onEventUser)
+		C.free(unsafe.Pointer(cJSON))
+	}
+
+	streamed := false
+	sendDelta := func(delta string) error {
+		if delta == "" {
+			return nil
+		}
+		streamed = true
+		cDelta := C.CString(delta)
+		C.call_delta(onDelta, cDelta, userData)
+		C.free(unsafe.Pointer(cDelta))
+		return nil
+	}
+
+	sendEvent(events.Event{
+		Type: events.TypeSubAgent,
+		Text: sub.ID,
+		Data: map[string]any{
+			"id":                  sub.ID,
+			"persona":             sub.Persona,
+			"parent_id":           sub.ParentID,
+			"status":              "running",
+			"persistent":          sub.Persistent,
+			"interactive":         true,
+			"execution_mode":      sub.ExecutionMode,
+			"context_mode":        sub.ContextMode,
+			"display_start_index": sub.DisplayStartIndex,
+			"prompt":              goalText,
+		},
+	})
+
+	maxSteps := 12
+	if h.cfg != nil && h.cfg.Agent.MaxSteps > 0 {
+		maxSteps = h.cfg.Agent.MaxSteps
+	}
+	if rt.Questions != nil {
+		ctx = permissions.WithQuestionDecider(ctx, rt.Questions, nil)
+		ctx = question.AttachRun(ctx, question.RunConfig{
+			SessionID: h.session.State.ID,
+			OnAsk: func(r question.Request) {
+				sendEvent(events.Event{
+					Type:      events.TypeUserPrompt,
+					SessionID: h.session.State.ID,
+					IsAskUser: true,
+					Data: map[string]any{
+						"request_id": r.ID,
+						"questions":  r.Questions,
+					},
+				})
+			},
+		})
+	}
+
+	bus := agent.SessionBus(h.session.State.ID)
+	h.ensureBusWakeup(bus)
+	ctx = agent.WithAgentBus(ctx, bus)
+	ctx = agent.WithAgentID(ctx, sub.ID)
+	ctx = agent.WithAgentParentID(ctx, sub.ParentID)
+	res, err := agent.Run(ctx, agent.RunRequest{
+		Goal:       goalText,
+		Think:      h.thinkingLevel(),
+		ProviderID: providerID,
+		Providers:  rt.Providers,
+		Tools:      rt.Tools,
+		Config:     h.cfg,
+		WorkDir:    h.workDir,
+		History:    append([]provider.Message(nil), sub.Messages...),
+		EventHandler: func(ev events.Event) {
+			switch ev.Type {
+			case events.TypeDone, events.TypeTurnMetrics, events.TypeMessage:
+				return
+			}
+			sendEvent(ev)
+		},
+		StreamDelta: sendDelta,
+		StreamThinkDelta: func(delta string) error {
+			if delta == "" {
+				return nil
+			}
+			sendEvent(events.Event{
+				Type: events.TypeThinkDelta,
+				Text: delta,
+			})
+			return nil
+		},
+		StreamThoughtStart: func(thoughtNum int) error {
+			sendEvent(events.Event{
+				Type: events.TypeThoughtStart,
+				Data: map[string]any{"thought_num": thoughtNum},
+			})
+			return nil
+		},
+		SubRun: agent.SubRunConfig{
+			Enabled:          true,
+			MaxSteps:         maxSteps,
+			SkipTurnRouter:   true,
+			SkipHooks:        true,
+			SkipMemoryPasses: true,
+		},
+	})
+
+	if err != nil {
+		status := "idle"
+		if !isUserCancellation(err) {
+			status = "error"
+		}
+		sendEvent(events.Event{
+			Type: events.TypeSubAgent,
+			Text: sub.ID,
+			Data: map[string]any{"id": sub.ID, "parent_id": sub.ParentID, "status": status, "interactive": true},
+		})
+		cErr := C.CString(err.Error())
+		C.call_done(onDone, 0, cErr, nil, userData)
+		C.free(unsafe.Pointer(cErr))
+		return 0
+	}
+
+	transcript := res.Messages
+	if len(transcript) > 0 && transcript[0].Role == provider.RoleSystem {
+		transcript = transcript[1:]
+	}
+	h.mu.Lock()
+	h.session.State.Settings.KeepSubAgent(sub.ID, transcript)
+	_ = h.session.Save()
+	h.mu.Unlock()
+
+	sendEvent(events.Event{
+		Type: events.TypeSubAgent,
+		Text: sub.ID,
+		Data: map[string]any{
+			"id":                  sub.ID,
+			"persona":             sub.Persona,
+			"parent_id":           sub.ParentID,
+			"status":              "idle",
+			"persistent":          sub.Persistent,
+			"interactive":         true,
+			"execution_mode":      sub.ExecutionMode,
+			"context_mode":        sub.ContextMode,
+			"display_start_index": sub.DisplayStartIndex,
+		},
+	})
+
+	answer := strings.TrimSpace(res.Answer)
+	if !streamed && answer != "" {
+		cAnswer := C.CString(answer)
+		C.call_delta(onDelta, cAnswer, userData)
+		C.free(unsafe.Pointer(cAnswer))
+	}
+	cAnswer := C.CString(answer)
+	C.call_done(onDone, 1, nil, cAnswer, userData)
+	C.free(unsafe.Pointer(cAnswer))
+	return 1
+}
+
+//export taiji_agent_transcript_json
+func taiji_agent_transcript_json(handle C.uint64_t, agentID *C.char) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString("[]")
+	}
+	h.mu.Lock()
+	entries := session.AgentTranscriptMessages(h.session.State.Settings, h.session.State.Messages, C.GoString(agentID))
+	h.mu.Unlock()
+	if entries == nil {
+		entries = []session.AgentTranscriptMessage{}
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(data))
 }
 
 //export taiji_settings_get_local

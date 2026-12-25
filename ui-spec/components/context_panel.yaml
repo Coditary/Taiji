@@ -105,18 +105,24 @@ vertical_slots:
         collapsible: true
         selectable: true
         tree_children: true
+        peer_async_subagents: true
         status_badge: true
         selected_indicator: "left_accent_bar"
-        status_values: ["IDLE", "THINKING", "TOOL:<short>", "WAITING", "DONE", "ERROR"]
+        status_values: ["IDLE", "THINKING", "TOOL:<short>", "WAITING", "ASKING", "DONE", "ERROR"]
         status_glyphs:
           idle: "●"
           running: "⠋"
           waiting: "◐"
           done: "✓"
           error: "×"
+        rules:
+          - "One-way (sync) subagents nest as tree children under their parent agent."
+          - "Standalone bidirectional (async) subagents render at top level alongside the primary agent with an active prompt composer."
+          - "Opening a running subagent displays its live prompt, thinking, tool calls, and streamed output inside the canonical chat view."
+          - "When a subagent awaits a permission or ask_user prompt, show ASKING instead of THINKING and open that prompt when viewing that subagent (even if read-only)."
         interactions:
           click: select_agent_for_state_panel
-          double_click: open_agent_transcript_modal
+          double_click: open_agent_in_main_chat_view
 
       - id: actor_state
         test_id: sidebar.actor-state

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/tools"
 )
 
@@ -86,6 +87,106 @@ func applyDeferredToolSurfaceWithRegistry(defs []provider.ToolDef, reg *tools.Re
 	return core, deferred
 }
 
+// attachToolSearchForDeferred keeps coreDefs intact (e.g. local_16gb's flat 7-tool surface)
+// and appends tool_search so every remaining allowed tool (plus hidden batch_edit) stays
+// discoverable and callable without bloating Turn-0 schemas.
+func attachToolSearchForDeferred(allDefs, coreDefs []provider.ToolDef, reg *tools.Registry) ([]provider.ToolDef, []deferredToolEntry) {
+	if len(coreDefs) == 0 {
+		return coreDefs, nil
+	}
+	inCore := make(map[string]bool, len(coreDefs))
+	for _, d := range coreDefs {
+		inCore[d.Name] = true
+	}
+	deferred := make([]deferredToolEntry, 0, len(allDefs)+1)
+	seenDeferred := make(map[string]bool, len(allDefs)+1)
+	for _, d := range allDefs {
+		if inCore[d.Name] {
+			continue
+		}
+		seenDeferred[d.Name] = true
+		deferred = append(deferred, deferredToolEntry{
+			name:        d.Name,
+			description: d.Description,
+			parameters:  d.Parameters,
+		})
+	}
+	if reg != nil && !seenDeferred["batch_edit"] && !inCore["batch_edit"] {
+		if bt, ok := reg.Get("batch_edit"); ok {
+			deferred = append(deferred, deferredToolEntry{
+				name:        bt.Name(),
+				description: bt.Description(),
+				parameters:  bt.Parameters(),
+			})
+		}
+	}
+	if len(deferred) == 0 {
+		return coreDefs, nil
+	}
+	sort.Slice(deferred, func(i, j int) bool { return deferred[i].name < deferred[j].name })
+	out := make([]provider.ToolDef, len(coreDefs), len(coreDefs)+1)
+	copy(out, coreDefs)
+	out = append(out, toolSearchDef(len(deferred)))
+	return out, deferred
+}
+
+func hasToolDefNamed(defs []provider.ToolDef, name string) bool {
+	for _, d := range defs {
+		if d.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDeferredToolNamed(deferred []deferredToolEntry, name string) bool {
+	for _, d := range deferred {
+		if d.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func toolSearchAppendix(deferred []deferredToolEntry) string {
+	if len(deferred) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(deferred))
+	for _, d := range deferred {
+		if n := strings.TrimSpace(d.name); n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("## Additional tools (tool_search)\n\n")
+	b.WriteString("Extra tools are available via `tool_search` (do not assume they do not exist):\n")
+	b.WriteString("- Search by keyword: `tool_search({\"query\":\"keyword\"})`\n")
+	b.WriteString("- Inspect schema: `tool_search({\"name\":\"tool_name\"})`\n")
+	b.WriteString("- Invoke directly: `tool_search({\"name\":\"tool_name\",\"args_json\":\"{...}\"})`\n\n")
+	b.WriteString("Available via tool_search: ")
+	b.WriteString(strings.Join(names, ", "))
+	return b.String()
+}
+
+func toolSearchAllowed(ctx context.Context, reg *tools.Registry, name string) error {
+	if rt, ok := session.RunContextFrom(ctx); ok {
+		if server, isMCP := mcpServerOf(reg, name); isMCP {
+			local := mcpLocalToolName(reg, name)
+			if !rt.MCPToolAllowed(server, local) {
+				return fmt.Errorf("mcp tool %q (%s) is disabled for this chat", local, server)
+			}
+		} else if !rt.BuiltinToolAllowed(name) {
+			return fmt.Errorf("tool %q is disabled for this chat", name)
+		}
+	}
+	return nil
+}
+
 func toolSearchDef(deferredCount int) provider.ToolDef {
 	return provider.ToolDef{
 		Name:        toolSearchName,
@@ -120,11 +221,17 @@ func runToolSearch(ctx context.Context, reg *tools.Registry, deferred []deferred
 			if reg == nil {
 				return tools.RunResult{}, fmt.Errorf("tool registry unavailable")
 			}
+			if err := toolSearchAllowed(ctx, reg, name); err != nil {
+				return tools.RunResult{}, err
+			}
 			return reg.Run(ctx, name, strings.TrimSpace(argsStr))
 		}
 		if callArgs, hasArgs := raw["args"]; hasArgs && callArgs != nil {
 			if reg == nil {
 				return tools.RunResult{}, fmt.Errorf("tool registry unavailable")
+			}
+			if err := toolSearchAllowed(ctx, reg, name); err != nil {
+				return tools.RunResult{}, err
 			}
 			encoded, err := json.Marshal(callArgs)
 			if err != nil {
@@ -152,10 +259,15 @@ func runToolSearch(ctx context.Context, reg *tools.Registry, deferred []deferred
 	}
 
 	var lines []string
+	totalMatches := 0
 	for _, d := range deferred {
 		if query != "" &&
 			!strings.Contains(strings.ToLower(d.name), query) &&
 			!strings.Contains(strings.ToLower(d.description), query) {
+			continue
+		}
+		totalMatches++
+		if len(lines) >= 20 {
 			continue
 		}
 		desc := d.description
@@ -163,12 +275,12 @@ func runToolSearch(ctx context.Context, reg *tools.Registry, deferred []deferred
 			desc = desc[:97] + "..."
 		}
 		lines = append(lines, fmt.Sprintf("- %s: %s", d.name, desc))
-		if len(lines) >= 20 {
-			break
-		}
 	}
 	if len(lines) == 0 {
 		return tools.RunResult{Text: "No matching deferred tools."}, nil
+	}
+	if totalMatches > len(lines) {
+		lines = append(lines, fmt.Sprintf("... (%d more; pass query to filter)", totalMatches-len(lines)))
 	}
 	return tools.RunResult{Text: strings.Join(lines, "\n")}, nil
 }

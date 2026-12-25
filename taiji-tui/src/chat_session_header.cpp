@@ -46,6 +46,14 @@ void ChatSessionHeader::trigger_response_ready_pulse() {
     mark_dirty();
 }
 
+void ChatSessionHeader::set_read_only_badge(bool show) {
+    if (read_only_badge_ == show) {
+        return;
+    }
+    read_only_badge_ = show;
+    mark_dirty();
+}
+
 void ChatSessionHeader::set_template_persona(std::string label, const std::string& theme_color_hex) {
     tuinator::Rgb rgb{};
     const bool has_rgb = ui_parse_hex_rgb(theme_color_hex, rgb);
@@ -152,7 +160,19 @@ void ChatSessionHeader::paint(tuinator::PaintContext& ctx) const {
         std::string chip = sep + template_persona_;
         const std::size_t chip_bytes = tuinator::text_byte_length_for_width(chip, remaining);
         if (chip_bytes > 0) {
-            ctx.canvas.draw_text({x, 0}, chip.substr(0, chip_bytes), persona_style);
+            const std::string drawn = chip.substr(0, chip_bytes);
+            ctx.canvas.draw_text({x, 0}, drawn, persona_style);
+            x += tuinator::text_display_width(drawn);
+        }
+    }
+    if (read_only_badge_ && x < kUiPadX + max_cols) {
+        const std::string badge = " · read-only";
+        const int remaining = std::max(0, kUiPadX + max_cols - x);
+        const std::size_t badge_bytes = tuinator::text_byte_length_for_width(badge, remaining);
+        if (badge_bytes > 0) {
+            tuinator::Style ro_style = project_style;
+            ro_style.dim = true;
+            ctx.canvas.draw_text({x, 0}, badge.substr(0, badge_bytes), ro_style);
         }
     }
 }

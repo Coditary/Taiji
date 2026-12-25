@@ -1,10 +1,12 @@
 #include "chat_middle_pane.hpp"
 
 #include "chat_message.hpp"
+#include "ui_chat_column.hpp"
 #include "ui_navigation.hpp"
 #include "ui_theme.hpp"
 
 #include <tuinator/render/scrollbar/core.hpp>
+#include <tuinator/render/text.hpp>
 #include <tuinator/widgets/containers/scroll_view.hpp>
 
 namespace {
@@ -37,6 +39,15 @@ void ChatMiddlePane::set_show_empty(bool show) {
         return;
     }
     show_empty_ = show;
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void ChatMiddlePane::set_top_banner(std::string text) {
+    if (top_banner_ == text) {
+        return;
+    }
+    top_banner_ = std::move(text);
     mark_layout_dirty();
     mark_dirty();
 }
@@ -78,10 +89,13 @@ tuinator::Size ChatMiddlePane::preferred_size() const {
 
 void ChatMiddlePane::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
+    const int banner_h = (!top_banner_.empty() && bounds.height > 1) ? 1 : 0;
+    const tuinator::Rect content_bounds{bounds.x, bounds.y + banner_h, bounds.width,
+                                        std::max(0, bounds.height - banner_h)};
     const tuinator::Rect hidden{bounds.x, bounds.y, 0, 0};
     if (show_empty_) {
         if (empty_state_ != nullptr) {
-            empty_state_->layout(bounds);
+            empty_state_->layout(content_bounds);
         }
         if (chat_scroll_ != nullptr) {
             chat_scroll_->layout(hidden);
@@ -93,7 +107,7 @@ void ChatMiddlePane::layout(tuinator::Rect bounds) {
         if (chat_scroll_ != nullptr) {
             // Keep the scroll viewport at full height so the scrollbar thumb size stays stable
             // while sticky is painted as an overlay (not by shrinking this widget).
-            chat_scroll_->layout(bounds);
+            chat_scroll_->layout(content_bounds);
         }
     }
 }
@@ -103,6 +117,46 @@ void ChatMiddlePane::paint(tuinator::PaintContext& ctx) const {
         return;
     }
     paint_bounds_background(ctx, ui_main_panel_style());
+    const int banner_h = (!top_banner_.empty() && bounds_.height > 1) ? 1 : 0;
+    if (banner_h > 0) {
+        const ChatStreamLayout col = chat_stream_layout_in_widget(bounds_.width);
+        const std::string label = " " + top_banner_ + " ";
+        const int label_w = tuinator::text_display_width(label);
+        const int col_w = std::max(label_w, col.content_width);
+        const int col_x = std::min(col.offset_x, std::max(0, bounds_.width - col_w));
+        const int left_dash = std::max(0, (col_w - label_w) / 2);
+        const int right_dash = std::max(0, col_w - label_w - left_dash);
+        tuinator::Style line_style = ui_main_panel_style();
+        line_style.foreground_rgb = ui_border_chrome();
+        tuinator::Style text_style = ui_main_panel_style();
+        text_style.foreground_rgb = ui_secondary_text();
+        text_style.dim = true;
+        int x = col_x;
+        if (left_dash > 0) {
+            std::string dashes;
+            dashes.reserve(static_cast<std::size_t>(left_dash) * 3);
+            for (int i = 0; i < left_dash; ++i) {
+                dashes += "─";
+            }
+            ctx.canvas.draw_text({x, 0}, dashes, line_style);
+            x += left_dash;
+        }
+        const std::size_t bytes = tuinator::text_byte_length_for_width(label, std::max(0, bounds_.width - x));
+        if (bytes > 0) {
+            const std::string drawn = label.substr(0, bytes);
+            ctx.canvas.draw_text({x, 0}, drawn, text_style);
+            x += tuinator::text_display_width(drawn);
+        }
+        if (right_dash > 0 && x < bounds_.width) {
+            const int count = std::min(right_dash, bounds_.width - x);
+            std::string dashes;
+            dashes.reserve(static_cast<std::size_t>(count) * 3);
+            for (int i = 0; i < count; ++i) {
+                dashes += "─";
+            }
+            ctx.canvas.draw_text({x, 0}, dashes, line_style);
+        }
+    }
     if (show_empty_ && empty_state_ != nullptr) {
         const tuinator::Rect local{
             empty_state_->bounds().x - bounds_.x,
@@ -140,7 +194,7 @@ void ChatMiddlePane::paint(tuinator::PaintContext& ctx) const {
     const int content_w =
         scroll_view != nullptr ? chat_scroll_viewport_width(*scroll_view) : bounds_.width;
     const int sticky_w = std::max(0, std::min(content_w, bounds_.width));
-    ctx.with_clip({0, 0, sticky_w, sticky_h}, [&](tuinator::PaintContext& sticky_ctx) {
+    ctx.with_clip({0, banner_h, sticky_w, sticky_h}, [&](tuinator::PaintContext& sticky_ctx) {
         sticky->paint_sticky_preview(sticky_ctx, sticky_w, kStickyUserBodyLines);
     });
 }

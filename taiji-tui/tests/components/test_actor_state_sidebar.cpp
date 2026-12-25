@@ -417,3 +417,506 @@ TAIJI_TUI_TEST(finished_chat_with_stale_running_subagent_is_not_stuck_thinking) 
     TAIJI_TUI_CHECK(screen.find("THINKING") == std::string::npos);
     TAIJI_TUI_CHECK(screen.find("IDLE") != std::string::npos);
 }
+
+/// Double-clicking the primary agent must keep the standard interactive main chat view
+/// (never a read-only overlay, no duplicate orange header border, prompt composer + status footer visible).
+TAIJI_TUI_TEST(agent_transcript_renders_chat_layout_and_closes_on_session_switch) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("hey, wie geht es dir", "sehr **gut**");
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string baseline_screen = memory.snapshot();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    auto* prompt = dynamic_cast<ChatTextInput*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kComposerPromptInput));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(prompt != nullptr);
+
+    auto double_click_row = [&](int local_y) {
+        tuinator::MouseEvent click;
+        click.position = {agents->bounds().x + 2, agents->bounds().y + local_y};
+        click.button = tuinator::MouseButton::Left;
+        click.action = tuinator::MouseAction::Click;
+        app.dispatch_event(click);
+        app.dispatch_event(click);
+    };
+    double_click_row(1);
+    app.present();
+
+    // Main/root agent must NOT open a separate read-only overlay.
+    TAIJI_TUI_CHECK(!chat.agent_transcript_open());
+    const std::string shown = memory.snapshot();
+    TAIJI_TUI_CHECK(shown.find("read-only") == std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("hey, wie geht es dir") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("sehr") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("gut") != std::string::npos);
+    // Markdown must be rendered, not dumped verbatim as raw "**gut**".
+    TAIJI_TUI_CHECK(shown.find("**gut**") == std::string::npos);
+    // Must match the default main chat view (same prompt composer, same footer).
+    TAIJI_TUI_CHECK(prompt->bounds().height > 0);
+    TAIJI_TUI_CHECK(shown == baseline_screen);
+}
+
+/// Double-clicking the primary agent preserves ActivityLog tool clusters, TurnMetricsNote,
+/// no extra orange assistant header border box, and keeps composer + status footer visible.
+TAIJI_TUI_TEST(agent_transcript_preserves_activity_log_and_turn_metrics) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("check files", "All **good**");
+    // Feed two completed tool calls into turn 0's ActivityLog so the cluster summary renders "Explored ...".
+    chat.apply_agent_event_for_test(R"({"type":"tool_call","tool_name":"read_file","args":"a.cpp"})");
+    chat.apply_agent_event_for_test(R"({"type":"observation","tool_name":"read_file","text":"ok","duration_ms":120})");
+    chat.apply_agent_event_for_test(R"({"type":"tool_call","tool_name":"grep","args":"foo"})");
+    chat.apply_agent_event_for_test(R"({"type":"observation","tool_name":"grep","text":"match","duration_ms":80})");
+    chat.poll_updates();
+    chat.set_turn_metrics_for_test(0, "gemma4_26b", "medium", 1420, 42);
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string before_click = memory.snapshot();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+
+    // Double-click Taiji (row 1 under heading).
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 2, agents->bounds().y + 1};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.dispatch_event(click);
+    app.present();
+
+    // Selecting root agent keeps the exact identical live chat view (zero drift).
+    TAIJI_TUI_CHECK(!chat.agent_transcript_open());
+    const std::string shown = memory.snapshot();
+    TAIJI_TUI_CHECK(shown == before_click);
+    TAIJI_TUI_CHECK(shown.find("read-only") == std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("check files") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("Explored") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("gemma4_26b") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("1.4s") != std::string::npos);
+    TAIJI_TUI_CHECK(shown.find("**good**") == std::string::npos);
+}
+
+/// Async subagents stay interactive (prompt composer visible + no read-only badge),
+/// while sync subagents hide the prompt composer and show read-only.
+/// Cloned subagents slice inherited messages and show the subtle top divider.
+TAIJI_TUI_TEST(async_subagent_is_interactive_and_clone_hides_inherited_messages) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["AsyncWorker:1","SyncWorker:1"],"subagents":[{"id":"AsyncWorker:1","persona":"AsyncWorker","parent_id":"Taiji","persistent":true,"interactive":true,"execution_mode":"async","context_mode":"clone","display_start_index":2,"status":"idle"},{"id":"SyncWorker:1","persona":"SyncWorker","parent_id":"Taiji","persistent":true,"interactive":false,"execution_mode":"sync","context_mode":"clean","status":"done"}]})");
+    chat.set_agent_transcript_view_for_test(
+        "AsyncWorker:1",
+        R"({"agent_id":"AsyncWorker:1","interactive":true,"execution_mode":"async","context_mode":"clone","display_start_index":2,"hidden_inherited_count":2,"messages":[{"role":"user","author":"You","content":"subagent own prompt"},{"role":"assistant","author":"AsyncWorker:1","content":"subagent **reply**"}]})");
+    chat.set_agent_transcript_view_for_test(
+        "SyncWorker:1",
+        R"({"agent_id":"SyncWorker:1","interactive":false,"execution_mode":"sync","context_mode":"clean","hidden_inherited_count":0,"messages":[{"role":"user","author":"You","content":"sync task"},{"role":"assistant","author":"SyncWorker:1","content":"sync finished"}]})");
+    chat.append_local_reply_for_test("parent secret message", "parent answer");
+    app.present();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    auto* prompt = dynamic_cast<ChatTextInput*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kComposerPromptInput));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(prompt != nullptr);
+
+    auto double_click_row = [&](int local_y) {
+        tuinator::MouseEvent click;
+        click.position = {agents->bounds().x + 2, agents->bounds().y + local_y};
+        click.button = tuinator::MouseButton::Left;
+        click.action = tuinator::MouseAction::Click;
+        app.dispatch_event(click);
+        app.dispatch_event(click);
+    };
+
+    // Verify tree placement: SyncWorker:1 nests under Taiji (row 2), while bidirectional
+    // AsyncWorker:1 renders as a top-level peer (row 3) without a tree connector.
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(agents->items().size() == 3);
+    TAIJI_TUI_CHECK(agents->items()[0] == "Taiji");
+    TAIJI_TUI_CHECK(agents->items()[1] == "SyncWorker:1");
+    TAIJI_TUI_CHECK(agents->items()[2] == "AsyncWorker:1");
+    {
+        std::istringstream lines(screen);
+        std::string line;
+        bool saw_sync_nested = false;
+        bool saw_async_top_level = false;
+        while (std::getline(lines, line)) {
+            if (line.find("SyncWorker:1") != std::string::npos) {
+                saw_sync_nested = line.find("└─") != std::string::npos || line.find("├─") != std::string::npos;
+            }
+            if (line.find("AsyncWorker:1") != std::string::npos) {
+                saw_async_top_level = line.find("└─") == std::string::npos && line.find("├─") == std::string::npos;
+            }
+        }
+        TAIJI_TUI_CHECK(saw_sync_nested);
+        TAIJI_TUI_CHECK(saw_async_top_level);
+    }
+
+    // Open AsyncWorker:1 (row 3 under heading) -> interactive + clone divider + sliced messages.
+    double_click_row(3);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.viewed_agent_is_interactive());
+    TAIJI_TUI_CHECK(prompt->bounds().height > 0);
+    TAIJI_TUI_CHECK(screen.find("read-only") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Cloned context (2 inherited messages hidden)") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("subagent own prompt") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("reply") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("**reply**") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("parent secret message") == std::string::npos);
+
+    // Open SyncWorker:1 (row 2 under heading) -> read-only, prompt hidden, no clone divider.
+    double_click_row(2);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(!chat.viewed_agent_is_interactive());
+    TAIJI_TUI_CHECK(prompt->bounds().height == 0);
+    TAIJI_TUI_CHECK(screen.find("read-only") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Cloned context") == std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("sync task") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("sync finished") != std::string::npos);
+
+    // Escape returns to the interactive root agent view with the parent chat intact.
+    tuinator::KeyPress escape;
+    escape.key = tuinator::Key::Escape;
+    app.dispatch_event(escape);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(!chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.viewed_agent_is_interactive());
+    TAIJI_TUI_CHECK(prompt->bounds().height > 0);
+    TAIJI_TUI_CHECK(screen.find("parent secret message") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("read-only") == std::string::npos);
+}
+
+/// Opening a running subagent must show its live prompt, thinking, tool calls, and streamed
+/// text instead of the empty Taiji logo, and continue updating as new live events arrive.
+TAIJI_TUI_TEST(running_subagent_shows_live_thinking_tools_and_streaming_text) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("parent question", "parent working");
+
+    // Simulate a live async subagent launched while it is still running.
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Researcher:1","data":{"id":"Researcher:1","persona":"Researcher","parent_id":"Taiji","status":"running","persistent":true,"interactive":true,"execution_mode":"async","context_mode":"clean","prompt":"inspect sway logs"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"think_delta","text":"scanning error lines","data":{"subagent_id":"Researcher:1"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"tool_call","tool_name":"read_file","args":"{\"path\":\"sway.log\"}","data":{"subagent_id":"Researcher:1"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"observation","tool_name":"read_file","text":"ERR boom","duration_ms":120,"data":{"subagent_id":"Researcher:1"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"message","text":"found 1 error","data":{"subagent_id":"Researcher:1","delta":true}})");
+    chat.poll_updates();
+    app.present();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    auto* prompt = dynamic_cast<ChatTextInput*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kComposerPromptInput));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(prompt != nullptr);
+    TAIJI_TUI_CHECK(agents->items().size() == 2);
+    TAIJI_TUI_CHECK(agents->items()[0] == "Taiji");
+    TAIJI_TUI_CHECK(agents->items()[1] == "Researcher:1");
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    // Async subagent must sit at top level (no tree connector) and parent chat must stay clean.
+    {
+        std::istringstream lines(memory.snapshot());
+        std::string line;
+        bool async_top_level = false;
+        while (std::getline(lines, line)) {
+            if (line.find("Researcher:1") != std::string::npos) {
+                async_top_level = line.find("└─") == std::string::npos && line.find("├─") == std::string::npos;
+            }
+        }
+        TAIJI_TUI_CHECK(async_top_level);
+        TAIJI_TUI_CHECK(memory.snapshot().find("sway.log") == std::string::npos);
+    }
+
+    // Double-click Researcher:1 while it is still running.
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 2, agents->bounds().y + 2};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.dispatch_event(click);
+    app.present();
+
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.viewed_agent_is_interactive());
+    TAIJI_TUI_CHECK(prompt->bounds().height > 0);
+    TAIJI_TUI_CHECK(screen.find("inspect sway logs") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Explored") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("found 1 error") != std::string::npos);
+
+    // Emit another live delta while the user is watching the subagent.
+    chat.apply_agent_event_for_test(
+        R"({"type":"message","text":" in sway.log","data":{"subagent_id":"Researcher:1","delta":true}})");
+    chat.poll_updates();
+    app.present();
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("found 1 error in sway.log") != std::string::npos);
+}
+
+/// When a subagent hits an ask permission prompt, AGENTS shows ASKING instead of THINKING,
+/// the parent chat is not hijacked, and opening the subagent (even read-only sync) displays
+/// the permission prompt so the user can answer it.
+TAIJI_TUI_TEST(subagent_permission_prompt_shows_asking_and_opens_when_selected) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("parent question", "parent answer");
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Writer:1","data":{"id":"Writer:1","persona":"Writer","parent_id":"Taiji","status":"running","persistent":false,"interactive":false,"execution_mode":"sync","context_mode":"clone","prompt":"create report.txt"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"user_prompt","is_ask_user":true,"data":{"subagent_id":"Writer:1","request_id":"req-sub-1","questions":[{"header":"Permission","question":"Allow write_file to use report.txt?","options":[{"id":"allow","label":"Allow"},{"id":"deny","label":"Deny"}],"custom":false}]}})");
+    chat.poll_updates();
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Allow write_file to use report.txt?") == std::string::npos);
+
+    // Even if a subsequent observation/running event arrives while waiting for the user, keep ASKING.
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Writer:1","data":{"id":"Writer:1","parent_id":"Taiji","status":"running"}})");
+    chat.poll_updates();
+    app.present();
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("ASKING") != std::string::npos);
+
+    // Double-click Writer:1 (row 2 under heading) -> shows prompt + permission prompt even though sync is read-only.
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 2, agents->bounds().y + 2};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.dispatch_event(click);
+    app.present();
+
+    screen = memory.snapshot();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(screen.find("create report.txt") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Allow write_file to use report.txt?") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Allow") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Deny") != std::string::npos);
+}
+
+/// Spawning a subagent renders a clickable row inside the parent chat stream; clicking it
+/// jumps directly to that subagent's live view (useful when it is blocking or ASKING).
+TAIJI_TUI_TEST(spawned_subagent_row_in_chat_is_clickable_and_opens_agent) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(R"({"actor_state_summary":"Taiji"})");
+    chat.append_local_reply_for_test("delegate this", "");
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"subagent","text":"Writer:1","data":{"id":"Writer:1","persona":"Writer","parent_id":"Taiji","status":"running","persistent":false,"interactive":false,"execution_mode":"sync","context_mode":"clone","prompt":"write changelog.md"}})");
+    chat.poll_updates();
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("Subagent Writer:1") != std::string::npos);
+
+    // Find the row in the middle chat pane (between left sidebar ~x=28 and right sidebar ~x=112).
+    int target_x = -1;
+    int target_y = -1;
+    const auto& cells = memory.cells();
+    for (int y = 0; y < static_cast<int>(cells.size()); ++y) {
+        std::string row;
+        for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+            row.push_back(cell.ch);
+        }
+        const std::size_t pos = row.find("Subagent Writer:1", 26);
+        if (pos != std::string::npos && pos < 105) {
+            target_x = static_cast<int>(pos) + 2;
+            target_y = y;
+            break;
+        }
+    }
+    TAIJI_TUI_CHECK(target_x >= 0 && target_y >= 0);
+
+    if (target_x >= 0 && target_y >= 0) {
+        tuinator::MouseEvent press;
+        press.position = {target_x, target_y};
+        press.button = tuinator::MouseButton::Left;
+        press.action = tuinator::MouseAction::Press;
+        press.left_pressed = true;
+        app.dispatch_event(press);
+        tuinator::MouseEvent release = press;
+        release.action = tuinator::MouseAction::Release;
+        release.left_pressed = false;
+        app.dispatch_event(release);
+        app.present();
+    }
+
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(chat.agent_transcript_title() == "Writer:1");
+    TAIJI_TUI_CHECK(memory.snapshot().find("write changelog.md") != std::string::npos);
+}
+
+/// Agent-to-agent messages show up in both the sender's and receiver's chat views.
+TAIJI_TUI_TEST(agent_message_renders_in_sender_and_receiver_views) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Worker:1"],"subagents":[{"id":"Worker:1","persona":"Worker","parent_id":"Taiji","persistent":true,"interactive":true,"execution_mode":"async","context_mode":"clean","status":"idle"}]})");
+    chat.append_local_reply_for_test("coordinate", "working");
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"agent_message","text":"check tests please","data":{"from":"Taiji","to":"Worker:1","subagent_id":"Taiji"}})");
+    chat.poll_updates();
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    TAIJI_TUI_CHECK(memory.snapshot().find("check tests please") != std::string::npos);
+    TAIJI_TUI_CHECK(memory.snapshot().find("Worker:1") != std::string::npos);
+
+    // Open Worker:1 (row 2 under heading) and verify it received the message.
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 2, agents->bounds().y + 2};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.dispatch_event(click);
+    app.present();
+
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(memory.snapshot().find("check tests please") != std::string::npos);
+    TAIJI_TUI_CHECK(memory.snapshot().find("from Taiji") != std::string::npos);
+}
+
+/// An agent_message delivered to an IDLE subagent that already has a persisted transcript
+/// must still appear when the user opens that subagent.
+TAIJI_TUI_TEST(agent_message_persists_when_opening_idle_existing_subagent) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Worker:1"],"subagents":[{"id":"Worker:1","persona":"Worker","parent_id":"Taiji","persistent":true,"interactive":true,"execution_mode":"async","context_mode":"clean","status":"idle"}]})");
+    chat.set_agent_transcript_view_for_test(
+        "Worker:1",
+        R"({"agent_id":"Worker:1","interactive":true,"execution_mode":"async","context_mode":"clean","hidden_inherited_count":0,"messages":[{"role":"user","author":"You","content":"initial task"},{"role":"assistant","author":"Worker:1","content":"initial reply"}]})");
+    app.present();
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"agent_message","text":"ping from parent","data":{"from":"Taiji","to":"Worker:1","subagent_id":"Taiji"}})");
+    chat.poll_updates();
+    app.present();
+
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    TAIJI_TUI_CHECK(agents != nullptr);
+    tuinator::MouseEvent click;
+    click.position = {agents->bounds().x + 2, agents->bounds().y + 2};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.dispatch_event(click);
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(chat.agent_transcript_open());
+    TAIJI_TUI_CHECK(screen.find("initial task") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("ping from parent") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("from Taiji") != std::string::npos);
+}
+
+/// Agent messages distinguish expect_reply and automatic replies in their row labels.
+TAIJI_TUI_TEST(agent_message_labels_show_expect_reply_and_reply) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 60}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"({"actor_state_summary":"Taiji","subagent_ids":["Worker:1"],"subagents":[{"id":"Worker:1","persona":"Worker","parent_id":"Taiji","persistent":true,"interactive":true,"execution_mode":"async","context_mode":"clean","status":"idle"}]})");
+    chat.append_local_reply_for_test("coordinate", "working");
+
+    chat.apply_agent_event_for_test(
+        R"({"type":"agent_message","text":"need status","data":{"from":"Taiji","to":"Worker:1","expect_reply":true,"subagent_id":"Taiji"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"agent_message","text":"all green","data":{"from":"Worker:1","to":"Taiji","is_reply":true,"expect_reply":false,"subagent_id":"Worker:1"}})");
+    chat.apply_agent_event_for_test(
+        R"({"type":"agent_message","text":"summary for user","data":{"from":"Taiji","to":"","is_reply":true,"expect_reply":false}})");
+    chat.poll_updates();
+    app.present();
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string screen = memory.snapshot();
+    TAIJI_TUI_CHECK(screen.find("expects reply") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("Reply from Worker:1") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("summary for user") != std::string::npos);
+}

@@ -30,6 +30,7 @@ const (
 	TypeTurnMetrics    Type = "turn_metrics"
 	TypeActorSwitch    Type = "actor_switch"
 	TypeSubAgent       Type = "subagent"
+	TypeAgentMessage   Type = "agent_message"
 )
 
 // Event is a single agent loop event.

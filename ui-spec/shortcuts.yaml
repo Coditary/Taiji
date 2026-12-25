@@ -24,9 +24,9 @@ escape_priority:
     action: close_search_modal
 
   - rank: 3
-    scope: agent_transcript_modal
-    when: "agent_transcript_modal.open"
-    action: close_agent_transcript_modal
+    scope: subagent_view
+    when: "viewing_subagent"
+    action: return_to_root_agent_view
 
   - rank: 4
     scope: lightweight_modals

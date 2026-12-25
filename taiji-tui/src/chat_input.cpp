@@ -498,7 +498,7 @@ void ChatTextInput::paint_chrome_animation(tuinator::PaintContext& ctx) const {
     }
     const tuinator::Rect local{0, 0, bounds_.width, bounds_.height};
     ui_paint_rect_border_wave(ctx, local, chrome_anim_ms_, true, ui_border_chrome(), ui_border_chrome_alt(),
-                              ui_input_chrome_fill());
+                              ui_main_bg());
 }
 
 void paint_composer_frame_chrome(tuinator::PaintContext& ctx, int w, int h, bool focused,
@@ -793,8 +793,8 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
     if (composer_mode && recording_ && recording_visual_) {
         paint_recording_waveform(ctx);
         paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_);
-        paint_recording_border_label(ctx);
         paint_chrome_animation(ctx);
+        paint_recording_border_label(ctx);
         return;
     }
 

@@ -62,7 +62,14 @@ class ChatApp {
     void apply_switched_session_settings_for_test(const std::string& settings_json);
     void refresh_shell_strings_for_test() { refresh_shell_strings(); }
     void set_agent_transcript_for_test(std::string id, std::string text);
+    void set_agent_transcript_view_for_test(std::string id, std::string view_json);
+    void append_local_reply_for_test(const std::string& user, const std::string& assistant) {
+        append_local_reply(user, assistant);
+    }
+    void set_turn_metrics_for_test(std::size_t index, std::string model, std::string thinking_level,
+                                   int64_t total_duration_ms, int output_tokens);
     bool agent_transcript_open() const;
+    bool viewed_agent_is_interactive() const { return viewed_agent_interactive_; }
     std::string agent_transcript_title() const;
     std::string agent_transcript_body() const;
 
@@ -143,6 +150,7 @@ class ChatApp {
 
     struct QuestionPromptUpdate {
         std::string request_id;
+        std::string subagent_id;
         std::vector<QuestionComposer::QuestionInfo> questions;
     };
 
@@ -202,9 +210,24 @@ class ChatApp {
     void publish_agent_state(const std::string& settings_json);
     void select_sidebar_agent(int index);
     void show_agent_transcript(int index);
+    void open_agent_view(const std::string& id);
+    void close_agent_transcript();
+    void close_agent_transcript_for_session_switch();
+    bool is_root_agent_id(const std::string& id) const;
+    bool is_viewing_subagent() const { return !viewed_agent_id_.empty(); }
+    bool agent_can_accept_user_input(const std::string& id) const;
+    void submit_subagent_message(const std::string& agent_id, const std::string& text);
+    static void on_subagent_delta(const char* delta, void* user_data);
+    static void on_subagent_done(int ok, const char* error, const char* answer, void* user_data);
     std::string transcript_for_agent(const std::string& id) const;
     std::string visible_chat_transcript(const std::string& id) const;
+    void refresh_viewed_agent_chrome();
     void note_subagent(const std::string& id, const std::string& status, const std::string& parent_id = "");
+    std::size_t ensure_live_subagent_turn(const std::string& id, const std::string& prompt = "");
+    void route_subagent_tool_event(const ToolEventUpdate& update);
+    void start_subagent_turn(const std::string& agent_id, const std::string& text);
+    void record_agent_message(const std::string& from, const std::string& to, const std::string& text,
+                              bool expect_reply = false, bool is_reply = false);
     void update_agent_live_status(const std::string& id, const std::string& kind, const std::string& text);
     void refresh_parent_waiting_state(const std::string& parent_id);
     void show_actor_state_for_settings(const std::string& settings_json);
@@ -285,6 +308,8 @@ class ChatApp {
 
     std::string assistant_author_label() const;
     std::string assistant_author_label_for_turn(const ChatTurn& turn) const;
+    void build_turn_metrics_display(const ChatTurn& turn, bool show_actions, std::size_t version_count,
+                                    std::string& out_note, std::string& out_agent, std::string& out_model) const;
     void note_chat_model_label(const std::string& next);
     void apply_assistant_author_labels(TurnView& view, const ChatTurn& turn) const;
     void refresh_user_time_labels_on_screen();
@@ -433,16 +458,74 @@ class ChatApp {
         std::string id;
         std::string status;
         std::string parent_id;
+        std::string persona;
+        std::string prompt;
+        std::string execution_mode;
+        std::string context_mode;
+        bool has_interactive = false;
+        bool interactive = false;
+        bool has_persistent = false;
+        bool persistent = false;
+        int display_start_index = 0;
+    };
+    struct SubAgentInfo {
+        std::string id;
+        std::string persona;
+        std::string parent_id;
+        bool persistent = false;
+        bool interactive = false;
+        std::string execution_mode;
+        std::string context_mode;
+        int display_start_index = 0;
+        std::string status;
+    };
+    struct SubAgentStreamUpdate {
+        std::string agent_id;
+        std::size_t turn_index = 0;
+        std::string delta;
+        bool finished = false;
+        bool ok = false;
+        std::string error;
+        std::string answer;
+    };
+    struct SubAgentCallbackCtx {
+        ChatApp* app = nullptr;
+        std::string agent_id;
+        std::size_t turn_index = 0;
+    };
+    struct AgentMsgNote {
+        std::string from;
+        std::string to;
+        std::string text;
+        bool expect_reply = false;
+        bool is_reply = false;
     };
     std::vector<SubAgentNote> pending_subagent_notes_;
+    std::vector<AgentMsgNote> pending_agent_messages_;
+    std::unordered_map<std::string, std::deque<std::string>> subagent_queues_;
     std::vector<std::string> live_subagent_ids_;
     std::string active_primary_agent_id_;
     std::unordered_map<std::string, std::string> agent_parents_;
     std::unordered_map<std::string, std::pair<std::string, std::string>> agent_live_status_;
     std::unordered_map<std::string, std::string> agent_active_tool_;
     std::unordered_map<std::string, std::vector<std::string>> agent_active_children_;
+    std::unordered_map<std::string, SubAgentInfo> subagent_info_;
     std::unordered_map<std::string, std::string> agent_transcripts_for_test_;
-    class AgentTranscriptView* agent_transcript_ = nullptr;
+    std::unordered_map<std::string, std::string> agent_transcript_views_for_test_;
+    std::string viewed_agent_id_;
+    std::string viewed_agent_raw_body_;
+    bool viewed_agent_interactive_ = true;
+    std::string viewed_agent_context_mode_;
+    int viewed_agent_hidden_count_ = 0;
+    std::vector<ChatTurn> root_turns_backup_;
+    std::vector<std::unique_ptr<ActivityLog>> root_activity_backup_;
+    bool root_turns_backed_up_ = false;
+    std::unordered_map<std::string, std::vector<ChatTurn>> subagent_turns_;
+    std::unordered_map<std::string, std::vector<std::vector<ToolEventUpdate>>> subagent_activity_;
+    std::unordered_map<std::string, bool> subagent_busy_;
+    std::vector<std::thread> subagent_threads_;
+    std::vector<std::unique_ptr<SubAgentCallbackCtx>> subagent_ctxs_;
+    std::vector<SubAgentStreamUpdate> pending_subagent_streams_;
     bool has_pending_stream_reset_ = false;
     std::size_t pending_stream_reset_turn_ = 0;
     std::string pending_stream_reset_text_;
@@ -451,6 +534,8 @@ class ChatApp {
     TerminalUpdate pending_terminal_{};
     bool has_pending_question_prompt_ = false;
     QuestionPromptUpdate pending_question_prompt_{};
+    std::deque<QuestionPromptUpdate> pending_question_prompts_;
+    std::unordered_map<std::string, QuestionPromptUpdate> pending_agent_questions_;
     bool question_prompt_active_ = false;
     std::string question_request_id_;
     std::unordered_map<std::size_t, std::string> pending_ask_user_args_;

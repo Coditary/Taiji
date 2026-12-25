@@ -225,7 +225,6 @@ set(TAIJI_TUI_SOURCES
     src/composer_image_clipboard.cpp
     src/composer_image_modal.cpp
     src/new_project_modal.cpp
-    src/agent_transcript_view.cpp
     src/composer_palette.cpp
     src/composer_workspace.cpp
     src/message_composer.cpp

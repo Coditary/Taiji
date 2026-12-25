@@ -8,6 +8,7 @@ import (
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/events"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/tools/builtin"
@@ -22,10 +23,14 @@ var defaultDelegateToolsAllow = []string{
 func delegateControlAppendix() string {
 	return strings.TrimSpace(`## Sub-agents (delegate_task)
 
-Call delegate_task when work should run as its own agent. It copies this chat and continues from that copy. The first line of the tool result is the follow id, such as Taiji:1. That id is listed under Agents while the sub-agent exists.
+Call delegate_task when work should run as its own agent. The first line of the tool result is the follow id, such as Taiji:1. That id is listed under Agents while the sub-agent exists.
 
 - Omit agent to use the active session agent. When this chat has no other agent, that agent is Taiji.
 - Set agent to a name to start that agent. An agent file supplies its instructions in front of prompt. A name without a file uses prompt as its first instruction.
+- Defaults: context_mode="clone" (copies this chat as context) and execution_mode="sync" (one-way, read-only sub-agent nested under its parent).
+- Set context_mode="clean" for a fresh context without copying this chat.
+- Set persistent=true and execution_mode="async" for a standalone interactive sub-agent at the top level of Agents that the user can message directly and bidirectionally (starts immediately in the background and reports back via send_message / mailbox).
+- Use send_message to communicate with running or idle agents in both directions without blocking.
 - Omit persistent, or set it false, for a temporary sub-agent. It leaves Agents when the task finishes. The answer stays in this chat.
 - Set persistent true to keep the sub-agent. Ask it again with continue_id set to its follow id and prompt set to the next question.`)
 }
@@ -60,9 +65,12 @@ type DelegateTask struct {
 func (DelegateTask) Name() string { return delegateTaskToolName }
 
 func (DelegateTask) Description() string {
-	return "Start a sub-agent that copies the current chat, continues from it, and returns its answer. " +
+	return "Start a sub-agent and return its answer. " +
 		"Omit agent to use the active session agent (Taiji when none is set). " +
 		"Set agent to start a named agent; its instructions go at the front of the task. " +
+		"context_mode defaults to 'clone' (copies the current chat); set 'clean' for a fresh empty context. " +
+		"execution_mode defaults to 'sync' (one-way, read-only sub-agent nested under its parent); " +
+		"set execution_mode='async' (together with persistent=true) to create a standalone interactive agent at the top level of Agents that the user can chat with directly. " +
 		"persistent=false (default) removes the agent from the Agents list when the task finishes; the answer stays in this chat. " +
 		"persistent=true keeps the agent so a later call can pass continue_id and ask it more. " +
 		"The follow id (for example Taiji:1) is the first line of the result and appears under Agents while the agent exists."
@@ -83,6 +91,16 @@ func (DelegateTask) Parameters() map[string]any {
 			"persistent": map[string]any{
 				"type":        "boolean",
 				"description": "Keep the sub-agent after this task so it can be asked again. Default false.",
+			},
+			"context_mode": map[string]any{
+				"type":        "string",
+				"enum":        []string{"clone", "clean"},
+				"description": "Default 'clone' (copies the parent chat as context). Use 'clean' to start with a fresh empty context.",
+			},
+			"execution_mode": map[string]any{
+				"type":        "string",
+				"enum":        []string{"sync", "async"},
+				"description": "Default 'sync' (one-way, read-only sub-agent nested under its parent). Use 'async' (with persistent=true) for a standalone interactive top-level agent.",
 			},
 			"continue_id": map[string]any{
 				"type":        "string",
@@ -107,6 +125,20 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 	sess, _ := session.ActiveSessionFrom(ctx)
 	continueID := strings.TrimSpace(stringArg(args, "continue_id"))
 	persistent := boolArg(args["persistent"])
+	rawExecMode := strings.ToLower(strings.TrimSpace(stringArg(args, "execution_mode")))
+	explicitAsync := rawExecMode == session.SubAgentModeAsync
+	execMode := rawExecMode
+	if execMode != session.SubAgentModeAsync && execMode != session.SubAgentModeSync {
+		if persistent {
+			execMode = session.SubAgentModeAsync
+		} else {
+			execMode = session.SubAgentModeSync
+		}
+	}
+	contextMode := strings.ToLower(strings.TrimSpace(stringArg(args, "context_mode")))
+	if contextMode != session.SubAgentContextClean && contextMode != session.SubAgentContextClone {
+		contextMode = session.SubAgentContextClone
+	}
 	persona := strings.TrimSpace(stringArg(args, "agent"))
 	if persona == "" && sess != nil {
 		persona = sess.State.Settings.ActiveAgentID()
@@ -138,12 +170,28 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		history = append([]provider.Message(nil), found.Messages...)
 		persona = found.Persona
 	} else if sess != nil {
-		history = append([]provider.Message(nil), sess.State.Messages...)
-		agent = sess.State.Settings.OpenSubAgentWithParent(persona, active, persistent, history)
+		if contextMode == session.SubAgentContextClone {
+			history = append([]provider.Message(nil), sess.State.Messages...)
+		}
+		agent = sess.State.Settings.OpenSubAgentWithOptions(session.SubAgentOpenOptions{
+			Persona:       persona,
+			ParentID:      active,
+			Persistent:    persistent,
+			ExecutionMode: execMode,
+			ContextMode:   contextMode,
+			History:       history,
+		})
 		opened = true
 		persona = agent.Persona
 	} else {
-		agent = session.SubAgent{ID: persona + ":1", Persona: persona, ParentID: active, Persistent: persistent}
+		agent = session.SubAgent{
+			ID:            persona + ":1",
+			Persona:       persona,
+			ParentID:      active,
+			Persistent:    persistent,
+			ExecutionMode: execMode,
+			ContextMode:   contextMode,
+		}
 	}
 
 	goal := prompt
@@ -155,11 +203,16 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		}
 	}
 
-	emitSubAgent(ctx, agent, "running")
+	emitSubAgent(ctx, agent, "running", prompt)
 	parentSession := builtin.ToolSessionIDFrom(ctx)
-	release := delegateSlots.acquire(parentSession)
-	defer release()
+	bus := AgentBusFrom(ctx)
+	if bus == nil && sess != nil {
+		bus = SessionBus(sess.State.ID)
+	}
 	subCtx, _ := subSessionContext(ctx, parentSession)
+	subCtx = WithAgentID(subCtx, agent.ID)
+	subCtx = WithAgentParentID(subCtx, agent.ParentID)
+	subCtx = WithAgentBus(subCtx, bus)
 
 	providerID, model := chatProviderAndModel(ctx, t.cfg.Config)
 	maxSteps := 8
@@ -171,42 +224,153 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		system = defaultSubAgentSystemPrompt
 	}
 	subID := agent.ID
-	res, err := Run(subCtx, RunRequest{
-		Goal:       goal,
-		ProviderID: providerID,
-		Model:      model,
-		Providers:  t.cfg.Providers,
-		Tools:      subAgentTools(t.cfg.MainTools, args),
-		Config:     t.cfg.Config,
-		WorkDir:    t.cfg.WorkDir,
-		History:    history,
-		EventHandler: func(ev events.Event) {
-			switch ev.Type {
-			case events.TypeDone, events.TypeTurnMetrics, events.TypeMessage:
-				return
-			}
-			if ev.Data == nil {
-				ev.Data = map[string]any{}
-			}
-			ev.Data["subagent_id"] = subID
-			if emit := EventEmitterFrom(ctx); emit != nil {
-				emit(ev)
-			}
-		},
-		SubRun: SubRunConfig{
-			Enabled:          true,
-			MaxSteps:         maxSteps,
-			SkipTurnRouter:   true,
-			SkipHooks:        true,
-			SkipMemoryPasses: true,
-			SystemPrompt:     system,
+	emitFn := EventEmitterFrom(ctx)
+	emitSubEvent := func(ev events.Event) {
+		if ev.Data == nil {
+			ev.Data = map[string]any{}
+		}
+		ev.Data["subagent_id"] = subID
+		if emitFn != nil {
+			emitFn(ev)
+		}
+	}
+	subCtx = question.AttachRun(subCtx, question.RunConfig{
+		SessionID: parentSession,
+		OnAsk: func(r question.Request) {
+			emitSubEvent(events.Event{
+				Type:      events.TypeUserPrompt,
+				SessionID: parentSession,
+				IsAskUser: true,
+				Data: map[string]any{
+					"request_id": r.ID,
+					"questions":  r.Questions,
+				},
+			})
 		},
 	})
+	runSub := func(runCtx context.Context) (*RunResult, error) {
+		release := delegateSlots.acquire(parentSession)
+		defer release()
+		return Run(runCtx, RunRequest{
+			Goal:       goal,
+			ProviderID: providerID,
+			Model:      model,
+			Providers:  t.cfg.Providers,
+			Tools:      subAgentTools(t.cfg.MainTools, args),
+			Config:     t.cfg.Config,
+			WorkDir:    t.cfg.WorkDir,
+			History:    history,
+			EventHandler: func(ev events.Event) {
+				switch ev.Type {
+				case events.TypeDone, events.TypeTurnMetrics, events.TypeMessage:
+					return
+				}
+				emitSubEvent(ev)
+			},
+			StreamDelta: func(delta string) error {
+				if delta == "" {
+					return nil
+				}
+				emitSubEvent(events.Event{
+					Type: events.TypeMessage,
+					Text: delta,
+					Data: map[string]any{"delta": true},
+				})
+				return nil
+			},
+			StreamThinkDelta: func(delta string) error {
+				if delta == "" {
+					return nil
+				}
+				emitSubEvent(events.Event{
+					Type: events.TypeThinkDelta,
+					Text: delta,
+				})
+				return nil
+			},
+			StreamThoughtStart: func(thoughtNum int) error {
+				emitSubEvent(events.Event{
+					Type: events.TypeThoughtStart,
+					Data: map[string]any{"thought_num": thoughtNum},
+				})
+				return nil
+			},
+			SubRun: SubRunConfig{
+				Enabled:          true,
+				MaxSteps:         maxSteps,
+				SkipTurnRouter:   true,
+				SkipHooks:        true,
+				SkipMemoryPasses: true,
+				SystemPrompt:     system,
+			},
+		})
+	}
+
+	// Explicitly requested execution_mode="async" returns immediately and delivers its
+	// completion message back to its parent via the session mailbox.
+	if explicitAsync && continueID == "" && sess != nil {
+		asyncCtx := context.WithoutCancel(subCtx)
+		parentID := agent.ParentID
+		if parentID == "" {
+			parentID = active
+		}
+		go func() {
+			res, err := runSub(asyncCtx)
+			if err != nil {
+				emitSubAgent(ctx, agent, "error", "")
+				if bus != nil {
+					_ = bus.SendEnvelope(AgentMessage{
+						From:        agent.ID,
+						To:          parentID,
+						Text:        "Async task failed: " + err.Error(),
+						Hop:         0,
+						IsReply:     true,
+						ExpectReply: false,
+					})
+				}
+				return
+			}
+			transcript := conversationAfterSystem(res.Messages)
+			sess.State.Settings.KeepSubAgent(agent.ID, transcript)
+			_ = sess.Save()
+			emitSubAgent(ctx, agent, "idle", "")
+			answer := strings.TrimSpace(res.Answer)
+			if answer == "" {
+				answer = "(completed with empty answer)"
+			}
+			if bus != nil {
+				_ = bus.SendEnvelope(AgentMessage{
+					From:        agent.ID,
+					To:          parentID,
+					Text:        answer,
+					Hop:         0,
+					IsReply:     true,
+					ExpectReply: false,
+				})
+			}
+			if emitFn != nil {
+				emitFn(events.Event{
+					Type: events.TypeAgentMessage,
+					Text: answer,
+					Data: map[string]any{
+						"from":         agent.ID,
+						"to":           parentID,
+						"is_reply":     true,
+						"expect_reply": false,
+						"subagent_id":  agent.ID,
+					},
+				})
+			}
+		}()
+		return fmt.Sprintf("%s\nStarted async sub-agent %s. Use send_message to communicate; its result will be queued automatically.", agent.ID, agent.ID), nil
+	}
+
+	res, err := runSub(subCtx)
 	if err != nil {
 		if opened && sess != nil {
 			sess.State.Settings.DropSubAgent(agent.ID)
 		}
-		emitSubAgent(ctx, agent, "gone")
+		emitSubAgent(ctx, agent, "gone", "")
 		return "", err
 	}
 	transcript := conversationAfterSystem(res.Messages)
@@ -218,7 +382,7 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 	if persistent || continueID != "" {
 		status = "idle"
 	}
-	emitSubAgent(ctx, agent, status)
+	emitSubAgent(ctx, agent, status, "")
 	answer := strings.TrimSpace(res.Answer)
 	if answer == "" {
 		return agent.ID, nil
@@ -226,21 +390,29 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 	return agent.ID + "\n" + answer, nil
 }
 
-func emitSubAgent(ctx context.Context, agent session.SubAgent, status string) {
+func emitSubAgent(ctx context.Context, agent session.SubAgent, status, prompt string) {
 	emit := EventEmitterFrom(ctx)
 	if emit == nil || agent.ID == "" {
 		return
 	}
+	data := map[string]any{
+		"id":                  agent.ID,
+		"persona":             agent.Persona,
+		"parent_id":           agent.ParentID,
+		"status":              status,
+		"persistent":          agent.Persistent || status == "idle",
+		"interactive":         agent.IsInteractive(),
+		"execution_mode":      agent.ExecutionMode,
+		"context_mode":        agent.ContextMode,
+		"display_start_index": agent.DisplayStartIndex,
+	}
+	if strings.TrimSpace(prompt) != "" {
+		data["prompt"] = strings.TrimSpace(prompt)
+	}
 	emit(events.Event{
 		Type: events.TypeSubAgent,
 		Text: agent.ID,
-		Data: map[string]any{
-			"id":         agent.ID,
-			"persona":    agent.Persona,
-			"parent_id":  agent.ParentID,
-			"status":     status,
-			"persistent": agent.Persistent || status == "idle",
-		},
+		Data: data,
 	})
 }
 

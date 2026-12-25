@@ -15,6 +15,8 @@ class ChatMiddlePane : public tuinator::Widget {
     tuinator::Widget* chat_scroll() const { return chat_scroll_.get(); }
 
     void set_show_empty(bool show);
+    void set_top_banner(std::string text);
+    const std::string& top_banner() const { return top_banner_; }
     void set_sticky_user_message_enabled(bool enabled);
     void set_sticky_user_resolver(std::function<const ChatMessage*()> resolver);
     bool shows_chat_log() const { return !show_empty_; }
@@ -33,6 +35,7 @@ class ChatMiddlePane : public tuinator::Widget {
   private:
     std::unique_ptr<tuinator::Widget> empty_state_;
     std::unique_ptr<tuinator::Widget> chat_scroll_;
+    std::string top_banner_;
     bool show_empty_ = true;
     bool sticky_user_message_enabled_ = true;
     std::function<const ChatMessage*()> sticky_user_resolver_;

@@ -144,6 +144,28 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			}
 		}
 	}
+	toolReg := dynamic.ExtendRegistry(req.Tools, req.Session, req.WorkDir)
+	allToolDefs := filterProviderTools(toolReg, agentRT)
+	toolDefs := allToolDefs
+	var deferredTools []deferredToolEntry
+	if profileActive {
+		toolDefs = applyProfileTools(toolDefs, profile)
+		if profile.DeferNonCoreTools {
+			toolDefs, deferredTools = applyDeferredToolSurfaceWithRegistry(toolDefs, toolReg, profile.StrictToolSchemas)
+		} else {
+			if profile.StrictToolSchemas {
+				for i := range toolDefs {
+					if strictCoreTools[toolDefs[i].Name] {
+						toolDefs[i].Strict = true
+					}
+				}
+			}
+			if profile.Toolset == taijicfg.ToolsetCore {
+				toolDefs, deferredTools = attachToolSearchForDeferred(allToolDefs, toolDefs, toolReg)
+			}
+		}
+	}
+
 	if !req.SubRun.Enabled {
 		if !profileActive {
 			systemPrompt += "\n\n" + taijicfg.MultiPersonaPromptAppendix()
@@ -184,13 +206,6 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				}
 			}
 			systemPrompt += "\n\n" + router.SystemPromptAppendix()
-			if req.Tools != nil {
-				if _, ok := req.Tools.Get(delegateTaskToolName); ok && agentRT.BuiltinToolAllowed(delegateTaskToolName) {
-					if note := delegateControlAppendix(); note != "" {
-						systemPrompt += "\n\n" + note
-					}
-				}
-			}
 			if appendix := mcp.SystemPromptAppendix(req.MCP); appendix != "" {
 				systemPrompt += "\n\n" + appendix
 			}
@@ -219,6 +234,29 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				}
 			}
 		}
+		if note := toolSearchAppendix(deferredTools); note != "" {
+			systemPrompt += "\n\n" + note
+		}
+		delegateDirect := hasToolDefNamed(toolDefs, delegateTaskToolName)
+		delegateDeferred := hasDeferredToolNamed(deferredTools, delegateTaskToolName)
+		if (delegateDirect || delegateDeferred) && agentRT.BuiltinToolAllowed(delegateTaskToolName) {
+			if note := delegateControlAppendix(); note != "" {
+				systemPrompt += "\n\n" + note
+				if !delegateDirect && delegateDeferred {
+					systemPrompt += "\n- `delegate_task` is available via `tool_search`: call `tool_search({\"name\":\"delegate_task\",\"args_json\":\"{\\\"prompt\\\":\\\"...\\\"}\"})`."
+				}
+			}
+		}
+		sendDirect := hasToolDefNamed(toolDefs, sendMessageToolName)
+		sendDeferred := hasDeferredToolNamed(deferredTools, sendMessageToolName)
+		if (sendDirect || sendDeferred) && agentRT.BuiltinToolAllowed(sendMessageToolName) {
+			if note := sendMessageAppendix(); note != "" {
+				systemPrompt += "\n\n" + note
+				if !sendDirect && sendDeferred {
+					systemPrompt += "\n- `send_message` is available via `tool_search`: call `tool_search({\"name\":\"send_message\",\"args_json\":\"{\\\"to\\\":\\\"...\\\",\\\"message\\\":\\\"...\\\"}\"})`."
+				}
+			}
+		}
 	}
 
 	goal := strings.TrimSpace(req.Goal)
@@ -230,21 +268,6 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		messages = append(messages, req.Session.State.Messages...)
 	}
 
-	toolReg := dynamic.ExtendRegistry(req.Tools, req.Session, req.WorkDir)
-	toolDefs := filterProviderTools(toolReg, agentRT)
-	var deferredTools []deferredToolEntry
-	if profileActive {
-		toolDefs = applyProfileTools(toolDefs, profile)
-		if profile.DeferNonCoreTools {
-			toolDefs, deferredTools = applyDeferredToolSurfaceWithRegistry(toolDefs, toolReg, profile.StrictToolSchemas)
-		} else if profile.StrictToolSchemas {
-			for i := range toolDefs {
-				if strictCoreTools[toolDefs[i].Name] {
-					toolDefs[i].Strict = true
-				}
-			}
-		}
-	}
 	memTracker := newMemoryRunTracker()
 	continueCfg := resolveContinueConfig(req.Config)
 	tagCoT := usesTaggedCoT(cotMode)
@@ -452,6 +475,25 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		lastStep = step
 		if !shouldRunPlanPass(req.Goal, cotMode) || step > 1 {
 			emit(events.Event{Type: events.TypeStep, Step: step, Text: fmt.Sprintf("step %d", step)})
+		}
+		if bus := AgentBusFrom(ctx); bus != nil {
+			myID := AgentIDFrom(ctx)
+			if myID == "" && req.Session != nil {
+				myID = req.Session.State.Settings.ActiveAgentID()
+			}
+			if queued := bus.Drain(myID); len(queued) > 0 {
+				maxHop := AgentHopFrom(ctx)
+				for _, qm := range queued {
+					if qm.Hop+1 > maxHop {
+						maxHop = qm.Hop + 1
+					}
+					messages = append(messages, provider.Message{
+						Role:    provider.RoleUser,
+						Content: FormatIncomingAgentMessage(qm),
+					})
+				}
+				ctx = WithAgentHop(ctx, maxHop)
+			}
 		}
 
 		pruneObs := true

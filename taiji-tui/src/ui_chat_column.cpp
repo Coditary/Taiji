@@ -139,7 +139,11 @@ tuinator::Size CenteredChatColumn::preferred_size() const {
 void CenteredChatColumn::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
     last_panel_width_ = bounds_.width;
-    if (content_ == nullptr || bounds_.width <= 0 || bounds_.height <= 0) {
+    if (content_ == nullptr) {
+        return;
+    }
+    if (bounds_.width <= 0 || bounds_.height <= 0) {
+        content_->layout({bounds.x, bounds.y, 0, 0});
         return;
     }
 
@@ -181,6 +185,10 @@ tuinator::Widget* CenteredChatColumn::hit_test_focusable(tuinator::Point point) 
         return nullptr;
     }
     return content_->hit_test_focusable(point);
+}
+
+bool CenteredChatColumn::has_focused_descendant() const {
+    return content_ != nullptr && (content_->is_focused() || content_->has_focused_descendant());
 }
 
 void CenteredChatColumn::collect_focusable(std::vector<tuinator::Widget*>& out) {
