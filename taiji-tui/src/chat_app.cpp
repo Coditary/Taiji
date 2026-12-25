@@ -1693,6 +1693,7 @@ void ChatApp::set_root() {
     refresh_mcp_sidebar();
 
     auto todos_panel = std::make_unique<SessionTodoPanel>(theme_);
+    todos_panel->set_test_id(taiji::ui::test_id::kSessionTodoPanel);
     todos_panel_ = todos_panel.get();
     refresh_todos_sidebar();
 
@@ -3755,7 +3756,8 @@ void ChatApp::apply_sidebar_section_labels() {
     }
 }
 
-void ChatApp::refresh_tools_sidebar() {
+void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available_tools,
+                                       const std::unordered_map<std::string, int>& counts) {
     if (tools_section_ == nullptr) {
         return;
     }
@@ -3763,13 +3765,11 @@ void ChatApp::refresh_tools_sidebar() {
     std::vector<std::pair<std::string, std::string>> perm_rules;
     std::vector<std::string> allow_list;
     std::vector<std::string> deny_list;
-    std::vector<std::string> available_tools;
     if (taiji_handle_ != 0) {
         char scope_buf[] = "chat";
         if (char* raw = taiji_settings_get(taiji_handle_, scope_buf)) {
             const std::string settings_json(raw);
             std::free(raw);
-            available_tools = json_string_array(json_extract_value(settings_json, "builtin_tools_available"));
             allow_list = json_string_array(json_extract_value(settings_json, "builtin_tools_allow"));
             deny_list = json_string_array(json_extract_value(settings_json, "builtin_tools_deny"));
             const std::vector<std::string> perm_actions =
@@ -3845,11 +3845,11 @@ void ChatApp::refresh_tools_sidebar() {
             if (name.empty() || name == "turn_route") {
                 continue;
             }
-            const auto it = session_tool_counts_.find(name);
-            entries.emplace_back(name, it == session_tool_counts_.end() ? 0 : it->second);
+            const auto it = counts.find(name);
+            entries.emplace_back(name, it == counts.end() ? 0 : it->second);
         }
     } else {
-        for (const auto& [name, count] : session_tool_counts_) {
+        for (const auto& [name, count] : counts) {
             if (name.empty() || name == "turn_route") {
                 continue;
             }
@@ -3882,6 +3882,33 @@ void ChatApp::refresh_tools_sidebar() {
         capabilities_section_->mark_dirty();
         capabilities_section_->mark_layout_dirty();
     }
+}
+
+void ChatApp::refresh_tools_sidebar() {
+    if (tools_section_ == nullptr) {
+        return;
+    }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
+    }
+    std::vector<std::string> available_tools;
+    if (taiji_handle_ != 0) {
+        char scope_buf[] = "chat";
+        if (char* raw = taiji_settings_get(taiji_handle_, scope_buf)) {
+            const std::string settings_json(raw);
+            std::free(raw);
+            available_tools = json_string_array(json_extract_value(settings_json, "builtin_tools_available"));
+        }
+    }
+    apply_tools_sidebar_data(available_tools, session_tool_counts_);
 }
 
 void ChatApp::cycle_tool_permission(int index, int delta) {
@@ -3939,6 +3966,17 @@ void ChatApp::refresh_skills_sidebar() {
     if (skills_section_ == nullptr) {
         return;
     }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
+    }
     const std::vector<std::string> active = fetch_active_skill_names(taiji_handle_);
     std::vector<std::string> all;
     if (taiji_handle_ != 0) {
@@ -3982,6 +4020,17 @@ void ChatApp::refresh_todos_sidebar() {
     if (todos_panel_ == nullptr) {
         return;
     }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
+    }
     if (taiji_handle_ == 0) {
         todos_panel_->set_items({});
         return;
@@ -4000,6 +4049,17 @@ void ChatApp::refresh_todos_sidebar() {
 void ChatApp::refresh_decisions_sidebar() {
     if (decisions_section_ == nullptr) {
         return;
+    }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
     }
     std::vector<std::string> names;
     if (taiji_handle_ != 0) {
@@ -4155,6 +4215,17 @@ void ChatApp::sync_activity_handles() {
 void ChatApp::refresh_mcp_sidebar() {
     if (mcp_list_ == nullptr) {
         return;
+    }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
     }
 
     if (taiji_handle_ == 0) {
@@ -5837,11 +5908,243 @@ std::vector<ContextPanel::BreakdownItem> parse_context_breakdown_json(const std:
     return out;
 }
 
+std::unordered_map<std::string, int> parse_json_int_map(const std::string& obj_json) {
+    std::unordered_map<std::string, int> out;
+    std::size_t i = chat_json::skip_ws(obj_json, 0);
+    if (i >= obj_json.size() || obj_json[i] != '{') {
+        return out;
+    }
+    ++i;
+    while (i < obj_json.size()) {
+        i = chat_json::skip_ws(obj_json, i);
+        if (i >= obj_json.size() || obj_json[i] == '}') {
+            break;
+        }
+        if (obj_json[i] == ',') {
+            ++i;
+            continue;
+        }
+        if (obj_json[i] != '"') {
+            break;
+        }
+        const std::size_t key_start = i + 1;
+        const std::size_t key_end = chat_json::skip_string(obj_json, i);
+        if (key_end <= key_start) {
+            break;
+        }
+        const std::string key =
+            chat_json::unescape_string_contents(obj_json.substr(key_start, key_end - key_start - 1));
+        i = chat_json::skip_ws(obj_json, key_end);
+        if (i >= obj_json.size() || obj_json[i] != ':') {
+            break;
+        }
+        const std::size_t val_start = chat_json::skip_ws(obj_json, i + 1);
+        const std::size_t val_end = chat_json::skip_value(obj_json, val_start);
+        const std::string val_raw = obj_json.substr(val_start, val_end - val_start);
+        try {
+            out[key] = std::stoi(val_raw);
+        } catch (...) {
+        }
+        i = val_end;
+    }
+    return out;
+}
+
 } // namespace
+
+std::string ChatApp::active_sidebar_agent_id() const {
+    if (!selected_agent_id_.empty()) {
+        return selected_agent_id_;
+    }
+    if (!viewed_agent_id_.empty()) {
+        return viewed_agent_id_;
+    }
+    return active_primary_agent_id_;
+}
+
+bool ChatApp::is_sidebar_root_agent() const {
+    return is_root_agent_id(active_sidebar_agent_id());
+}
+
+std::string ChatApp::fetch_agent_sidebar_json(const std::string& id) const {
+    if (const auto it = agent_sidebar_json_for_test_.find(id); it != agent_sidebar_json_for_test_.end()) {
+        return it->second;
+    }
+    if (taiji_handle_ == 0) {
+        return {};
+    }
+    char* raw = taiji_agent_sidebar_json(taiji_handle_, const_cast<char*>(id.c_str()));
+    if (raw == nullptr) {
+        return {};
+    }
+    std::string json(raw);
+    std::free(raw);
+    return json;
+}
+
+void ChatApp::apply_agent_sidebar_snapshot(const std::string& id, const std::string& json) {
+    const bool is_root = chat_json::extract_top_level_bool(json, "is_root");
+
+    if (context_panel_ != nullptr) {
+        const std::string model = chat_json::extract_top_level_string(json, "model");
+        context_panel_->set_show_cost(context_show_cost_);
+        context_panel_->set_model_label(!model.empty() ? model : (is_root ? chat_model_label_ : ""));
+        context_panel_->set_thinking_mode(is_root ? chat_thinking_mode_ : "");
+        const int ctx_tokens = static_cast<int>(chat_json::extract_top_level_int(json, "context_tokens", 0));
+        const int ctx_window = static_cast<int>(chat_json::extract_top_level_int(json, "context_window", 0));
+        const double ctx_pct = chat_json::extract_top_level_double(json, "context_used_pct", 0.0);
+        const double cost_usd = chat_json::extract_top_level_double(json, "estimated_cost_usd", 0.0);
+        context_panel_->set_stats(ctx_tokens, ctx_window, ctx_pct, cost_usd);
+        const std::string breakdown_raw = chat_json::extract_top_level_value(json, "breakdown");
+        context_panel_->set_breakdown(
+            breakdown_raw.empty() ? std::vector<ContextPanel::BreakdownItem>{} : parse_context_breakdown_json(breakdown_raw));
+        if (is_root) {
+            refresh_graph_sidebar();
+        }
+    }
+
+    if (tools_section_ != nullptr) {
+        const std::vector<std::string> available_tools =
+            json_string_array(chat_json::extract_top_level_value(json, "tools_available"));
+        std::unordered_map<std::string, int> counts =
+            parse_json_int_map(chat_json::extract_top_level_value(json, "tool_counts"));
+        const bool is_test_override = agent_sidebar_json_for_test_.count(id) > 0;
+        if (const auto lit = agent_tool_counts_.find(id); lit != agent_tool_counts_.end()) {
+            for (const auto& [name, live_count] : lit->second) {
+                if (is_test_override) {
+                    counts[name] += live_count;
+                } else {
+                    counts[name] = std::max(counts[name], live_count);
+                }
+            }
+        }
+        apply_tools_sidebar_data(available_tools, counts);
+    }
+
+    if (mcp_list_ != nullptr) {
+        const std::vector<std::string> servers =
+            json_string_array(chat_json::extract_top_level_value(json, "mcp_servers"));
+        mcp_list_->set_servers(servers);
+        if (servers.empty()) {
+            mcp_list_->set_status_line(is_root ? "not connected" : "none");
+        } else {
+            mcp_list_->set_status_line("");
+        }
+    }
+
+    if (skills_section_ != nullptr) {
+        const std::vector<std::string> active =
+            json_string_array(chat_json::extract_top_level_value(json, "skills_active"));
+        const std::vector<std::string> all =
+            json_string_array(chat_json::extract_top_level_value(json, "skills_available"));
+        std::vector<SidebarListItem> rich;
+        for (const std::string& name : active) {
+            SidebarListItem item;
+            item.id = name;
+            item.label = name;
+            item.status_text = "●";
+            item.status_kind = "ok";
+            rich.push_back(std::move(item));
+        }
+        for (const std::string& name : all) {
+            if (std::find(active.begin(), active.end(), name) != active.end()) {
+                continue;
+            }
+            SidebarListItem item;
+            item.id = name;
+            item.label = name;
+            item.status_text = "○";
+            item.status_kind = "idle";
+            rich.push_back(std::move(item));
+        }
+        skills_section_->set_rich_items(std::move(rich));
+        if (!all.empty()) {
+            skills_section_->set_heading_override(
+                (ui_shell("sidebar.skills").empty() ? "Skills" : ui_shell("sidebar.skills")) + " (" +
+                std::to_string(active.size()) + "/" + std::to_string(all.size()) + ")");
+        } else {
+            skills_section_->set_heading_override("");
+        }
+    }
+
+    if (decisions_section_ != nullptr) {
+        decisions_section_->set_items(
+            json_string_array(chat_json::extract_top_level_value(json, "decisions")));
+    }
+
+    if (todos_panel_ != nullptr) {
+        const std::string todos_text = chat_json::extract_top_level_string(json, "todos");
+        todos_panel_->set_items(parse_session_todos_text(todos_text));
+        request_chat_layout_refresh();
+    }
+
+    if (actor_state_row_ != nullptr) {
+        std::string detail = chat_json::extract_top_level_string(json, "actor_state");
+        if (detail.empty()) {
+            const std::vector<AgentStateLine> lines = agent_state_lines(agent_state_summary_);
+            for (const AgentStateLine& line : lines) {
+                if (line.id == id) {
+                    detail = line.state;
+                    break;
+                }
+            }
+            if (lines.empty()) {
+                detail = agent_state_summary_;
+            }
+        }
+        actor_state_row_->set_scope_label(id);
+        actor_state_row_->set_detail(detail);
+        actor_state_row_->mark_dirty();
+    }
+}
+
+void ChatApp::refresh_all_agent_sidebar_panels() {
+    const std::string id = active_sidebar_agent_id();
+    if (!is_root_agent_id(id) || agent_sidebar_json_for_test_.count(id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(id, snap);
+            return;
+        }
+    }
+    refresh_context_sidebar();
+    refresh_tools_sidebar();
+    refresh_mcp_sidebar();
+    refresh_skills_sidebar();
+    refresh_decisions_sidebar();
+    refresh_todos_sidebar();
+    if (actor_state_row_ != nullptr) {
+        const std::vector<AgentStateLine> lines = agent_state_lines(agent_state_summary_);
+        std::string detail;
+        for (const AgentStateLine& line : lines) {
+            if (line.id == id) {
+                detail = line.state;
+                break;
+            }
+        }
+        if (lines.empty()) {
+            detail = agent_state_summary_;
+        }
+        actor_state_row_->set_scope_label(id);
+        actor_state_row_->set_detail(detail);
+        actor_state_row_->mark_dirty();
+    }
+}
 
 void ChatApp::refresh_context_sidebar() {
     if (context_panel_ == nullptr) {
         return;
+    }
+    const std::string scope_id = active_sidebar_agent_id();
+    if (!is_root_agent_id(scope_id) || agent_sidebar_json_for_test_.count(scope_id) > 0) {
+        const std::string snap = fetch_agent_sidebar_json(scope_id);
+        if (!snap.empty()) {
+            apply_agent_sidebar_snapshot(scope_id, snap);
+            return;
+        }
+        if (!is_root_agent_id(scope_id)) {
+            return;
+        }
     }
 
     context_panel_->set_show_cost(context_show_cost_);
@@ -6135,23 +6438,29 @@ void ChatApp::select_sidebar_agent(int index) {
     if (agents_section_ == nullptr || index < 0 || index >= static_cast<int>(agents_section_->items().size())) {
         return;
     }
-    selected_agent_id_ = agents_section_->items()[static_cast<std::size_t>(index)];
+    const std::string next_id = agents_section_->items()[static_cast<std::size_t>(index)];
+    const bool changed = (next_id != selected_agent_id_);
+    selected_agent_id_ = next_id;
     agents_section_->set_selected_index(index);
-    const std::vector<AgentStateLine> lines = agent_state_lines(agent_state_summary_);
-    std::string detail;
-    for (const AgentStateLine& line : lines) {
-        if (line.id == selected_agent_id_) {
-            detail = line.state;
-            break;
-        }
+    if (changed) {
+        refresh_all_agent_sidebar_panels();
     }
-    if (lines.empty()) {
-        detail = agent_state_summary_;
-    }
-    if (actor_state_row_ != nullptr) {
-        actor_state_row_->set_scope_label(selected_agent_id_);
-        actor_state_row_->set_detail(detail);
-    }
+}
+
+void ChatApp::set_agent_sidebar_for_test(std::string id, std::string json) {
+    agent_sidebar_json_for_test_[std::move(id)] = std::move(json);
+}
+
+void ChatApp::select_sidebar_agent_for_test(int index) {
+    select_sidebar_agent(index);
+}
+
+void ChatApp::open_agent_view_for_test(const std::string& id) {
+    open_agent_view(id);
+}
+
+void ChatApp::close_agent_view_for_test() {
+    close_agent_transcript();
 }
 
 void ChatApp::set_agent_transcript_for_test(std::string id, std::string text) {
@@ -6292,6 +6601,7 @@ void ChatApp::close_agent_transcript_for_session_switch() {
     subagent_activity_.clear();
     subagent_info_.clear();
     subagent_queues_.clear();
+    agent_tool_counts_.clear();
     pending_agent_messages_.clear();
     pending_agent_questions_.clear();
     if (question_prompt_active_) {
@@ -6343,6 +6653,22 @@ void ChatApp::close_agent_transcript() {
     } else if (question_prompt_active_) {
         hide_question_prompt();
     }
+    selected_agent_id_ = active_primary_agent_id_;
+    if (agents_section_ != nullptr) {
+        const std::vector<std::string>& ordered = agents_section_->items();
+        int selected = ordered.empty() ? -1 : 0;
+        for (int i = 0; i < static_cast<int>(ordered.size()); ++i) {
+            if (ordered[static_cast<std::size_t>(i)] == selected_agent_id_) {
+                selected = i;
+                break;
+            }
+        }
+        agents_section_->set_selected_index(selected);
+        if (selected >= 0 && selected < static_cast<int>(ordered.size())) {
+            selected_agent_id_ = ordered[static_cast<std::size_t>(selected)];
+        }
+    }
+    refresh_all_agent_sidebar_panels();
     refresh_viewed_agent_chrome();
     sync_empty_state();
     request_chat_layout_refresh();
@@ -6577,6 +6903,17 @@ void ChatApp::open_agent_view(const std::string& id) {
     } else if (question_prompt_active_) {
         hide_question_prompt();
     }
+    selected_agent_id_ = id;
+    if (agents_section_ != nullptr) {
+        const std::vector<std::string>& ordered = agents_section_->items();
+        for (int i = 0; i < static_cast<int>(ordered.size()); ++i) {
+            if (ordered[static_cast<std::size_t>(i)] == id) {
+                agents_section_->set_selected_index(i);
+                break;
+            }
+        }
+    }
+    refresh_all_agent_sidebar_panels();
     refresh_viewed_agent_chrome();
     sync_empty_state();
     request_chat_layout_refresh();
@@ -7914,6 +8251,9 @@ void ChatApp::route_subagent_tool_event(const ToolEventUpdate& update) {
     // Keep AGENTS panel live status accurate even when the primary worker is idle.
     switch (update.kind) {
     case ToolEventUpdate::Kind::ToolCall:
+        if (!update.tool_name.empty()) {
+            agent_tool_counts_[sub_id][update.tool_name]++;
+        }
         if (update.is_ask_user || update.tool_name == "ask_user") {
             update_agent_live_status(sub_id, "waiting", "ASKING");
         } else {
@@ -7927,6 +8267,9 @@ void ChatApp::route_subagent_tool_event(const ToolEventUpdate& update) {
             }
         }
         publish_agent_state("");
+        if (active_sidebar_agent_id() == sub_id) {
+            refresh_all_agent_sidebar_panels();
+        }
         break;
     case ToolEventUpdate::Kind::Observation: {
         agent_active_tool_.erase(sub_id);
@@ -7981,9 +8324,11 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_a
     const bool live_status = update_live_agent_status && worker_busy_ && is_worker_session_visible();
     switch (update.kind) {
     case ToolEventUpdate::Kind::ToolCall: {
-        if (update_live_agent_status && !update.tool_name.empty()) {
+        if (update_live_agent_status && update.subagent_id.empty() && !update.tool_name.empty()) {
             session_tool_counts_[update.tool_name]++;
-            refresh_tools_sidebar();
+            if (is_sidebar_root_agent()) {
+                refresh_tools_sidebar();
+            }
         }
         const std::string agent_id = update.subagent_id.empty() ? active_primary_agent_id_ : update.subagent_id;
         if (update.is_ask_user || update.tool_name == "ask_user") {
@@ -8357,6 +8702,9 @@ bool ChatApp::apply_pending_updates() {
                         request_chat_layout_refresh();
                     }
                 }
+                if (active_sidebar_agent_id() == note.id) {
+                    refresh_all_agent_sidebar_panels();
+                }
             }
         }
         publish_agent_state("");
@@ -8397,6 +8745,9 @@ bool ChatApp::apply_pending_updates() {
                 update_agent_live_status(su.agent_id, "error", "ERROR");
             }
             publish_agent_state("");
+            if (active_sidebar_agent_id() == su.agent_id) {
+                refresh_all_agent_sidebar_panels();
+            }
             // Drain next queued user message for this async subagent if one is waiting.
             if (auto qit = subagent_queues_.find(su.agent_id); qit != subagent_queues_.end() && !qit->second.empty()) {
                 const std::string next_text = std::move(qit->second.front());

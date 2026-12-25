@@ -120,8 +120,9 @@ vertical_slots:
           - "Standalone bidirectional (async) subagents render at top level alongside the primary agent with an active prompt composer."
           - "Opening a running subagent displays its live prompt, thinking, tool calls, and streamed output inside the canonical chat view."
           - "When any agent (primary, sync subagent, async subagent, or restored pending permission) awaits a permission or ask_user prompt, show ASKING instead of IDLE, THINKING, or WAITING and open that prompt when viewing that agent (even if read-only)."
+          - "Selecting or opening an agent scopes all right-panel sections (CONTEXT, CAPABILITIES, AGENT STATE, TODOS) to that agent's own state, history, tool access, and todo list; returning to the primary agent restores root session data."
         interactions:
-          click: select_agent_for_state_panel
+          click: select_agent_for_sidebar_panel
           double_click: open_agent_in_main_chat_view
 
       - id: actor_state

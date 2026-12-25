@@ -300,7 +300,11 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	if req.Session != nil {
 		ctx = session.WithActiveSession(ctx, req.Session)
 	}
-	ctx = builtin.WithToolSessionID(ctx, sessionID)
+	if sessionID != "" {
+		ctx = builtin.WithToolSessionID(ctx, sessionID)
+	} else if builtin.ToolSessionIDFrom(ctx) == "" {
+		ctx = builtin.WithToolSessionID(ctx, sessionID)
+	}
 	if req.Tools != nil {
 		ctx = builtin.WithRequireReadBeforeOverwrite(ctx)
 	}

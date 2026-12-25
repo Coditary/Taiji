@@ -69,6 +69,10 @@ class ChatApp {
     void refresh_shell_strings_for_test() { refresh_shell_strings(); }
     void set_agent_transcript_for_test(std::string id, std::string text);
     void set_agent_transcript_view_for_test(std::string id, std::string view_json);
+    void set_agent_sidebar_for_test(std::string id, std::string json);
+    void select_sidebar_agent_for_test(int index);
+    void open_agent_view_for_test(const std::string& id);
+    void close_agent_view_for_test();
     void append_local_reply_for_test(const std::string& user, const std::string& assistant) {
         append_local_reply(user, assistant);
     }
@@ -234,6 +238,13 @@ class ChatApp {
     void open_agent_view(const std::string& id);
     void close_agent_transcript();
     void close_agent_transcript_for_session_switch();
+    std::string active_sidebar_agent_id() const;
+    bool is_sidebar_root_agent() const;
+    std::string fetch_agent_sidebar_json(const std::string& id) const;
+    void refresh_all_agent_sidebar_panels();
+    void apply_agent_sidebar_snapshot(const std::string& id, const std::string& json);
+    void apply_tools_sidebar_data(const std::vector<std::string>& available_tools,
+                                  const std::unordered_map<std::string, int>& counts);
     bool is_root_agent_id(const std::string& id) const;
     bool is_viewing_subagent() const { return !viewed_agent_id_.empty(); }
     bool agent_can_accept_user_input(const std::string& id) const;
@@ -415,6 +426,7 @@ class ChatApp {
     SidebarSectionList* decisions_section_ = nullptr;
     SidebarSectionList* lsp_section_ = nullptr;
     std::unordered_map<std::string, int> session_tool_counts_;
+    std::unordered_map<std::string, std::unordered_map<std::string, int>> agent_tool_counts_;
     SidebarSectionList* agents_section_ = nullptr;
     SidebarKvRow* actor_state_row_ = nullptr;
     std::string agent_state_summary_;
@@ -533,6 +545,7 @@ class ChatApp {
     std::unordered_map<std::string, SubAgentInfo> subagent_info_;
     std::unordered_map<std::string, std::string> agent_transcripts_for_test_;
     std::unordered_map<std::string, std::string> agent_transcript_views_for_test_;
+    std::unordered_map<std::string, std::string> agent_sidebar_json_for_test_;
     std::string viewed_agent_id_;
     std::string viewed_agent_raw_body_;
     bool viewed_agent_interactive_ = true;

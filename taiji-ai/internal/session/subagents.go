@@ -26,7 +26,31 @@ type SubAgent struct {
 	ContextMode       string             `json:"context_mode,omitempty" yaml:"context_mode,omitempty"`
 	DisplayStartIndex int                `json:"display_start_index,omitempty" yaml:"display_start_index,omitempty"`
 	Status            string             `json:"status,omitempty" yaml:"status,omitempty"`
+	ToolsAllow        []string           `json:"tools_allow,omitempty" yaml:"tools_allow,omitempty"`
+	Model             string             `json:"model,omitempty" yaml:"model,omitempty"`
+	SystemPrompt      string             `json:"system_prompt,omitempty" yaml:"system_prompt,omitempty"`
 	Messages          []provider.Message `json:"messages,omitempty" yaml:"messages,omitempty"`
+}
+
+// AgentTodoScopeID returns a stable, filesystem-safe todo storage key for an agent within a session.
+// An empty agentID returns the sessionID itself (root agent).
+func AgentTodoScopeID(sessionID, agentID string) string {
+	sid := strings.TrimSpace(sessionID)
+	aid := strings.TrimSpace(agentID)
+	if aid == "" {
+		return sid
+	}
+	var b strings.Builder
+	b.Grow(len(aid))
+	for _, r := range aid {
+		switch r {
+		case ':', '/', '\\', ' ', '\t', '\n', '\r':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return sid + "__agent__" + b.String()
 }
 
 // IsInteractive reports whether the user can send messages directly to this sub-agent.
@@ -50,6 +74,9 @@ type SubAgentOpenOptions struct {
 	Persistent    bool
 	ExecutionMode string
 	ContextMode   string
+	ToolsAllow    []string
+	Model         string
+	SystemPrompt  string
 	History       []provider.Message
 }
 
@@ -117,6 +144,10 @@ func (s *Settings) OpenSubAgentWithOptions(opts SubAgentOpenOptions) SubAgent {
 		history = cloneMessages(opts.History)
 		displayStart = len(history)
 	}
+	var toolsAllow []string
+	if len(opts.ToolsAllow) > 0 {
+		toolsAllow = append([]string(nil), opts.ToolsAllow...)
+	}
 	s.SubAgentSeq[persona]++
 	agent := SubAgent{
 		ID:                fmt.Sprintf("%s:%d", persona, s.SubAgentSeq[persona]),
@@ -127,6 +158,9 @@ func (s *Settings) OpenSubAgentWithOptions(opts SubAgentOpenOptions) SubAgent {
 		ContextMode:       ctxMode,
 		DisplayStartIndex: displayStart,
 		Status:            "running",
+		ToolsAllow:        toolsAllow,
+		Model:             strings.TrimSpace(opts.Model),
+		SystemPrompt:      strings.TrimSpace(opts.SystemPrompt),
 		Messages:          history,
 	}
 	s.SubAgents = append(s.SubAgents, agent)
@@ -230,6 +264,9 @@ func cloneSubAgents(in []SubAgent) []SubAgent {
 	out := make([]SubAgent, len(in))
 	for i, agent := range in {
 		out[i] = agent
+		if len(agent.ToolsAllow) > 0 {
+			out[i].ToolsAllow = append([]string(nil), agent.ToolsAllow...)
+		}
 		out[i].Messages = cloneMessages(agent.Messages)
 	}
 	return out

@@ -31,6 +31,12 @@ class ContextPanel : public tuinator::Widget {
     void set_speed_tok_per_sec(double tps);
     void tick(int dt_ms);
 
+    int tokens() const { return tokens_; }
+    int context_window() const { return context_window_; }
+    double used_pct() const { return used_pct_; }
+    const std::vector<BreakdownItem>& breakdown() const { return breakdown_; }
+    const std::string& model_label() const { return model_label_; }
+
     std::string_view widget_type_name() const override { return "ContextPanel"; }
 
     tuinator::Size preferred_size() const override;

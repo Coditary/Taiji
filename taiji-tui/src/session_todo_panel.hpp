@@ -21,6 +21,7 @@ class SessionTodoPanel : public tuinator::Widget {
 
     void set_items(std::vector<SessionTodoItem> items);
     bool collapsed() const { return collapsed_; }
+    const std::vector<SessionTodoItem>& items() const { return items_; }
 
     std::string_view widget_type_name() const override { return "SessionTodoPanel"; }
 

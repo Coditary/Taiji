@@ -20,6 +20,7 @@ class McpServerList : public tuinator::Widget {
     bool collapsed() const { return collapsed_; }
     void set_default_collapsed(bool collapsed);
     int count() const { return static_cast<int>(servers_.size()); }
+    const std::vector<std::string>& servers() const { return servers_; }
 
     std::string_view widget_type_name() const override { return "McpServerList"; }
 

@@ -131,6 +131,64 @@ func EstimateContextUsage(req RunRequest, activeSkillNames []string) session.Con
 	}
 }
 
+// EstimateSubAgentContextUsage estimates context breakdown for a single sub-agent.
+// Sub-agents run with SubRun.Enabled=true, so root prompt appendices (rules, RAG,
+// memory, router, decisions, skills, MCP appendix) are excluded to match loop.go.
+func EstimateSubAgentContextUsage(req RunRequest, sub session.SubAgent) session.ContextUsageBreakdown {
+	sysPrompt := strings.TrimSpace(sub.SystemPrompt)
+	if sysPrompt == "" {
+		sysPrompt = defaultSubAgentSystemPrompt
+	}
+	systemTokens := session.EstimateTokens(sysPrompt)
+	if systemTokens > 0 {
+		systemTokens += 4
+	}
+	chatTokens, toolOutputsTokens := estimateMessageSplit(sub.Messages)
+
+	toolsTokens := 0
+	builtinCount := 0
+	mcpTokens := 0
+	mcpCount := 0
+	if req.Tools != nil {
+		filtered := dropDelegateTool(req.Tools)
+		if len(sub.ToolsAllow) > 0 {
+			filtered = dropDelegateTool(tools.FilterRegistry(req.Tools, sub.ToolsAllow))
+		}
+		defs := filterProviderTools(filtered, session.AgentRuntime{})
+		var builtinDefs []provider.ToolDef
+		var mcpDefs []provider.ToolDef
+		for _, d := range defs {
+			if isMCPToolName(d.Name) {
+				mcpDefs = append(mcpDefs, d)
+			} else {
+				builtinDefs = append(builtinDefs, d)
+			}
+		}
+		builtinCount = len(builtinDefs)
+		mcpCount = len(mcpDefs)
+		if len(builtinDefs) > 0 {
+			if raw, err := json.Marshal(builtinDefs); err == nil {
+				toolsTokens = session.EstimateTokens(string(raw)) + len(builtinDefs)*12
+			}
+		}
+		if len(mcpDefs) > 0 {
+			if raw, err := json.Marshal(mcpDefs); err == nil {
+				mcpTokens = session.EstimateTokens(string(raw)) + len(mcpDefs)*12
+			}
+		}
+	}
+
+	return session.ContextUsageBreakdown{
+		SystemTokens:       systemTokens,
+		MCPTokens:          mcpTokens,
+		ToolsTokens:        toolsTokens,
+		ConversationTokens: chatTokens,
+		ToolOutputsTokens:  toolOutputsTokens,
+		BuiltinToolCount:   builtinCount,
+		MCPToolCount:       mcpCount,
+	}
+}
+
 func collectPromptParts(req RunRequest, agentRT session.AgentRuntime, activeSkillNames []string) promptParts {
 	var p promptParts
 	cotMode := agentRT.ChainOfThought

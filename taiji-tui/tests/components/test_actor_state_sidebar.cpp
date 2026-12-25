@@ -5,6 +5,9 @@
 
 #include "chat_app.hpp"
 #include "chat_input.hpp"
+#include "context_panel.hpp"
+#include "mcp_server_list.hpp"
+#include "session_todo_panel.hpp"
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_list.hpp"
 #include "support/test_harness.hpp"
@@ -1081,4 +1084,149 @@ TAIJI_TUI_TEST(primary_agent_ask_user_shows_warning_badge_in_left_sidebar) {
         }
     }
     TAIJI_TUI_CHECK(!still_warn);
+}
+
+/// Selecting or opening a subagent updates CONTEXT, CAPABILITIES (Tools/MCP/Skills/Decisions),
+/// AGENT STATE, and TODOS to that agent's data; returning to root restores root data.
+TAIJI_TUI_TEST(switching_agent_scopes_all_right_sidebar_panels) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.apply_switched_session_settings_for_test(
+        R"json({"template_display_name":"Taiji","actor_state_summary":"Taiji · status: lead\nResearcher:1 · mode: deep","subagents":[{"id":"Researcher:1","persona":"Researcher","parent_id":"Taiji","persistent":true,"execution_mode":"async","context_mode":"clean","status":"idle"}]})json");
+    chat.set_agent_sidebar_for_test(
+        "Taiji",
+        R"json({"agent_id":"Taiji","is_root":true,"model":"root-model","context_tokens":12000,"context_window":128000,"context_used_pct":9.4,"estimated_cost_usd":0.12,"breakdown":[{"id":"system","label":"System","tokens":2000},{"id":"chat","label":"Chat","tokens":10000}],"tools_available":["read_file","shell"],"tool_counts":{"shell":2},"mcp_servers":["github"],"skills_active":["git"],"skills_available":["git","docs"],"decisions":["arch"],"todos":"[>] Root task","actor_state":"status: lead"})json");
+    chat.set_agent_sidebar_for_test(
+        "Researcher:1",
+        R"json({"agent_id":"Researcher:1","is_root":false,"model":"sub-model","context_tokens":1500,"context_window":64000,"context_used_pct":2.3,"estimated_cost_usd":0.0,"breakdown":[{"id":"system","label":"System","tokens":300},{"id":"tools","label":"Tools","tokens":1200,"count":1}],"tools_available":["read_file"],"tool_counts":{"read_file":3},"mcp_servers":[],"skills_active":[],"skills_available":[],"decisions":[],"todos":"[ ] Sub task","actor_state":"mode: deep"})json");
+
+    ContextPanel* ctx_panel = dynamic_cast<ContextPanel*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kContextPanel));
+    SidebarSectionList* tools = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarTools));
+    McpServerList* mcp = dynamic_cast<McpServerList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarMcp));
+    SidebarSectionList* skills = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarSkills));
+    SidebarSectionList* decisions = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarDecisions));
+    SidebarSectionList* agents = dynamic_cast<SidebarSectionList*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarAgents));
+    SidebarKvRow* state = actor_state_row(app);
+    SessionTodoPanel* todos = dynamic_cast<SessionTodoPanel*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSessionTodoPanel));
+
+    TAIJI_TUI_CHECK(ctx_panel != nullptr);
+    TAIJI_TUI_CHECK(tools != nullptr);
+    TAIJI_TUI_CHECK(mcp != nullptr);
+    TAIJI_TUI_CHECK(skills != nullptr);
+    TAIJI_TUI_CHECK(decisions != nullptr);
+    TAIJI_TUI_CHECK(agents != nullptr);
+    TAIJI_TUI_CHECK(state != nullptr);
+    TAIJI_TUI_CHECK(todos != nullptr);
+
+    chat.select_sidebar_agent_for_test(1);
+    app.present();
+
+    if (ctx_panel != nullptr) {
+        TAIJI_TUI_CHECK(ctx_panel->tokens() == 1500);
+        TAIJI_TUI_CHECK(ctx_panel->context_window() == 64000);
+        TAIJI_TUI_CHECK(ctx_panel->model_label() == "sub-model");
+        TAIJI_TUI_CHECK(ctx_panel->breakdown().size() == 2);
+    }
+    if (tools != nullptr) {
+        TAIJI_TUI_CHECK(tools->rich_items().size() == 1);
+        if (tools->rich_items().size() == 1) {
+            TAIJI_TUI_CHECK(tools->rich_items()[0].id == "read_file");
+            TAIJI_TUI_CHECK(tools->rich_items()[0].label == "read_file ·3");
+        }
+    }
+    if (mcp != nullptr) {
+        TAIJI_TUI_CHECK(mcp->servers().empty());
+    }
+    if (skills != nullptr) {
+        TAIJI_TUI_CHECK(skills->items().empty());
+    }
+    if (decisions != nullptr) {
+        TAIJI_TUI_CHECK(decisions->items().empty());
+    }
+    if (state != nullptr) {
+        TAIJI_TUI_CHECK(state->detail() == "mode: deep");
+    }
+    if (todos != nullptr) {
+        TAIJI_TUI_CHECK(todos->items().size() == 1);
+        if (todos->items().size() == 1) {
+            TAIJI_TUI_CHECK(todos->items()[0].task == "Sub task");
+        }
+    }
+
+    // Live tool call on subagent updates subagent's count without affecting root.
+    chat.apply_agent_event_for_test(
+        R"json({"type":"tool_call","tool_name":"read_file","args":"{}","data":{"subagent_id":"Researcher:1"}})json");
+    chat.poll_updates();
+    if (tools != nullptr && tools->rich_items().size() == 1) {
+        TAIJI_TUI_CHECK(tools->rich_items()[0].label == "read_file ·4");
+    }
+
+    // Return to root agent: all root panels restored!
+    chat.select_sidebar_agent_for_test(0);
+    app.present();
+
+    if (ctx_panel != nullptr) {
+        TAIJI_TUI_CHECK(ctx_panel->tokens() == 12000);
+        TAIJI_TUI_CHECK(ctx_panel->context_window() == 128000);
+        TAIJI_TUI_CHECK(ctx_panel->model_label() == "root-model");
+    }
+    if (tools != nullptr) {
+        TAIJI_TUI_CHECK(tools->rich_items().size() == 2);
+    }
+    if (mcp != nullptr) {
+        TAIJI_TUI_CHECK(mcp->servers().size() == 1);
+    }
+    if (skills != nullptr) {
+        TAIJI_TUI_CHECK(skills->items().size() == 2);
+    }
+    if (decisions != nullptr) {
+        TAIJI_TUI_CHECK(decisions->items().size() == 1);
+    }
+    if (state != nullptr) {
+        TAIJI_TUI_CHECK(state->detail() == "status: lead");
+    }
+    if (todos != nullptr) {
+        TAIJI_TUI_CHECK(todos->items().size() == 1);
+        if (todos->items().size() == 1) {
+            TAIJI_TUI_CHECK(todos->items()[0].task == "Root task");
+        }
+    }
+
+    // Opening the subagent chat view (double-click / open_agent_view) also selects & scopes sidebar!
+    chat.open_agent_view_for_test("Researcher:1");
+    app.present();
+    if (agents != nullptr) {
+        TAIJI_TUI_CHECK(agents->selected_index() == 1);
+    }
+    if (ctx_panel != nullptr) {
+        TAIJI_TUI_CHECK(ctx_panel->tokens() == 1500);
+    }
+    if (todos != nullptr && todos->items().size() == 1) {
+        TAIJI_TUI_CHECK(todos->items()[0].task == "Sub task");
+    }
+
+    // Closing the subagent chat view restores root selection & root sidebar!
+    chat.close_agent_view_for_test();
+    app.present();
+    if (agents != nullptr) {
+        TAIJI_TUI_CHECK(agents->selected_index() == 0);
+    }
+    if (ctx_panel != nullptr) {
+        TAIJI_TUI_CHECK(ctx_panel->tokens() == 12000);
+    }
+    if (todos != nullptr && todos->items().size() == 1) {
+        TAIJI_TUI_CHECK(todos->items()[0].task == "Root task");
+    }
 }

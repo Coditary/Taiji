@@ -152,6 +152,16 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		active = sess.State.Settings.ActiveAgentID()
 	}
 
+	providerID, model := chatProviderAndModel(ctx, t.cfg.Config)
+	system := strings.TrimSpace(systemPrefixFrom(ctx))
+	if system == "" {
+		system = defaultSubAgentSystemPrompt
+	}
+	var savedToolsAllow []string
+	if _, ok := args["tools_allow"]; ok {
+		savedToolsAllow = parseToolsAllow(args)
+	}
+
 	var history []provider.Message
 	var agent session.SubAgent
 	opened := false
@@ -179,6 +189,9 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 			Persistent:    persistent,
 			ExecutionMode: execMode,
 			ContextMode:   contextMode,
+			ToolsAllow:    savedToolsAllow,
+			Model:         model,
+			SystemPrompt:  system,
 			History:       history,
 		})
 		opened = true
@@ -191,6 +204,9 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 			Persistent:    persistent,
 			ExecutionMode: execMode,
 			ContextMode:   contextMode,
+			ToolsAllow:    savedToolsAllow,
+			Model:         model,
+			SystemPrompt:  system,
 		}
 	}
 
@@ -210,18 +226,16 @@ func (t DelegateTask) Run(ctx context.Context, args map[string]any) (string, err
 		bus = SessionBus(sess.State.ID)
 	}
 	subCtx, _ := subSessionContext(ctx, parentSession)
+	if parentSession != "" {
+		subCtx = builtin.WithToolSessionID(subCtx, session.AgentTodoScopeID(parentSession, agent.ID))
+	}
 	subCtx = WithAgentID(subCtx, agent.ID)
 	subCtx = WithAgentParentID(subCtx, agent.ParentID)
 	subCtx = WithAgentBus(subCtx, bus)
 
-	providerID, model := chatProviderAndModel(ctx, t.cfg.Config)
 	maxSteps := 8
 	if rt, ok := session.RunContextFrom(ctx); ok && rt.MaxSteps > 0 {
 		maxSteps = rt.MaxSteps
-	}
-	system := strings.TrimSpace(systemPrefixFrom(ctx))
-	if system == "" {
-		system = defaultSubAgentSystemPrompt
 	}
 	subID := agent.ID
 	emitFn := EventEmitterFrom(ctx)

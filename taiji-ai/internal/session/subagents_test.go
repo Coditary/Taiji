@@ -146,3 +146,54 @@ func TestSubAgentModeInteractivityRules(t *testing.T) {
 		t.Fatal("legacy temporary subagent must be read-only")
 	}
 }
+
+func TestAgentTodoScopeID(t *testing.T) {
+	if got := AgentTodoScopeID("sess-1", ""); got != "sess-1" {
+		t.Fatalf("empty agent = %q, want sess-1", got)
+	}
+	if got := AgentTodoScopeID("sess-1", "Taiji"); got != "sess-1__agent__Taiji" {
+		t.Fatalf("named agent = %q", got)
+	}
+	a := AgentTodoScopeID("sess-1", "Researcher:1")
+	b := AgentTodoScopeID("sess-1", "Researcher:2")
+	if a == "sess-1" || a == b {
+		t.Fatalf("expected distinct isolated keys, got a=%q b=%q", a, b)
+	}
+	if got := AgentTodoScopeID("sess-1", "a/b:c d"); got != "sess-1__agent__a_b_c_d" {
+		t.Fatalf("sanitized key = %q", got)
+	}
+}
+
+func TestSubAgentOpenPreservesToolsAllowModelAndSystemPrompt(t *testing.T) {
+	st := Settings{}
+	allow := []string{"read_file", "grep"}
+	opened := st.OpenSubAgentWithOptions(SubAgentOpenOptions{
+		Persona:       "Researcher",
+		ParentID:      "Taiji",
+		Persistent:    true,
+		ExecutionMode: SubAgentModeAsync,
+		ContextMode:   SubAgentContextClean,
+		ToolsAllow:    allow,
+		Model:         "qwen3-coder",
+		SystemPrompt:  "You are a concise researcher.",
+	})
+	allow[0] = "mutated"
+	kept, ok := st.FindSubAgent(opened.ID)
+	if !ok {
+		t.Fatal("expected subagent stored")
+	}
+	if len(kept.ToolsAllow) != 2 || kept.ToolsAllow[0] != "read_file" || kept.ToolsAllow[1] != "grep" {
+		t.Fatalf("ToolsAllow = %#v", kept.ToolsAllow)
+	}
+	if kept.Model != "qwen3-coder" {
+		t.Fatalf("Model = %q", kept.Model)
+	}
+	if kept.SystemPrompt != "You are a concise researcher." {
+		t.Fatalf("SystemPrompt = %q", kept.SystemPrompt)
+	}
+	copied := CopySettings(st)
+	copied.SubAgents[0].ToolsAllow[0] = "changed"
+	if st.SubAgents[0].ToolsAllow[0] != "read_file" {
+		t.Fatal("CopySettings must deep-copy SubAgent.ToolsAllow")
+	}
+}

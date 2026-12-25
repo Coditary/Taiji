@@ -2779,6 +2779,22 @@ func taiji_agent_transcript_view_json(handle C.uint64_t, agentID *C.char) *C.cha
 	return C.CString(string(data))
 }
 
+//export taiji_agent_sidebar_json
+func taiji_agent_sidebar_json(handle C.uint64_t, agentID *C.char) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil || h.session == nil {
+		return C.CString(`{}`)
+	}
+	snap := buildAgentSidebarSnapshot(h, C.GoString(agentID))
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return C.CString(`{}`)
+	}
+	return C.CString(string(data))
+}
+
 func (h *runtimeHandle) ensureBusWakeup(bus *agent.AgentBus) {
 	if h == nil || bus == nil {
 		return
@@ -3067,6 +3083,7 @@ func (h *runtimeHandle) runSubAgentFromMailbox(ctx context.Context, bus *agent.A
 		})
 		tracker := agent.NewSentTargetsTracker()
 		runCtx := agent.WithAgentBus(ctx, bus)
+		runCtx = builtin.WithToolSessionID(runCtx, session.AgentTodoScopeID(sess.State.ID, sub.ID))
 		runCtx = agent.WithAgentID(runCtx, sub.ID)
 		runCtx = agent.WithAgentParentID(runCtx, sub.ParentID)
 		runCtx = agent.WithAgentHop(runCtx, maxHop)
@@ -3311,6 +3328,7 @@ func taiji_chat_agent(handle C.uint64_t, agentID *C.char, goal *C.char, provider
 	bus := agent.SessionBus(h.session.State.ID)
 	h.ensureBusWakeup(bus)
 	ctx = agent.WithAgentBus(ctx, bus)
+	ctx = builtin.WithToolSessionID(ctx, session.AgentTodoScopeID(h.session.State.ID, sub.ID))
 	ctx = agent.WithAgentID(ctx, sub.ID)
 	ctx = agent.WithAgentParentID(ctx, sub.ParentID)
 	res, err := agent.Run(ctx, agent.RunRequest{
