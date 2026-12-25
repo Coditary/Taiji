@@ -837,7 +837,6 @@ tuinator::Style ui_composer_input_style() {
 tuinator::ScrollbarOptions ui_chat_scrollbar_options() {
     const tuinator::Rgb track_default{58, 52, 74};
     const tuinator::Rgb thumb_fg_default{188, 168, 245};
-    const tuinator::Rgb thumb_bg_default{78, 68, 104};
     const tuinator::Rgb panel_bg = ui_main_bg();
 
     tuinator::Style track_style;
@@ -845,17 +844,13 @@ tuinator::ScrollbarOptions ui_chat_scrollbar_options() {
     if (g_active_sheet != nullptr) {
         track_style.foreground_rgb = token_rgb(*g_active_sheet, "scrollbar-track", track_default);
         thumb_style.foreground_rgb = token_rgb(*g_active_sheet, "scrollbar-thumb-fg", thumb_fg_default);
-        thumb_style.background_rgb = token_rgb(*g_active_sheet, "scrollbar-thumb-bg", thumb_bg_default);
     } else {
         track_style.foreground_rgb = track_default;
         thumb_style.foreground_rgb = thumb_fg_default;
-        thumb_style.background_rgb = thumb_bg_default;
     }
     track_style.background_rgb = panel_bg;
     track_style.dim = true;
-    if (!thumb_style.background_rgb.has_value()) {
-        thumb_style.background_rgb = panel_bg;
-    }
+    thumb_style.background_rgb = panel_bg;
 
     tuinator::ScrollbarGlyphPatch glyphs;
     glyphs.vertical_track = "│";
