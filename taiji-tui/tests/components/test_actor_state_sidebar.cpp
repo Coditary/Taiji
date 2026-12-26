@@ -11,6 +11,7 @@
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_list.hpp"
 #include "support/test_harness.hpp"
+#include "ui_anim.hpp"
 #include "ui_locale.hpp"
 #include "ui_test_ids.hpp"
 
@@ -1229,4 +1230,61 @@ TAIJI_TUI_TEST(switching_agent_scopes_all_right_sidebar_panels) {
     if (todos != nullptr && todos->items().size() == 1) {
         TAIJI_TUI_CHECK(todos->items()[0].task == "Root task");
     }
+}
+
+TAIJI_TUI_TEST(agents_selected_row_matches_active_chat_colors) {
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", "taiji-tui/build-test/sidebar-section-order-absent.txt", 1);
+    std::remove("taiji-tui/build-test/sidebar-section-order-absent.txt");
+    ui_set_locale("en");
+
+    auto check_theme = [](const char* theme_id) {
+        tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+        ui_apply_stylesheet(app, theme_id);
+        SidebarSectionList agents(ui_app_theme());
+        agents.set_title("AGENTS");
+        agents.set_selected_accent_bar(true);
+        agents.set_rich_items({
+            SidebarListItem{.id = "Taiji", .label = "Taiji", .status_text = "IDLE", .status_kind = "idle"},
+            SidebarListItem{.id = "Worker:1", .label = "Worker:1", .status_text = "DONE", .status_kind = "done"},
+        });
+        agents.set_selected_index(0);
+        agents.layout({0, 0, 28, 6});
+
+        auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+        memory.begin_frame();
+        tuinator::Canvas canvas(memory);
+        canvas.set_glyphs(ui_app_theme().glyphs);
+        tuinator::PaintContext ctx{canvas, ui_app_theme()};
+        agents.paint(ctx);
+        memory.end_frame();
+
+        const tuinator::Rgb expected_bg = ui_lerp_rgb(ui_sidebar_bg(), ui_text(), 0.08);
+        const tuinator::Rgb expected_fg =
+            ui_resolve_panel_text(
+                [&]() {
+                    tuinator::Style s = ui_app_theme().label;
+                    s.bold = true;
+                    s.background_rgb = expected_bg;
+                    s.foreground_rgb = ui_lerp_rgb(ui_list_active_fg(), ui_session_active_bar(), 0.45);
+                    return s;
+                }(),
+                expected_bg)
+                .foreground_rgb.value_or(tuinator::Rgb{});
+
+        // Row y=1 is the selected "Taiji" row: x=0 is "▎", label starts at x=3 ("●" at x=1, space at x=2).
+        const auto& row = memory.cells()[1];
+        const auto& bar_cell = row[0];
+        const auto& label_cell = row[3];
+        TAIJI_TUI_CHECK(memory.snapshot().find("▎") != std::string::npos);
+        TAIJI_TUI_CHECK(bar_cell.style.bold);
+        TAIJI_TUI_CHECK(bar_cell.style.foreground_rgb.has_value() &&
+                        *bar_cell.style.foreground_rgb == ui_session_active_bar());
+        TAIJI_TUI_CHECK(bar_cell.style.background_rgb.has_value() && *bar_cell.style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(label_cell.style.bold);
+        TAIJI_TUI_CHECK(label_cell.style.background_rgb.has_value() && *label_cell.style.background_rgb == expected_bg);
+        TAIJI_TUI_CHECK(label_cell.style.foreground_rgb.has_value() && *label_cell.style.foreground_rgb == expected_fg);
+    };
+
+    check_theme("dark");
+    check_theme("nord");
 }

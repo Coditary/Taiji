@@ -22,6 +22,14 @@ tuinator::Style section_row_fill() {
     return style;
 }
 
+tuinator::Rgb active_row_bg() {
+    return ui_lerp_rgb(ui_sidebar_bg(), ui_text(), 0.08);
+}
+
+tuinator::Rgb active_row_fg() {
+    return ui_lerp_rgb(ui_list_active_fg(), ui_session_active_bar(), 0.45);
+}
+
 std::vector<SidebarListItem> build_tree_order(std::vector<SidebarListItem> input) {
     if (input.empty()) {
         return {};
@@ -450,7 +458,7 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
     for (int idx = start_idx; idx < end_idx && y < bounds_.height; ++idx, ++y) {
         const std::size_t i = static_cast<std::size_t>(idx);
         const bool chosen = selected_ == idx;
-        const tuinator::Rgb row_bg = chosen ? ui_list_active_bg() : ui_sidebar_bg();
+        const tuinator::Rgb row_bg = chosen ? active_row_bg() : ui_sidebar_bg();
         tuinator::Style row_fill = section_row_fill();
         row_fill.background_rgb = row_bg;
         ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', row_fill);
@@ -459,6 +467,7 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
             tuinator::Style bar;
             bar.foreground_rgb = ui_session_active_bar();
             bar.background_rgb = row_bg;
+            bar.bold = true;
             ctx.canvas.draw_text({0, y}, "▎", bar);
         }
 
@@ -467,13 +476,15 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
         if (!use_rich_items_ || i >= rich_items_.size()) {
             tuinator::Style row_label = label;
             if (chosen) {
-                row_label.background_rgb = ui_list_active_bg();
-                row_label.foreground_rgb = ui_list_active_fg();
+                row_label.background_rgb = row_bg;
+                row_label.foreground_rgb = active_row_fg();
+                row_label.bold = true;
             }
             tuinator::Style dot = muted;
-            dot.foreground_rgb = chosen ? ui_list_active_fg() : ui_status_ok();
+            dot.foreground_rgb = chosen ? active_row_fg() : ui_status_ok();
             if (chosen) {
-                dot.background_rgb = ui_list_active_bg();
+                dot.background_rgb = row_bg;
+                dot.bold = true;
             }
             dot = ui_resolve_sidebar_text(ctx, *this, dot);
             ctx.canvas.draw_text({pad, y}, "●", dot);
@@ -534,7 +545,10 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
             if (!clipped.empty()) {
                 tuinator::Style row_label = theme_.label;
                 row_label.background_rgb = row_bg;
-                row_label.foreground_rgb = chosen ? ui_list_active_fg() : ui_text();
+                row_label.foreground_rgb = chosen ? active_row_fg() : ui_text();
+                if (chosen) {
+                    row_label.bold = true;
+                }
                 row_label = ui_resolve_panel_text(row_label, row_bg);
                 ctx.canvas.draw_text({cursor_x, y}, clipped, row_label);
             }
