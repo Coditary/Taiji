@@ -11,9 +11,18 @@ import (
 // If the pack folder does not yet exist in any allowed root, it is created under the
 // first non-empty writable root.
 func AppendToNode(packDirs []string, packName, nodeRel, content string) (string, error) {
+	return AppendToNodeWithScope(packDirs, "", "", packName, nodeRel, content)
+}
+
+// AppendToNodeWithScope appends markdown content to a pack node under allowed writable dirs,
+// honoring an explicit scope ("global" or "project") when provided.
+// In standalone chats (where only globalDir is writable), "project" falls back to globalDir.
+func AppendToNodeWithScope(packDirs []string, globalDir, scope, packName, nodeRel, content string) (string, error) {
 	packName = strings.TrimSpace(packName)
 	nodeRel = strings.TrimSpace(nodeRel)
 	content = strings.TrimSpace(content)
+	scope = strings.ToLower(strings.TrimSpace(scope))
+	globalDir = strings.TrimSpace(globalDir)
 	if packName == "" || nodeRel == "" || content == "" {
 		return "", fmt.Errorf("pack_name, node_name, and content are required")
 	}
@@ -28,8 +37,37 @@ func AppendToNode(packDirs []string, packName, nodeRel, content string) (string,
 		nodeRel += ".md"
 	}
 
+	var targetDirs []string
+	if scope == "global" {
+		if globalDir != "" {
+			targetDirs = []string{globalDir}
+		} else {
+			targetDirs = packDirs
+		}
+	} else if scope == "project" {
+		cleanGlobal := ""
+		if globalDir != "" {
+			cleanGlobal = filepath.Clean(globalDir)
+		}
+		for _, root := range packDirs {
+			root = strings.TrimSpace(root)
+			if root == "" {
+				continue
+			}
+			if cleanGlobal != "" && filepath.Clean(root) == cleanGlobal {
+				continue
+			}
+			targetDirs = append(targetDirs, root)
+		}
+		if len(targetDirs) == 0 && globalDir != "" {
+			targetDirs = []string{globalDir}
+		}
+	} else {
+		targetDirs = packDirs
+	}
+
 	firstWritableRoot := ""
-	for _, root := range packDirs {
+	for _, root := range targetDirs {
 		root = strings.TrimSpace(root)
 		if root == "" {
 			continue

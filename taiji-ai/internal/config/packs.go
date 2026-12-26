@@ -158,10 +158,13 @@ func RepoPacksDirs(repos []ProjectRepo) []string {
 }
 
 // DefaultPacksDirs returns pack search paths (project, global).
+// Standalone chats omit the project bucket and use GlobalPacksDir only.
 func DefaultPacksDirs(root string) []string {
 	var out []string
-	if dir := ProjectPacksDir(root); dir != "" {
-		out = append(out, dir)
+	if root != "" && !IsStandaloneChatsRoot(root) {
+		if dir := ProjectPacksDir(root); dir != "" {
+			out = append(out, dir)
+		}
 	}
 	if dir := GlobalPacksDir(); dir != "" {
 		out = append(out, dir)
@@ -188,7 +191,9 @@ func DefaultPacksDirsForConfig(cfg *Config) []string {
 		seen[clean] = struct{}{}
 		out = append(out, clean)
 	}
-	add(ProjectPacksDir(cfg.Root))
+	if cfg.Root != "" && !IsStandaloneChatsRoot(cfg.Root) {
+		add(ProjectPacksDir(cfg.Root))
+	}
 	for _, repoDir := range RepoPacksDirs(cfg.Repos) {
 		add(repoDir)
 	}

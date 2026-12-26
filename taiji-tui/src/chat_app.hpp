@@ -26,6 +26,7 @@
 #include "sidebar_capabilities_section.hpp"
 #include "sidebar_kv_row.hpp"
 #include "sidebar_section_list.hpp"
+#include "sources_json.hpp"
 #include "status_footer.hpp"
 #include "thinking_indicator.hpp"
 #include "turn_metrics_note.hpp"
@@ -79,6 +80,11 @@ class ChatApp {
     void apply_repos_sidebar_from_settings_json_for_test(const std::string& settings_json) {
         apply_repos_sidebar_from_settings_json(settings_json);
     }
+    void apply_sources_sidebar_from_json_for_test(const std::string& sources_json) {
+        apply_sources_sidebar_from_json(sources_json);
+    }
+    void toggle_sidebar_source_for_test(int index) { toggle_sidebar_source(index); }
+    void cycle_sidebar_source_mode_for_test(int index, int delta) { cycle_sidebar_source_mode(index, delta); }
     void apply_tools_sidebar_data_for_test(const std::vector<std::string>& available_tools) {
         apply_tools_sidebar_data(available_tools, {});
     }
@@ -259,6 +265,13 @@ class ChatApp {
     void apply_tools_sidebar_data(const std::vector<std::string>& available_tools,
                                   const std::unordered_map<std::string, int>& counts);
     void apply_repos_sidebar_from_settings_json(const std::string& settings_json);
+    void apply_sources_sidebar_from_json(const std::string& sources_json);
+    void refresh_sources_sidebar();
+    void rebuild_sources_sidebar_view();
+    void toggle_sidebar_source(int index);
+    void cycle_sidebar_source_mode(int index, int delta);
+    void toggle_sidebar_source_expand(int index);
+    void open_settings_sources_add(const std::string& project_root);
     bool is_root_agent_id(const std::string& id) const;
     bool is_viewing_subagent() const { return !viewed_agent_id_.empty(); }
     bool agent_can_accept_user_input(const std::string& id) const;
@@ -453,6 +466,10 @@ class ChatApp {
     std::vector<SettingsModal::Draft::PermissionRule> sidebar_repo_perm_rules_;
     std::vector<std::string> last_available_tools_;
     std::string expanded_sidebar_repo_;
+    SidebarSectionList* sources_section_ = nullptr;
+    taiji::sources_ui::SourcesSnapshot sidebar_sources_;
+    std::string expanded_sidebar_source_;
+    std::unordered_map<std::string, std::string> last_active_source_mode_;
     SidebarSectionList* tools_section_ = nullptr;
     SidebarSectionList* skills_section_ = nullptr;
     SidebarSectionList* decisions_section_ = nullptr;

@@ -19,20 +19,23 @@ import (
 // Service manages a project's sources directory, sources.json manifest,
 // extracted PDF caches, overlapping chunks, and isolated RAG collection.
 type Service struct {
-	dir          string
-	rag          *rag.Service
-	maxPinned    int
-	maxReadLines int
-	chunkChars   int
-	chunkOverlap int
-	pdfExtractor PDFExtractor
+	dir                string
+	collectionOverride string
+	rag                *rag.Service
+	maxPinned          int
+	maxReadLines       int
+	chunkChars         int
+	chunkOverlap       int
+	pdfExtractor       PDFExtractor
 
-	mu       sync.Mutex
-	manifest Manifest
-	loaded   bool
+	mu              sync.Mutex
+	manifest        Manifest
+	loaded          bool
+	global          *Service
+	globalOverrides map[string]string
 }
 
-// NewService creates a project sources service rooted at sourcesDir.
+// NewService creates a project or global sources service rooted at sourcesDir.
 func NewService(sourcesDir string, ragSvc *rag.Service, opts Options) *Service {
 	maxPinned := opts.MaxPinnedChars
 	if maxPinned <= 0 {
@@ -55,13 +58,14 @@ func NewService(sourcesDir string, ragSvc *rag.Service, opts Options) *Service {
 		extractor = DefaultPDFExtractor
 	}
 	return &Service{
-		dir:          strings.TrimSpace(sourcesDir),
-		rag:          ragSvc,
-		maxPinned:    maxPinned,
-		maxReadLines: maxRead,
-		chunkChars:   chunkChars,
-		chunkOverlap: chunkOverlap,
-		pdfExtractor: extractor,
+		dir:                strings.TrimSpace(sourcesDir),
+		collectionOverride: strings.TrimSpace(opts.Collection),
+		rag:                ragSvc,
+		maxPinned:          maxPinned,
+		maxReadLines:       maxRead,
+		chunkChars:         chunkChars,
+		chunkOverlap:       chunkOverlap,
+		pdfExtractor:       extractor,
 	}
 }
 
@@ -73,12 +77,88 @@ func (s *Service) Dir() string {
 	return s.dir
 }
 
-// Collection returns the isolated RAG collection name for this project's sources.
+// Collection returns the isolated RAG collection name for this sources service.
 func (s *Service) Collection() string {
 	if s == nil || s.dir == "" {
 		return ""
 	}
+	if s.collectionOverride != "" {
+		return s.collectionOverride
+	}
 	return rag.ProjectSourcesCollection(s.dir)
+}
+
+// SetGlobalLayer attaches a global sources library and optional per-project mode overrides.
+func (s *Service) SetGlobalLayer(global *Service, overrides map[string]string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.global = global
+	if len(overrides) == 0 {
+		s.globalOverrides = nil
+		return
+	}
+	copied := make(map[string]string, len(overrides))
+	for k, v := range overrides {
+		key := strings.TrimSpace(k)
+		val := strings.ToLower(strings.TrimSpace(v))
+		if key == "" || (val != ModePin && val != ModeIdx && val != ModeOff) {
+			continue
+		}
+		copied[key] = val
+	}
+	s.globalOverrides = copied
+}
+
+// GlobalService returns the attached global sources library, if any.
+func (s *Service) GlobalService() *Service {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.global
+}
+
+// SetGlobalOverride updates a single global source mode override ("" or "inherit" clears it).
+func (s *Service) SetGlobalOverride(id, mode string) {
+	if s == nil {
+		return
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	m := strings.ToLower(strings.TrimSpace(mode))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m == "" || m == "inherit" {
+		delete(s.globalOverrides, id)
+		return
+	}
+	if m != ModePin && m != ModeIdx && m != ModeOff {
+		return
+	}
+	if s.globalOverrides == nil {
+		s.globalOverrides = map[string]string{}
+	}
+	s.globalOverrides[id] = m
+}
+
+func (s *Service) globalLayerSnapshot() (*Service, map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.global
+	if len(s.globalOverrides) == 0 {
+		return g, nil
+	}
+	copied := make(map[string]string, len(s.globalOverrides))
+	for k, v := range s.globalOverrides {
+		copied[k] = v
+	}
+	return g, copied
 }
 
 func (s *Service) manifestPath() string {
@@ -167,14 +247,49 @@ func (s *Service) ListAll() []Source {
 	return out
 }
 
-// ListActive returns only sources with mode != off and status == ready.
+// ListGlobalWithOverrides returns global sources annotated with effective mode & override status.
+func (s *Service) ListGlobalWithOverrides() []Source {
+	if s == nil {
+		return nil
+	}
+	g, overrides := s.globalLayerSnapshot()
+	if g == nil {
+		return nil
+	}
+	raw := g.ListAll()
+	out := make([]Source, 0, len(raw))
+	for _, src := range raw {
+		src.Scope = "global"
+		src.GlobalMode = src.Mode
+		if ov, ok := overrides[src.ID]; ok {
+			src.Mode = ov
+			src.Overridden = true
+		}
+		out = append(out, src)
+	}
+	return out
+}
+
+// ListActive returns only effective sources with mode != off and status == ready.
+// Project-local sources come first and win on ID collisions; global sources follow.
 func (s *Service) ListActive() []Source {
 	all := s.ListAll()
 	var out []Source
+	seen := map[string]bool{}
 	for _, src := range all {
 		if src.IsActive() {
+			if src.Scope == "" {
+				src.Scope = "project"
+			}
 			out = append(out, src)
+			seen[src.ID] = true
 		}
+	}
+	for _, src := range s.ListGlobalWithOverrides() {
+		if seen[src.ID] || !src.IsActive() {
+			continue
+		}
+		out = append(out, src)
 	}
 	return out
 }
@@ -182,6 +297,52 @@ func (s *Service) ListActive() []Source {
 // HasActiveSources reports whether at least one source is active and ready.
 func (s *Service) HasActiveSources() bool {
 	return len(s.ListActive()) > 0
+}
+
+// PinnedBudget returns total chars of active pinned sources and the configured budget cap.
+func (s *Service) PinnedBudget() (pinnedChars, maxPinnedChars int) {
+	if s == nil {
+		return 0, defaultMaxPinned
+	}
+	maxPinnedChars = s.maxPinned
+	for _, src := range s.ListActive() {
+		if src.Mode != ModePin {
+			continue
+		}
+		text, err := s.readTextForSource(src)
+		if err != nil {
+			continue
+		}
+		pinnedChars += len(strings.TrimSpace(text))
+	}
+	return pinnedChars, maxPinnedChars
+}
+
+// SetSourceTitle updates the display title of an existing source in sources.json.
+func (s *Service) SetSourceTitle(id, title string) (Source, error) {
+	if s == nil {
+		return Source{}, fmt.Errorf("sources service is not configured")
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return Source{}, fmt.Errorf("title is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return Source{}, err
+	}
+	idx := s.findIndexLocked(id)
+	if idx < 0 {
+		return Source{}, fmt.Errorf("source %q not found", id)
+	}
+	s.manifest.Sources[idx].Title = title
+	s.manifest.Sources[idx].UpdatedAt = time.Now().UTC()
+	out := s.manifest.Sources[idx]
+	if err := s.saveLocked(); err != nil {
+		return Source{}, err
+	}
+	return out, nil
 }
 
 // AddSource copies originPath into the sources directory, extracts text, records it in
@@ -419,19 +580,108 @@ func (s *Service) writeChunkFiles(id, text string) []string {
 	return paths
 }
 
+func (s *Service) ownerForSource(src Source) *Service {
+	if src.Scope == "global" {
+		if g, _ := s.globalLayerSnapshot(); g != nil {
+			return g
+		}
+	}
+	return s
+}
+
 func (s *Service) readTextForSource(src Source) (string, error) {
+	owner := s.ownerForSource(src)
 	if src.Kind == "pdf" {
-		raw, err := os.ReadFile(s.extractedPath(src.ID))
+		raw, err := os.ReadFile(owner.extractedPath(src.ID))
 		if err != nil {
 			return "", err
 		}
 		return string(raw), nil
 	}
-	raw, err := os.ReadFile(filepath.Join(s.dir, src.FilePath))
+	raw, err := os.ReadFile(filepath.Join(owner.dir, src.FilePath))
 	if err != nil {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// PreviewSource returns a bounded plain-text preview for any source in the manifest
+// (including off sources). For PDFs, it returns the extracted text cache (.extracted/<id>.txt)
+// marked read-only so users can inspect what pdftotext extracted.
+func (s *Service) PreviewSource(id string, maxChars int) (SourcePreview, error) {
+	if s == nil {
+		return SourcePreview{}, fmt.Errorf("sources service is not configured")
+	}
+	if maxChars <= 0 {
+		maxChars = 128 * 1024
+	}
+	s.mu.Lock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		s.mu.Unlock()
+		return SourcePreview{}, err
+	}
+	idx := s.findIndexLocked(id)
+	var src Source
+	found := false
+	if idx >= 0 {
+		src = s.manifest.Sources[idx]
+		found = true
+	}
+	globalSvc := s.global
+	s.mu.Unlock()
+
+	if !found {
+		if globalSvc != nil {
+			prev, err := globalSvc.PreviewSource(id, maxChars)
+			if err != nil {
+				return SourcePreview{}, err
+			}
+			// Global sources previewed from inside a project layer are read-only there.
+			prev.ReadOnly = true
+			return prev, nil
+		}
+		return SourcePreview{}, fmt.Errorf("source %q not found", id)
+	}
+
+	if src.Status == StatusError {
+		return SourcePreview{}, fmt.Errorf("%s", src.ErrorMsg)
+	}
+	var absPath string
+	extracted := false
+	readOnly := false
+	if src.Kind == "pdf" {
+		absPath = rag.CanonicalPath(s.extractedPath(src.ID))
+		extracted = true
+		readOnly = true
+	} else {
+		absPath = rag.CanonicalPath(filepath.Join(s.dir, src.FilePath))
+	}
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return SourcePreview{}, err
+	}
+	text := string(raw)
+	lines := splitLinesNormalized(text)
+	totalLen := len(text)
+	truncated := false
+	if totalLen > maxChars {
+		text = text[:maxChars] + fmt.Sprintf("\n\n[preview truncated: showing %d of %d chars]", maxChars, totalLen)
+		truncated = true
+	}
+	meta := fmt.Sprintf("%s · %d lines · ~%d tok", src.Kind, len(lines), src.TokenEstimate)
+	if extracted {
+		meta = fmt.Sprintf("pdf extracted · %d lines · ~%d tok", len(lines), src.TokenEstimate)
+	}
+	return SourcePreview{
+		Title:     src.Title,
+		AbsPath:   absPath,
+		Meta:      meta,
+		LineCount: len(lines),
+		Truncated: truncated,
+		ReadOnly:  readOnly,
+		Extracted: extracted,
+		Content:   text,
+	}, nil
 }
 
 // ReadSource reads a paginated 1-based inclusive line slice from an active source.
@@ -510,8 +760,15 @@ func (s *Service) Search(ctx context.Context, query, sourceID string, topK int) 
 	// Build BM25 corpus over active source line chunks.
 	var docs []bm25Doc
 	activeByChunkDir := map[string]Source{}
+	globalByChunkDir := map[string]Source{}
 	for _, src := range active {
-		activeByChunkDir[rag.CanonicalPath(s.chunksDir(src.ID))] = src
+		owner := s.ownerForSource(src)
+		cDir := rag.CanonicalPath(owner.chunksDir(src.ID))
+		if src.Scope == "global" && owner != s {
+			globalByChunkDir[cDir] = src
+		} else {
+			activeByChunkDir[cDir] = src
+		}
 		text, err := s.readTextForSource(src)
 		if err != nil {
 			continue
@@ -536,34 +793,43 @@ func (s *Service) Search(ctx context.Context, query, sourceID string, topK int) 
 
 	hits := scoreBM25(docs, query, topK*2)
 
-	// Merge strictly validated RAG hits from this project's isolated sources collection.
-	if s.rag != nil && s.Collection() != "" {
-		ragHits, err := s.rag.Query(ctx, rag.QueryRequest{
-			Collection: s.Collection(),
+	queryRAG := func(svc *Service, allowed map[string]Source, scoreBias float64) {
+		if svc == nil || svc.rag == nil || svc.Collection() == "" || len(allowed) == 0 {
+			return
+		}
+		ragHits, err := svc.rag.Query(ctx, rag.QueryRequest{
+			Collection: svc.Collection(),
 			Query:      query,
 			TopK:       topK * 2,
 		})
-		if err == nil {
-			for _, rh := range ragHits {
-				canonSrc := rag.CanonicalPath(rh.Source)
-				chunkDir := rag.CanonicalPath(filepath.Dir(canonSrc))
-				src, ok := activeByChunkDir[chunkDir]
-				if !ok {
-					// Strictly reject hits outside active sources of this project.
-					continue
-				}
-				startL, endL := parseChunkLineRange(filepath.Base(canonSrc))
-				hits = append(hits, SearchHit{
-					SourceID:  src.ID,
-					Title:     src.Title,
-					StartLine: startL,
-					EndLine:   endL,
-					Snippet:   makeSnippet(rh.Text, 280),
-					Score:     float64(rh.Score),
-					Via:       "rag",
-				})
-			}
+		if err != nil {
+			return
 		}
+		for _, rh := range ragHits {
+			canonSrc := rag.CanonicalPath(rh.Source)
+			chunkDir := rag.CanonicalPath(filepath.Dir(canonSrc))
+			src, ok := allowed[chunkDir]
+			if !ok {
+				// Strictly reject hits outside active sources of this scope.
+				continue
+			}
+			startL, endL := parseChunkLineRange(filepath.Base(canonSrc))
+			hits = append(hits, SearchHit{
+				SourceID:  src.ID,
+				Title:     src.Title,
+				StartLine: startL,
+				EndLine:   endL,
+				Snippet:   makeSnippet(rh.Text, 280),
+				Score:     float64(rh.Score) + scoreBias,
+				Via:       "rag",
+			})
+		}
+	}
+
+	// Project hits get a tiny tie-break advantage over global hits.
+	queryRAG(s, activeByChunkDir, 1e-6)
+	if g, _ := s.globalLayerSnapshot(); g != nil {
+		queryRAG(g, globalByChunkDir, 0)
 	}
 
 	// Deduplicate by (sourceID, startLine, endLine) keeping highest score.

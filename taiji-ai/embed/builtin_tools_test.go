@@ -43,3 +43,20 @@ func TestListBuiltinToolNamesExcludesStaleMCPToolsWhenCatalogEmpty(t *testing.T)
 		t.Fatalf("builtin tools = %v, want [grep] when MCP catalog is empty", got)
 	}
 }
+
+func TestListBuiltinToolNamesExcludesInactiveSourceTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(stubTool{name: "read_file"})
+	reg.Register(stubTool{name: "source_list"})
+	reg.Register(stubTool{name: "source_search"})
+	reg.Register(stubTool{name: "source_read"})
+
+	hidden := filterInactiveSourceToolNames(listBuiltinToolNames(reg, nil), false)
+	if len(hidden) != 1 || hidden[0] != "read_file" {
+		t.Fatalf("got %v when sources inactive, want [read_file]", hidden)
+	}
+	shown := filterInactiveSourceToolNames(listBuiltinToolNames(reg, nil), true)
+	if len(shown) != 4 {
+		t.Fatalf("got %v when sources active, want 4 tools", shown)
+	}
+}

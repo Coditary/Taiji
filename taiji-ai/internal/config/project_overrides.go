@@ -34,6 +34,10 @@ type ProjectOverrides struct {
 	// &[]  -> explicitly no global packs enabled for this project
 	// &[.] -> only the listed global pack folder names are enabled
 	EnabledGlobalPacks *[]string `yaml:"enabled_global_packs,omitempty" json:"enabled_global_packs,omitempty"`
+
+	// Global Sources mode overrides (global source ID -> "pin" | "idx" | "off").
+	// Absent entries inherit the global source's default mode.
+	GlobalSourceOverrides map[string]string `yaml:"global_source_overrides,omitempty" json:"global_source_overrides,omitempty"`
 }
 
 // Normalize trims strings, validates enum values, and strips empty maps so YAML stays minimal.
@@ -112,7 +116,29 @@ func (p ProjectOverrides) Normalize() ProjectOverrides {
 		}
 		out.EnabledGlobalPacks = &cleaned
 	}
+	if len(p.GlobalSourceOverrides) > 0 {
+		for k, v := range p.GlobalSourceOverrides {
+			key := strings.TrimSpace(k)
+			val := strings.ToLower(strings.TrimSpace(v))
+			if key == "" || (val != "pin" && val != "idx" && val != "off") {
+				continue
+			}
+			if out.GlobalSourceOverrides == nil {
+				out.GlobalSourceOverrides = map[string]string{}
+			}
+			out.GlobalSourceOverrides[key] = val
+		}
+	}
 	return out
+}
+
+// GlobalSourcesDir returns $XDG_CONFIG_HOME/taiji/sources (default ~/.config/taiji/sources).
+func GlobalSourcesDir() string {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "sources")
 }
 
 // NotebooksDir returns ~/.config/taiji/notebooks (honoring XDG_CONFIG_HOME).

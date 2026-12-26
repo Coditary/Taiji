@@ -62,3 +62,14 @@ func TestPacksScoreDefaults(t *testing.T) {
 		t.Fatal("zero defaults")
 	}
 }
+
+func TestDefaultPacksDirsForStandaloneChatsUsesGlobalOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	cfg := &Config{Root: AdminChatsRoot()}
+	dirs := DefaultPacksDirsForConfig(cfg)
+	if len(dirs) != 1 || dirs[0] != GlobalPacksDir() {
+		t.Fatalf("standalone chats packs dirs = %v, want [%s]", dirs, GlobalPacksDir())
+	}
+}

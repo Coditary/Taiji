@@ -567,7 +567,8 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	fillTTSSettings(h, &out)
 	fillCallSettings(h, &out)
 	if svc != nil && svc.Tools != nil {
-		out.BuiltinToolsAvailable = listBuiltinToolNames(svc.Tools, out.MCPTools)
+		hasActiveSources := svc.Sources != nil && svc.Sources.HasActiveSources()
+		out.BuiltinToolsAvailable = filterInactiveSourceToolNames(listBuiltinToolNames(svc.Tools, out.MCPTools), hasActiveSources)
 	}
 	return out
 }

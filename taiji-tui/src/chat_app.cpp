@@ -1,3 +1,4 @@
+#include "external_editor.hpp"
 #include "chat_app.hpp"
 
 #include "left_label.hpp"
@@ -1117,6 +1118,19 @@ void ChatApp::set_root() {
     new_project_modal_ = shell->new_project_modal();
     settings_modal_->set_handle(taiji_handle_);
     settings_modal_->set_repo_dir_picker([this]() { return pick_repo_directory(); });
+    settings_modal_->set_instructions_editor_launcher([this](const std::string& path) {
+        const auto res = taiji::external_editor::launch_with_suspend(app_, path, true);
+        return res.ok;
+    });
+    settings_modal_->set_external_editor_launcher([this](const std::string& path, bool& mtime_changed) {
+        const auto res = taiji::external_editor::launch_with_suspend(app_, path, false);
+        mtime_changed = res.mtime_changed;
+        return res.ok;
+    });
+    settings_modal_->set_on_sources_changed([this]() {
+        refresh_sources_sidebar();
+        refresh_tools_sidebar();
+    });
     settings_modal_->set_workspace_folders_provider([this]() {
         std::vector<SettingsModal::FolderOption> out;
         if (session_nav_ != nullptr) {
@@ -1668,6 +1682,17 @@ void ChatApp::set_root() {
     repos->set_on_item_activate([this](int index) { toggle_sidebar_repo_expand(index); });
     repos_section_ = repos.get();
 
+    auto sources = std::make_unique<SidebarSectionList>(theme_);
+    sources->set_test_id(taiji::ui::test_id::kSidebarSources);
+    sources->set_hide_item_glyph(true);
+    sources->set_max_visible_rows(8);
+    sources->set_default_collapsed(false);
+    sources->set_hide_when_empty(true);
+    sources->set_on_item_toggle([this](int index) { toggle_sidebar_source(index); });
+    sources->set_on_item_cycle([this](int index, int delta) { cycle_sidebar_source_mode(index, delta); });
+    sources->set_on_item_activate([this](int index) { toggle_sidebar_source_expand(index); });
+    sources_section_ = sources.get();
+
     auto tools = std::make_unique<SidebarSectionList>(theme_);
     tools->set_test_id(taiji::ui::test_id::kSidebarTools);
     tools->set_hide_item_glyph(true);
@@ -1707,6 +1732,7 @@ void ChatApp::set_root() {
     capabilities->set_test_id(taiji::ui::test_id::kSidebarCapabilities);
     capabilities_section_ = capabilities.get();
     capabilities->add_subsection(std::move(repos));
+    capabilities->add_subsection(std::move(sources));
     capabilities->add_subsection(std::move(tools));
     capabilities->add_subsection(std::move(mcp_list));
     capabilities->add_subsection(std::move(lsp));
@@ -3824,6 +3850,11 @@ void ChatApp::apply_sidebar_section_labels() {
         repos_section_->set_count_pattern(text("sidebar.repos_section_count", "Repos ({count})"));
         repos_section_->set_empty_text(text("sidebar.empty_none", "none"));
     }
+    if (sources_section_ != nullptr) {
+        sources_section_->set_title("Sources");
+        sources_section_->set_count_pattern("Sources ({count})");
+        sources_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
     if (tools_section_ != nullptr) {
         tools_section_->set_title(text("sidebar.tools_section", "Tools"));
         tools_section_->set_count_pattern(text("sidebar.tools_section_count", "Tools ({count})"));
@@ -4330,6 +4361,260 @@ void ChatApp::refresh_repos_sidebar() {
     const std::string settings_json(raw);
     std::free(raw);
     apply_repos_sidebar_from_settings_json(settings_json);
+    refresh_sources_sidebar();
+}
+
+void ChatApp::rebuild_sources_sidebar_view() {
+    if (sources_section_ == nullptr) {
+        return;
+    }
+    const bool has_local = sidebar_sources_.is_notebook && !sidebar_sources_.sources.empty();
+    const bool has_global = !sidebar_sources_.global_sources.empty();
+    if (!has_local && !has_global) {
+        sources_section_->set_heading_override("");
+        sources_section_->set_header_badge("", "");
+        sources_section_->set_active_count_override(0);
+        sources_section_->set_total_count_override(0);
+        sources_section_->set_rich_items({});
+        if (capabilities_section_ != nullptr) {
+            capabilities_section_->mark_dirty();
+            capabilities_section_->mark_layout_dirty();
+        }
+        return;
+    }
+
+    std::vector<SidebarListItem> items;
+    const std::size_t total_reserve = (has_local ? sidebar_sources_.sources.size() : 0) +
+                                      sidebar_sources_.global_sources.size();
+    items.reserve(total_reserve);
+    int active_count = 0;
+    bool any_active_error = false;
+    auto push_source = [&](const taiji::sources_ui::SourceItem& src, bool mark_global) {
+        SidebarListItem item;
+        item.id = src.id;
+        item.label = src.title.empty() ? src.id : src.title;
+        if (mark_global) {
+            item.label += " · G";
+        }
+        item.dimmed = (src.mode == "off");
+        item.expanded = (!expanded_sidebar_source_.empty() && expanded_sidebar_source_ == src.id);
+        if (src.is_error()) {
+            item.sub_text = src.error_msg.empty() ? "error indexing source" : ("error: " + src.error_msg);
+        } else {
+            item.sub_text = "~" + taiji::sources_ui::format_compact_count(src.token_estimate) + " tok · " +
+                            std::to_string(src.line_count) + " lines · " + src.kind;
+            if (src.scope == "global") {
+                item.sub_text += src.overridden ? " · global (override)" : " · global";
+            }
+        }
+        item.badge_text = taiji::sources_ui::source_mode_badge(src);
+        item.badge_kind = taiji::sources_ui::source_mode_badge_kind(src);
+        if (src.is_error()) {
+            item.status_text = "●";
+            item.status_kind = "deny";
+            if (src.mode != "off") {
+                any_active_error = true;
+            }
+        } else if (src.mode == "off") {
+            item.status_text = "○";
+            item.status_kind = "idle";
+        } else {
+            ++active_count;
+            item.status_text = "●";
+            item.status_kind = "ok";
+        }
+        items.push_back(std::move(item));
+    };
+
+    if (has_local) {
+        for (const auto& src : sidebar_sources_.sources) {
+            push_source(src, false);
+        }
+    }
+    for (const auto& src : sidebar_sources_.global_sources) {
+        push_source(src, has_local);
+    }
+
+    const int total = static_cast<int>(items.size());
+    sources_section_->set_heading_override(
+        "Sources (" + std::to_string(active_count) + "/" + std::to_string(total) + ")");
+    if (active_count == 0) {
+        sources_section_->set_header_badge("○", "idle");
+    } else if (active_count == total && !any_active_error) {
+        sources_section_->set_header_badge("●", "ok");
+    } else {
+        sources_section_->set_header_badge("◐", "warn");
+    }
+    sources_section_->set_active_count_override(active_count);
+    sources_section_->set_total_count_override(total);
+    sources_section_->set_rich_items(std::move(items));
+    if (capabilities_section_ != nullptr) {
+        capabilities_section_->mark_dirty();
+        capabilities_section_->mark_layout_dirty();
+    }
+}
+
+void ChatApp::apply_sources_sidebar_from_json(const std::string& sources_json) {
+    sidebar_sources_ = taiji::sources_ui::parse_sources_list_json(sources_json);
+    for (const auto& src : sidebar_sources_.sources) {
+        if (src.mode == "pin" || src.mode == "idx") {
+            last_active_source_mode_[src.id] = src.mode;
+        }
+    }
+    if (!expanded_sidebar_source_.empty()) {
+        const bool still_exists = std::any_of(
+            sidebar_sources_.sources.begin(), sidebar_sources_.sources.end(),
+            [&](const auto& s) { return s.id == expanded_sidebar_source_; });
+        if (!still_exists) {
+            expanded_sidebar_source_.clear();
+        }
+    }
+    rebuild_sources_sidebar_view();
+}
+
+void ChatApp::refresh_sources_sidebar() {
+    if (sources_section_ == nullptr) {
+        return;
+    }
+    if (taiji_handle_ == 0) {
+        sidebar_sources_ = {};
+        rebuild_sources_sidebar_view();
+        return;
+    }
+    char* raw = taiji_sources_list(taiji_handle_);
+    if (raw == nullptr) {
+        sidebar_sources_ = {};
+        rebuild_sources_sidebar_view();
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    apply_sources_sidebar_from_json(json);
+}
+
+void ChatApp::toggle_sidebar_source(int index) {
+    const int local_n = sidebar_sources_.is_notebook ? static_cast<int>(sidebar_sources_.sources.size()) : 0;
+    const int global_n = static_cast<int>(sidebar_sources_.global_sources.size());
+    if (index < 0 || index >= local_n + global_n) {
+        return;
+    }
+    const bool is_global_row = (index >= local_n);
+    auto& src = is_global_row
+                    ? sidebar_sources_.global_sources[static_cast<std::size_t>(index - local_n)]
+                    : sidebar_sources_.sources[static_cast<std::size_t>(index)];
+    std::string next_mode;
+    if (src.mode == "off") {
+        auto it = last_active_source_mode_.find(src.id);
+        next_mode = (it != last_active_source_mode_.end() && (it->second == "pin" || it->second == "idx"))
+                        ? it->second
+                        : "idx";
+    } else {
+        last_active_source_mode_[src.id] = src.mode;
+        next_mode = "off";
+    }
+    src.mode = next_mode;
+    if (is_global_row && sidebar_sources_.is_notebook) {
+        src.overridden = true;
+    }
+    if (taiji_handle_ != 0) {
+        const char* scope = sidebar_sources_.is_notebook ? "project" : "global";
+        char* err = nullptr;
+        char* res = taiji_source_set_mode_scope(taiji_handle_, const_cast<char*>(scope),
+                                                const_cast<char*>(src.id.c_str()),
+                                                const_cast<char*>(next_mode.c_str()), &err);
+        if (res != nullptr) {
+            std::free(res);
+        }
+        if (err != nullptr) {
+            set_footer_status(std::string("Source update failed: ") + format_ui_error_inline(err));
+            std::free(err);
+        }
+    }
+    rebuild_sources_sidebar_view();
+    refresh_tools_sidebar();
+    if (sources_section_ != nullptr) {
+        sources_section_->set_selected_index(index);
+    }
+    set_footer_status(src.title + " → " + (next_mode == "pin" ? "PIN" : (next_mode == "idx" ? "IDX" : "OFF")));
+    app_.repaint_all();
+}
+
+void ChatApp::cycle_sidebar_source_mode(int index, int delta) {
+    const int local_n = sidebar_sources_.is_notebook ? static_cast<int>(sidebar_sources_.sources.size()) : 0;
+    const int global_n = static_cast<int>(sidebar_sources_.global_sources.size());
+    if (index < 0 || index >= local_n + global_n) {
+        return;
+    }
+    static const char* kOrder[] = {"pin", "idx", "off"};
+    const bool is_global_row = (index >= local_n);
+    auto& src = is_global_row
+                    ? sidebar_sources_.global_sources[static_cast<std::size_t>(index - local_n)]
+                    : sidebar_sources_.sources[static_cast<std::size_t>(index)];
+    int cur = 1;
+    if (src.mode == "pin") {
+        cur = 0;
+    } else if (src.mode == "off") {
+        cur = 2;
+    }
+    const int next = (cur + (delta >= 0 ? 1 : 2)) % 3;
+    const std::string next_mode = kOrder[next];
+    if (next_mode == "pin" || next_mode == "idx") {
+        last_active_source_mode_[src.id] = next_mode;
+    }
+    src.mode = next_mode;
+    if (is_global_row && sidebar_sources_.is_notebook) {
+        src.overridden = true;
+    }
+    if (taiji_handle_ != 0) {
+        const char* scope = sidebar_sources_.is_notebook ? "project" : "global";
+        char* err = nullptr;
+        char* res = taiji_source_set_mode_scope(taiji_handle_, const_cast<char*>(scope),
+                                                const_cast<char*>(src.id.c_str()),
+                                                const_cast<char*>(next_mode.c_str()), &err);
+        if (res != nullptr) {
+            std::free(res);
+        }
+        if (err != nullptr) {
+            set_footer_status(std::string("Source update failed: ") + format_ui_error_inline(err));
+            std::free(err);
+        }
+    }
+    rebuild_sources_sidebar_view();
+    refresh_tools_sidebar();
+    if (sources_section_ != nullptr) {
+        sources_section_->set_selected_index(index);
+    }
+    set_footer_status(src.title + " → " + (next_mode == "pin" ? "PIN" : (next_mode == "idx" ? "IDX" : "OFF")));
+    app_.repaint_all();
+}
+
+void ChatApp::toggle_sidebar_source_expand(int index) {
+    const int local_n = sidebar_sources_.is_notebook ? static_cast<int>(sidebar_sources_.sources.size()) : 0;
+    const int global_n = static_cast<int>(sidebar_sources_.global_sources.size());
+    if (index < 0 || index >= local_n + global_n) {
+        return;
+    }
+    const std::string& id = (index >= local_n)
+                                ? sidebar_sources_.global_sources[static_cast<std::size_t>(index - local_n)].id
+                                : sidebar_sources_.sources[static_cast<std::size_t>(index)].id;
+    if (expanded_sidebar_source_ == id) {
+        expanded_sidebar_source_.clear();
+    } else {
+        expanded_sidebar_source_ = id;
+    }
+    rebuild_sources_sidebar_view();
+    if (sources_section_ != nullptr) {
+        sources_section_->set_selected_index(index);
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::open_settings_sources_add(const std::string& project_root) {
+    open_workspace_folder(project_root);
+    open_settings_surface(SettingsModal::Surface::Project);
+    if (settings_modal_ != nullptr) {
+        settings_modal_->open_sources_add_for_project();
+    }
 }
 
 void ChatApp::refresh_tools_sidebar() {
@@ -8132,6 +8417,8 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
             const std::string add_repo_label = ui_shell("folder_menu.add_repo");
             items.push_back(SessionContextMenu::Item{add_repo_label.empty() ? "Add Repo" : add_repo_label,
                                                      [this, project]() { prompt_add_project_repo(project); }});
+            items.push_back(SessionContextMenu::Item{"Add Source",
+                                                     [this, project]() { open_settings_sources_add(project); }});
         }
         items.push_back(SessionContextMenu::Item{settings_text,
                                                  [this, project]() {

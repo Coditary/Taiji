@@ -106,6 +106,19 @@ void SettingsModal::sync_fuzzy_list_scroll(int max_visible_rows) {
 }
 
 void SettingsModal::rebuild_fuzzy_filter() {
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd) {
+        rebuild_source_add_entries();
+        fuzzy_filtered_.clear();
+        fuzzy_filtered_.reserve(fuzzy_entries_.size());
+        for (int i = 0; i < static_cast<int>(fuzzy_entries_.size()); ++i) {
+            fuzzy_filtered_.push_back(i);
+        }
+        if (fuzzy_cursor_ >= static_cast<int>(fuzzy_filtered_.size())) {
+            fuzzy_cursor_ = std::max(0, static_cast<int>(fuzzy_filtered_.size()) - 1);
+        }
+        sync_fuzzy_list_scroll(10);
+        return;
+    }
     if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
         rebuild_repo_add_entries();
         fuzzy_filtered_.clear();
@@ -608,6 +621,45 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
         }
         return;
     }
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd) {
+        if (pick.provider_id == "__dir__") {
+            fuzzy_query_ = taiji::sources_ui::abbreviate_home_path(pick.model);
+            if (!fuzzy_query_.empty() && fuzzy_query_.back() != '/') {
+                fuzzy_query_.push_back('/');
+            }
+            rebuild_fuzzy_filter();
+            fuzzy_cursor_ = 0;
+            fuzzy_list_scroll_ = 0;
+            return;
+        }
+        if (pick.model.empty()) {
+            return;
+        }
+        if (handle_ != 0) {
+            char* err = nullptr;
+            const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+            char* res = taiji_source_add_scope(handle_, const_cast<char*>(scope),
+                                               const_cast<char*>(pick.model.c_str()),
+                                               const_cast<char*>(""), &err);
+            if (res != nullptr) {
+                std::free(res);
+            }
+            if (err != nullptr) {
+                inline_error_ = err;
+                std::free(err);
+            } else {
+                inline_error_.clear();
+            }
+            reload_sources_from_backend();
+            if (on_sources_changed_) {
+                on_sources_changed_();
+            }
+        }
+        fuzzy_open_ = false;
+        rebuild_rows();
+        mark_dirty();
+        return;
+    }
     if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
         std::string path;
         std::string preferred_name;
@@ -767,6 +819,10 @@ std::string SettingsModal::project_effective_provider() const {
 }
 
 bool SettingsModal::row_is_project_overridden(const Row& row) const {
+    if (row.enum_key == "global_source_override" && row.source_index >= 0 &&
+        row.source_index < static_cast<int>(sources_.global_sources.size())) {
+        return sources_.global_sources[static_cast<std::size_t>(row.source_index)].overridden;
+    }
     if (row.enum_key == "project_provider") {
         return !draft_.project_provider.empty();
     }
@@ -820,6 +876,32 @@ void SettingsModal::reset_project_row_override(int row) {
         return;
     }
     const Row& r = rows_[static_cast<std::size_t>(row)];
+    if (r.enum_key == "global_source_override" && r.source_index >= 0 &&
+        r.source_index < static_cast<int>(sources_.global_sources.size())) {
+        auto& gs = sources_.global_sources[static_cast<std::size_t>(r.source_index)];
+        gs.overridden = false;
+        gs.mode = gs.global_mode.empty() ? "idx" : gs.global_mode;
+        if (handle_ != 0) {
+            char* err = nullptr;
+            char* res = taiji_source_set_mode_scope(handle_, const_cast<char*>("project"),
+                                                    const_cast<char*>(gs.id.c_str()),
+                                                    const_cast<char*>("inherit"), &err);
+            if (res != nullptr) {
+                std::free(res);
+            }
+            if (err != nullptr) {
+                inline_error_ = err;
+                std::free(err);
+            }
+            reload_sources_from_backend();
+        }
+        if (on_sources_changed_) {
+            on_sources_changed_();
+        }
+        rebuild_rows();
+        mark_dirty();
+        return;
+    }
     if (r.enum_key == "project_provider") {
         draft_.project_provider.clear();
     } else if (r.enum_key == "project_model") {
@@ -1208,15 +1290,46 @@ std::vector<std::string> instructions_split_lines(const std::string& raw) {
 
 } // namespace
 
+std::string SettingsModal::editor_active_path() const {
+    return editor_overlay_path_.empty() ? draft_.project_instructions_path : editor_overlay_path_;
+}
+
+void SettingsModal::run_editor_reload_hook() {
+    if (handle_ == 0 || editor_overlay_reload_kind_.empty()) {
+        return;
+    }
+    char* err = nullptr;
+    if (editor_overlay_reload_kind_ == "pack") {
+        taiji_packs_reload(handle_, &err);
+    } else if (editor_overlay_reload_kind_ == "source" && !editor_overlay_reload_id_.empty()) {
+        const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+        char* res = taiji_source_reindex_scope(handle_, const_cast<char*>(scope),
+                                               const_cast<char*>(editor_overlay_reload_id_.c_str()), &err);
+        if (res != nullptr) {
+            std::free(res);
+        }
+    }
+    if (err != nullptr) {
+        instructions_status_ = err;
+        instructions_status_error_ = true;
+        std::free(err);
+    }
+    reload_sources_from_backend();
+    rebuild_rows();
+    if (on_sources_changed_) {
+        on_sources_changed_();
+    }
+}
+
 bool SettingsModal::load_instructions_from_disk() {
     instructions_lines_ = {""};
     instructions_file_exists_ = false;
     instructions_cursor_line_ = 0;
     instructions_cursor_col_ = 0;
     instructions_scroll_ = 0;
-    const std::string& path = draft_.project_instructions_path;
+    const std::string path = editor_active_path();
     if (path.empty()) {
-        instructions_status_ = "No instructions path configured for this project.";
+        instructions_status_ = "No file path configured.";
         instructions_status_error_ = true;
         return false;
     }
@@ -1228,7 +1341,7 @@ bool SettingsModal::load_instructions_from_disk() {
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        instructions_status_ = "Failed to read instructions.md.";
+        instructions_status_ = "Failed to read file.";
         instructions_status_error_ = true;
         return false;
     }
@@ -1250,9 +1363,9 @@ bool SettingsModal::load_instructions_from_disk() {
 }
 
 bool SettingsModal::save_instructions_to_disk() {
-    const std::string& path = draft_.project_instructions_path;
+    const std::string path = editor_active_path();
     if (path.empty()) {
-        instructions_status_ = "No instructions path configured for this project.";
+        instructions_status_ = "No file path configured.";
         instructions_status_error_ = true;
         mark_dirty();
         return false;
@@ -1264,7 +1377,7 @@ bool SettingsModal::save_instructions_to_disk() {
     }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
-        instructions_status_ = "Failed to save instructions.md.";
+        instructions_status_ = "Failed to save file.";
         instructions_status_error_ = true;
         mark_dirty();
         return false;
@@ -1276,7 +1389,7 @@ bool SettingsModal::save_instructions_to_disk() {
     }
     out.flush();
     if (!out) {
-        instructions_status_ = "Failed to write instructions.md.";
+        instructions_status_ = "Failed to write file.";
         instructions_status_error_ = true;
         mark_dirty();
         return false;
@@ -1286,6 +1399,7 @@ bool SettingsModal::save_instructions_to_disk() {
     instructions_confirm_discard_ = false;
     instructions_status_ = "Saved";
     instructions_status_error_ = false;
+    run_editor_reload_hook();
     mark_dirty();
     return true;
 }
@@ -1296,13 +1410,24 @@ void SettingsModal::launch_external_instructions_editor() {
             return;
         }
     }
-    if (!open_project_instructions_editor()) {
+    const std::string path = editor_active_path();
+    bool ok = false;
+    if (!editor_overlay_path_.empty() && external_editor_launcher_) {
+        bool mtime_changed = false;
+        ok = external_editor_launcher_(path, mtime_changed) || mtime_changed;
+    } else if (!editor_overlay_path_.empty() && instructions_editor_launcher_) {
+        ok = instructions_editor_launcher_(path);
+    } else {
+        ok = open_project_instructions_editor();
+    }
+    if (!ok) {
         instructions_status_ = inline_error_.empty() ? "Failed to open $EDITOR." : inline_error_;
         instructions_status_error_ = true;
         mark_dirty();
         return;
     }
     load_instructions_from_disk();
+    run_editor_reload_hook();
     instructions_dirty_ = false;
     instructions_confirm_discard_ = false;
     instructions_status_ = "Reloaded from $EDITOR";
@@ -1311,6 +1436,23 @@ void SettingsModal::launch_external_instructions_editor() {
 }
 
 void SettingsModal::open_instructions_overlay() {
+    editor_overlay_path_.clear();
+    editor_overlay_title_.clear();
+    editor_overlay_reload_kind_.clear();
+    editor_overlay_reload_id_.clear();
+    instructions_overlay_open_ = true;
+    instructions_dirty_ = false;
+    instructions_confirm_discard_ = false;
+    load_instructions_from_disk();
+    mark_dirty();
+}
+
+void SettingsModal::open_in_tui_editor(const std::string& path, const std::string& title,
+                                       const std::string& reload_kind, const std::string& reload_id) {
+    editor_overlay_path_ = path;
+    editor_overlay_title_ = title;
+    editor_overlay_reload_kind_ = reload_kind;
+    editor_overlay_reload_id_ = reload_id;
     instructions_overlay_open_ = true;
     instructions_dirty_ = false;
     instructions_confirm_discard_ = false;
@@ -1331,6 +1473,10 @@ void SettingsModal::close_instructions_overlay(bool force) {
     instructions_confirm_discard_ = false;
     instructions_status_.clear();
     instructions_status_error_ = false;
+    editor_overlay_path_.clear();
+    editor_overlay_title_.clear();
+    editor_overlay_reload_kind_.clear();
+    editor_overlay_reload_id_.clear();
     mark_dirty();
 }
 
@@ -1351,17 +1497,19 @@ void SettingsModal::paint_instructions_overlay(tuinator::Canvas& canvas) const {
     canvas.draw_box({box.x, box.y, box.w, box.h}, border, ui_app_theme().glyphs);
 
     // Top border: title + dirty marker on left, abbreviated path on right.
-    const std::string title = instructions_dirty_ ? " Project Instructions * " : " Project Instructions ";
+    const std::string base_title = editor_overlay_title_.empty() ? "Project Instructions" : editor_overlay_title_;
+    const std::string title = instructions_dirty_ ? (" " + base_title + " * ") : (" " + base_title + " ");
     tuinator::Style title_style;
     title_style.foreground_rgb = instructions_dirty_ ? pal.accent_primary : pal.text_primary;
     title_style.background_rgb = pal.bg_panel;
     title_style.bold = true;
     canvas.draw_text({box.x + 2, box.y}, title, title_style);
 
-    if (!draft_.project_instructions_path.empty()) {
+    const std::string active_path = editor_active_path();
+    if (!active_path.empty()) {
         const int max_path_w = std::max(8, box.w - tuinator::text_display_width(title) - 8);
         const std::string path_label =
-            " " + instr_middle_ellipsize(instr_abbreviate_home(draft_.project_instructions_path), max_path_w) + " ";
+            " " + instr_middle_ellipsize(instr_abbreviate_home(active_path), max_path_w) + " ";
         const int path_w = tuinator::text_display_width(path_label);
         tuinator::Style path_style;
         path_style.foreground_rgb = pal.text_muted;
@@ -2232,6 +2380,126 @@ bool SettingsModal::complete_repo_add_path_tab() {
     return true;
 }
 
+void SettingsModal::rebuild_source_add_entries() {
+    fuzzy_entries_.clear();
+    std::string seed = fuzzy_query_.empty() ? "~/" : fuzzy_query_;
+    if (!seed.empty() && seed[0] == '~') {
+        if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+            seed = std::string(home) + seed.substr(1);
+        }
+    }
+    std::filesystem::path p(seed);
+    std::filesystem::path parent;
+    std::string prefix;
+    std::error_code ec;
+    if (!seed.empty() && (seed.back() == '/' || seed.back() == '\\')) {
+        parent = p;
+        prefix.clear();
+    } else if (std::filesystem::is_directory(p, ec) && !ec) {
+        parent = p;
+        prefix.clear();
+    } else {
+        parent = p.parent_path();
+        prefix = p.filename().string();
+    }
+    if (parent.empty()) {
+        parent = ".";
+    }
+    auto is_supported_ext = [](const std::filesystem::path& entry) -> bool {
+        std::string ext = entry.extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        static const char* kExts[] = {
+            ".md", ".markdown", ".txt", ".log", ".rst", ".pdf", ".json", ".jsonl", ".csv", ".tsv",
+            ".go", ".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".c", ".cpp", ".h", ".hpp",
+            ".java", ".kt", ".swift", ".rb", ".php", ".sh", ".sql", ".yaml", ".yml", ".toml",
+            ".xml", ".html", ".css"
+        };
+        for (const char* k : kExts) {
+            if (ext == k) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<FuzzyEntry> dirs;
+    std::vector<FuzzyEntry> files;
+    for (const auto& entry : std::filesystem::directory_iterator(parent, ec)) {
+        if (ec) {
+            break;
+        }
+        const std::string name = entry.path().filename().string();
+        if (name.empty() || (prefix.empty() && name[0] == '.')) {
+            continue;
+        }
+        if (!prefix.empty() && name.rfind(prefix, 0) != 0) {
+            continue;
+        }
+        std::error_code entry_ec;
+        if (entry.is_directory(entry_ec) && !entry_ec) {
+            FuzzyEntry e;
+            e.model = entry.path().string();
+            e.provider_id = "__dir__";
+            e.line = "📁 " + name + "/";
+            e.meta = e.model;
+            dirs.push_back(std::move(e));
+        } else if (entry.is_regular_file(entry_ec) && !entry_ec && is_supported_ext(entry.path())) {
+            FuzzyEntry e;
+            e.model = entry.path().string();
+            e.provider_id = "__file__";
+            e.line = name + "  ·  " + repo_abbreviate_home(e.model);
+            e.meta = e.model;
+            files.push_back(std::move(e));
+        }
+    }
+    auto by_line = [](const FuzzyEntry& a, const FuzzyEntry& b) { return a.line < b.line; };
+    std::sort(dirs.begin(), dirs.end(), by_line);
+    std::sort(files.begin(), files.end(), by_line);
+    for (auto& e : dirs) {
+        fuzzy_entries_.push_back(std::move(e));
+    }
+    for (auto& e : files) {
+        fuzzy_entries_.push_back(std::move(e));
+    }
+}
+
+bool SettingsModal::complete_source_add_path_tab() {
+    if (fuzzy_filtered_.empty() || fuzzy_cursor_ < 0 ||
+        fuzzy_cursor_ >= static_cast<int>(fuzzy_filtered_.size())) {
+        return false;
+    }
+    const bool use_tilde = fuzzy_query_.empty() || fuzzy_query_[0] == '~';
+    const FuzzyEntry& cur = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[fuzzy_cursor_])];
+    if (cur.model.empty()) {
+        return false;
+    }
+    fuzzy_query_ = use_tilde ? repo_abbreviate_home(cur.model) : cur.model;
+    if (cur.provider_id == "__dir__" && !fuzzy_query_.empty() && fuzzy_query_.back() != '/') {
+        fuzzy_query_.push_back('/');
+    }
+    rebuild_fuzzy_filter();
+    fuzzy_cursor_ = 0;
+    fuzzy_list_scroll_ = 0;
+    return true;
+}
+
+void SettingsModal::open_source_add_fuzzy() {
+    fuzzy_picker_mode_ = FuzzyPickerMode::SourceAdd;
+    fuzzy_target_row_ = -1;
+    fuzzy_target_enum_key_ = "source_add";
+    fuzzy_title_ = "Add Source";
+    look_popup_has_revert_ = false;
+    fuzzy_query_ = "~/";
+    fuzzy_cursor_ = 0;
+    fuzzy_list_scroll_ = 0;
+    fuzzy_show_filter_ = true;
+    rebuild_fuzzy_filter();
+    fuzzy_open_ = true;
+    mark_dirty();
+}
+
 void SettingsModal::open_repo_add_fuzzy() {
     fuzzy_picker_mode_ = FuzzyPickerMode::RepoAdd;
     fuzzy_target_row_ = -1;
@@ -2583,6 +2851,8 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
         title_text = " Select Model · " + provider_display_label() + " ";
     } else if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
         title_text = " Add Repo ";
+    } else if (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd) {
+        title_text = " Add Source ";
     }
     if (tuinator::text_display_width(title_text) > w - 12) {
         title_text = title_text.substr(0, static_cast<std::size_t>(std::max(1, w - 12)));
@@ -2698,9 +2968,11 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
     const std::string footer_hint =
         (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd)
             ? " Tab: complete dir · Enter: add repo · Esc: cancel "
-            : (is_look_studio_three_col()
-                   ? " ↑/↓ live preview · Enter apply · Esc cancel "
-                   : " Type to filter · ↑/↓ move · Enter select · Esc cancel ");
+            : (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd)
+                  ? " Tab: complete path · Enter: open dir / add source · Esc: cancel "
+                  : (is_look_studio_three_col()
+                         ? " ↑/↓ live preview · Enter apply · Esc cancel "
+                         : " Type to filter · ↑/↓ move · Enter select · Esc cancel ");
     const int hint_max = std::max(4, w - 4);
     clipped.draw_text({x + 2, y + h - 1},
                       tuinator::text_display_width(footer_hint) > hint_max
@@ -2782,12 +3054,42 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
             }
             return true;
         }
+        if (key->key == tuinator::Key::Tab && fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd) {
+            if (complete_source_add_path_tab()) {
+                mark_dirty();
+            }
+            return true;
+        }
         if (key->key == tuinator::Key::Enter) {
             if (!fuzzy_filtered_.empty() && fuzzy_cursor_ < static_cast<int>(fuzzy_filtered_.size())) {
                 const FuzzyEntry& pick = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[fuzzy_cursor_])];
+                const bool stay_open = (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd && pick.provider_id == "__dir__");
                 apply_fuzzy_pick(pick);
-                note_dirty();
-            } else if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd && !fuzzy_query_.empty()) {
+                if (!stay_open) {
+                    note_dirty();
+                    look_popup_has_revert_ = false;
+                    fuzzy_open_ = false;
+                }
+                mark_dirty();
+                return true;
+            }
+            if (fuzzy_picker_mode_ == FuzzyPickerMode::SourceAdd && !fuzzy_query_.empty()) {
+                std::string raw = fuzzy_query_;
+                if (raw[0] == '~') {
+                    if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+                        raw = std::string(home) + raw.substr(1);
+                    }
+                }
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(raw, ec) && !ec) {
+                    FuzzyEntry direct;
+                    direct.model = raw;
+                    direct.provider_id = "__file__";
+                    apply_fuzzy_pick(direct);
+                    return true;
+                }
+            }
+            if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd && !fuzzy_query_.empty()) {
                 std::string raw = fuzzy_query_;
                 if (raw[0] == '~') {
                     if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {

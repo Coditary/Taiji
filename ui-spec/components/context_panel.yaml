@@ -75,6 +75,12 @@ vertical_slots:
             collapsible: true
             note: "Shown when the active project configures repositories. Header displays Repos (<enabled>/<total>) with a right-aligned rollup dot (● all enabled & valid, ◐ partial/warning, ○ none enabled). Each row aligns the alias left (no leading dot) with a compact fixed-width permission badge (RO, RW, SH, or ! when path missing) and right-aligned status dot (● green, ◐ amber when blocked by Tools, ○ dim gray when disabled, ● red when path missing). Disabled rows render dimmed. Space or clicking the status dot toggles Enabled, Left/Right cycles RO/RW/SH, and Enter expands a muted path+description sub-block."
 
+          - id: sources
+            test_id: sidebar.sources
+            title: "Sources"
+            collapsible: true
+            note: "Shown for active notebook projects with configured sources. Header displays Sources (<active>/<total>) with a right-aligned rollup dot (● all active & ready, ◐ partial/error, ○ none active). Each row aligns the title left (no leading dot) with a compact fixed-width badge (PIN, IDX, or ! on error) and right-aligned status dot (● green, ○ dim gray when off, ● red on error). Disabled rows render dimmed. Space or clicking the status dot toggles active/off, Left/Right cycles PIN/IDX/OFF, and Enter expands a muted info/error sub-block."
+
           - id: tools
             test_id: sidebar.tools
             title: "Tools"

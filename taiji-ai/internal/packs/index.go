@@ -46,6 +46,22 @@ func (idx *Index) Enabled() bool {
 	return idx != nil
 }
 
+// SetEnabledGlobalPacks updates the project's global pack opt-in filter at runtime.
+// nil restores legacy behavior (all global packs enabled); non-nil empty disables all global packs.
+func (idx *Index) SetEnabledGlobalPacks(allow *[]string) {
+	if idx == nil {
+		return
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if allow == nil {
+		idx.enabledGlobalPacks = nil
+		return
+	}
+	copied := append([]string(nil), *allow...)
+	idx.enabledGlobalPacks = &copied
+}
+
 // Reload scans pack directories and legacy AGENTS.md for the index work dir.
 func (idx *Index) Reload() error {
 	if idx == nil {

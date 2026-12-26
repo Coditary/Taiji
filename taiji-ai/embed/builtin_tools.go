@@ -37,3 +37,23 @@ func listBuiltinToolNames(reg *tools.Registry, mcpTools []mcpToolPayload) []stri
 	sort.Strings(names)
 	return names
 }
+
+var sourceOnlyToolNames = map[string]bool{
+	"source_list":   true,
+	"source_search": true,
+	"source_read":   true,
+}
+
+func filterInactiveSourceToolNames(names []string, hasActiveSources bool) []string {
+	if hasActiveSources {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if sourceOnlyToolNames[n] {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}

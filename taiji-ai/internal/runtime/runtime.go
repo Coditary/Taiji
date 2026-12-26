@@ -150,7 +150,7 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		} else {
 			indexPacks()
 		}
-		builtin.EnablePackRememberWithReindex(toolReg, writablePackDirs, func() error {
+		builtin.EnablePackRememberWithScope(toolReg, writablePackDirs, taijicfg.GlobalPacksDir(), func() error {
 			if packIndex != nil {
 				return packIndex.Reload()
 			}
@@ -163,12 +163,22 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		})
 	}
 
-	var sourcesSvc *sources.Service
+	var globalSourcesSvc *sources.Service
+	if globalSrcDir := taijicfg.GlobalSourcesDir(); globalSrcDir != "" {
+		globalSourcesSvc = sources.NewService(globalSrcDir, ragSvc, sources.Options{
+			Collection: rag.GlobalSourcesCollection,
+		})
+	}
+	sourcesSvc := globalSourcesSvc
 	if cfg != nil && taijicfg.IsProjectNotebookDir(cfg.Root) {
 		if srcDir := taijicfg.ProjectNotebookSourcesDir(cfg.Root); srcDir != "" {
-			sourcesSvc = sources.NewService(srcDir, ragSvc, sources.Options{})
-			builtin.EnableSourceTools(toolReg, sourcesSvc)
+			projSourcesSvc := sources.NewService(srcDir, ragSvc, sources.Options{})
+			projSourcesSvc.SetGlobalLayer(globalSourcesSvc, cfg.Project.GlobalSourceOverrides)
+			sourcesSvc = projSourcesSvc
 		}
+	}
+	if sourcesSvc != nil {
+		builtin.EnableSourceTools(toolReg, sourcesSvc)
 	}
 
 	questionsSvc := question.NewService(question.RejectPrompter{})

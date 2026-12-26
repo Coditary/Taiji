@@ -268,6 +268,7 @@ set(TAIJI_TUI_SOURCES
     src/settings_modal_ui.cpp
     src/settings_modal_extras.cpp
     src/settings_look_preview.cpp
+    src/text_preview_overlay.cpp
     src/skim_fuzzy.cpp
     src/settings_gear.cpp
     src/chat_input_bar.cpp
@@ -357,6 +358,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_context_panel.cpp
         tests/components/test_actor_state_sidebar.cpp
         tests/components/test_sidebar_sections.cpp
+        tests/components/test_sources_ui.cpp
         tests/components/test_sidebar_collapse.cpp
         tests/integration/test_sidebar_column.cpp
         tests/integration/test_theme_picker_ctrl_t_prompt_layout.cpp

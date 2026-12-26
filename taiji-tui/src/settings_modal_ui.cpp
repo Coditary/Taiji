@@ -610,7 +610,212 @@ void SettingsModal::reload_from_backend() {
     }
     ui_set_locale(draft_.ui_locale);
     refresh_model_catalog_hints();
+    reload_sources_from_backend();
     rebuild_rows();
+}
+
+void SettingsModal::reload_sources_from_backend() {
+    if (handle_ == 0 || (surface_ != Surface::Project && surface_ != Surface::Personal)) {
+        return;
+    }
+    const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+    char* raw = taiji_sources_list_scope(handle_, const_cast<char*>(scope));
+    if (raw == nullptr) {
+        sources_ = {};
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    sources_ = taiji::sources_ui::parse_sources_list_json(json);
+    if (expanded_source_ >= static_cast<int>(sources_.sources.size())) {
+        expanded_source_ = -1;
+    }
+    if (expanded_project_pack_ >= static_cast<int>(sources_.project_packs.size())) {
+        expanded_project_pack_ = -1;
+    }
+    if (expanded_global_pack_ >= static_cast<int>(sources_.global_packs.size())) {
+        expanded_global_pack_ = -1;
+    }
+    confirm_remove_source_ = -1;
+}
+
+void SettingsModal::set_sources_snapshot_for_test(const std::string& json) {
+    sources_ = taiji::sources_ui::parse_sources_list_json(json);
+    expanded_source_ = -1;
+    expanded_project_pack_ = -1;
+    expanded_global_pack_ = -1;
+    confirm_remove_source_ = -1;
+    rebuild_rows();
+    mark_dirty();
+}
+
+void SettingsModal::init_text_preview_overlay_callback() {
+    text_preview_overlay_.set_on_edit([this](const taiji::ui::TextPreviewData& data) {
+        edit_from_text_preview(data);
+    });
+}
+
+void SettingsModal::open_text_preview_for_source(int source_index) {
+    if (source_index < 0 || source_index >= static_cast<int>(sources_.sources.size())) {
+        return;
+    }
+    const auto& src = sources_.sources[static_cast<std::size_t>(source_index)];
+    init_text_preview_overlay_callback();
+    if (handle_ == 0) {
+        taiji::ui::TextPreviewData data;
+        data.title = src.title.empty() ? src.id : src.title;
+        data.abs_path = src.origin_path.empty() ? src.file_path : src.origin_path;
+        data.meta = src.kind + " · " + std::to_string(src.line_count) + " lines";
+        data.read_only = (src.kind == "pdf");
+        data.content = "(preview requires active backend handle)";
+        data.reload_kind = "source";
+        data.reload_id = src.id;
+        text_preview_overlay_.open(std::move(data));
+        mark_dirty();
+        return;
+    }
+    char* err = nullptr;
+    const char* p_kind = (surface_ == Surface::Personal) ? "global_source" : "source";
+    char* raw = taiji_read_text_preview(handle_, const_cast<char*>(p_kind), const_cast<char*>(src.id.c_str()), &err);
+    if (raw == nullptr) {
+        inline_error_ = (err != nullptr) ? std::string(err) : "Failed to preview source.";
+        if (err != nullptr) {
+            std::free(err);
+        }
+        mark_dirty();
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    if (err != nullptr) {
+        std::free(err);
+    }
+    const auto p = taiji::sources_ui::parse_text_preview_json(json);
+    taiji::ui::TextPreviewData data;
+    data.title = p.title.empty() ? src.title : p.title;
+    data.abs_path = p.abs_path;
+    data.meta = p.meta;
+    data.content = p.content;
+    data.read_only = p.read_only;
+    data.truncated = p.truncated;
+    data.reload_kind = "source";
+    data.reload_id = src.id;
+    text_preview_overlay_.open(std::move(data));
+    inline_error_.clear();
+    mark_dirty();
+}
+
+void SettingsModal::open_text_preview_for_pack_node(bool is_project, int pack_index, int node_index) {
+    const auto& list = is_project ? sources_.project_packs : sources_.global_packs;
+    if (pack_index < 0 || pack_index >= static_cast<int>(list.size())) {
+        return;
+    }
+    const auto& pack = list[static_cast<std::size_t>(pack_index)];
+    if (node_index < 0 || node_index >= static_cast<int>(pack.nodes.size())) {
+        return;
+    }
+    const auto& node = pack.nodes[static_cast<std::size_t>(node_index)];
+    init_text_preview_overlay_callback();
+    if (handle_ == 0) {
+        taiji::ui::TextPreviewData data;
+        data.title = node.name;
+        data.abs_path = node.abs_path;
+        data.meta = taiji::sources_ui::injection_short_badge(node.injection) + " · " +
+                    taiji::sources_ui::format_node_size(node.token_estimate, node.char_count);
+        data.read_only = node.read_only || pack.read_only;
+        data.content = "(preview requires active backend handle)";
+        data.reload_kind = "pack";
+        data.reload_id = node.abs_path;
+        text_preview_overlay_.open(std::move(data));
+        mark_dirty();
+        return;
+    }
+    char* err = nullptr;
+    char* raw = taiji_read_text_preview(handle_, const_cast<char*>("pack"), const_cast<char*>(node.abs_path.c_str()), &err);
+    if (raw == nullptr) {
+        inline_error_ = (err != nullptr) ? std::string(err) : "Failed to preview pack node.";
+        if (err != nullptr) {
+            std::free(err);
+        }
+        mark_dirty();
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    if (err != nullptr) {
+        std::free(err);
+    }
+    const auto p = taiji::sources_ui::parse_text_preview_json(json);
+    taiji::ui::TextPreviewData data;
+    data.title = p.title.empty() ? node.name : p.title;
+    data.abs_path = p.abs_path.empty() ? node.abs_path : p.abs_path;
+    data.meta = p.meta;
+    data.content = p.content;
+    data.read_only = p.read_only || node.read_only || pack.read_only;
+    data.truncated = p.truncated;
+    data.reload_kind = "pack";
+    data.reload_id = data.abs_path;
+    text_preview_overlay_.open(std::move(data));
+    inline_error_.clear();
+    mark_dirty();
+}
+
+void SettingsModal::edit_pack_node_in_editor(bool is_project, int pack_index, int node_index) {
+    const auto& list = is_project ? sources_.project_packs : sources_.global_packs;
+    if (pack_index < 0 || pack_index >= static_cast<int>(list.size())) {
+        return;
+    }
+    const auto& pack = list[static_cast<std::size_t>(pack_index)];
+    if (node_index < 0 || node_index >= static_cast<int>(pack.nodes.size())) {
+        return;
+    }
+    const auto& node = pack.nodes[static_cast<std::size_t>(node_index)];
+    if (node.read_only || pack.read_only || node.abs_path.empty()) {
+        inline_error_ = "Pack node is read-only.";
+        mark_dirty();
+        return;
+    }
+    open_in_tui_editor(node.abs_path, node.name, "pack", node.abs_path);
+}
+
+void SettingsModal::edit_from_text_preview(const taiji::ui::TextPreviewData& data) {
+    if (data.read_only || data.abs_path.empty()) {
+        return;
+    }
+    text_preview_overlay_.close();
+    const std::string kind = data.reload_kind.empty() ? "pack" : data.reload_kind;
+    const std::string id = data.reload_id.empty() ? data.abs_path : data.reload_id;
+    open_in_tui_editor(data.abs_path, data.title, kind, id);
+}
+
+void SettingsModal::open_sources_add_for_project() {
+    surface_ = Surface::Project;
+    category_ = Category::Sources;
+    focus_nav_ = false;
+    reload_sources_from_backend();
+    rebuild_rows();
+    selected_row_ = first_interactive_row();
+    open_source_add_fuzzy();
+}
+
+void SettingsModal::persist_global_packs_opt_in() {
+    if (handle_ == 0) {
+        return;
+    }
+    const std::string payload = taiji::sources_ui::build_global_packs_json(sources_.global_packs);
+    char* err = nullptr;
+    const int ok = taiji_project_set_global_packs(handle_, const_cast<char*>(payload.c_str()), &err);
+    if (ok == 0) {
+        if (err != nullptr) {
+            inline_error_ = err;
+            std::free(err);
+        }
+        return;
+    }
+    if (err != nullptr) {
+        std::free(err);
+    }
+    sources_.global_packs_opt_in_explicit = true;
 }
 
 void SettingsModal::apply_draft_to_backend() {
@@ -654,6 +859,8 @@ void SettingsModal::open_surface(Surface surface) {
     inline_error_.clear();
     expanded_repo_ = -1;
     confirm_remove_repo_ = -1;
+    expanded_source_ = -1;
+    confirm_remove_source_ = -1;
     confirm_discard_ = false;
     surface_ = surface;
     switch (surface_) {
@@ -746,7 +953,7 @@ bool SettingsModal::category_visible_on_surface(Category cat) const {
             return cat != Category::Repositories;
         case Surface::Project:
             return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills ||
-                   cat == Category::Repositories;
+                   cat == Category::Repositories || cat == Category::Sources;
         case Surface::Chat:
             return cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
                    cat == Category::ToolsSkills;
@@ -839,6 +1046,8 @@ std::string SettingsModal::category_title(Category cat, bool short_nav) const {
         case Category::Repositories:
             return short_nav ? ui_tr("settings", "categories.repositories_short")
                              : ui_tr("settings", "categories.repositories");
+        case Category::Sources:
+            return "Sources";
         case Category::Audio:
             return short_nav ? ui_tr("settings", "categories.audio_short")
                              : ui_tr("settings", "categories.audio");
@@ -865,6 +1074,8 @@ void SettingsModal::localize_settings_row(Row& row) {
         row.enum_key != "web_pending_tree" && row.enum_key != "web_accounts_tree" &&
         row.enum_key != "web_pending_empty" && row.enum_key != "web_accounts_empty" &&
         row.repo_index < 0 && row.enum_key != "repo_add" && row.enum_key != "repo_empty" &&
+        row.source_index < 0 && row.global_pack_index < 0 &&
+        row.enum_key.rfind("source_", 0) != 0 && row.enum_key.rfind("global_pack_", 0) != 0 &&
         row.enum_key.rfind("project_", 0) != 0) {
         row.label = ui_settings_row_label(row.enum_key, row.label);
     }
@@ -1636,6 +1847,226 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             add_row.kind = Row::Kind::Action;
             add_row.enum_key = "repo_add";
             rows.push_back(add_row);
+            break;
+        }
+        case Category::Sources: {
+            const bool is_global_surface = (surface_ == Surface::Personal);
+            if (!is_global_surface && !sources_.is_notebook) {
+                Row hint;
+                hint.label = "(sources are available in notebook projects)";
+                hint.kind = Row::Kind::FixedValue;
+                hint.enum_key = "sources_unavailable";
+                rows.push_back(hint);
+                break;
+            }
+
+            Row budget;
+            budget.label = "Pinned Budget";
+            budget.kind = Row::Kind::FixedValue;
+            budget.enum_key = "sources_pinned_budget";
+            rows.push_back(budget);
+
+            Row budget_gap;
+            budget_gap.kind = Row::Kind::Gap;
+            rows.push_back(budget_gap);
+
+            Row src_sec;
+            src_sec.kind = Row::Kind::Section;
+            src_sec.label = is_global_surface ? "Global Sources" : "Project Sources";
+            rows.push_back(src_sec);
+
+            if (sources_.sources.empty()) {
+                Row hint;
+                hint.label = "";
+                hint.kind = Row::Kind::FixedValue;
+                hint.enum_key = "sources_none";
+                rows.push_back(hint);
+            }
+
+            for (std::size_t i = 0; i < sources_.sources.size(); ++i) {
+                const auto& src = sources_.sources[i];
+                const int idx = static_cast<int>(i);
+                const bool expanded = (expanded_source_ == idx);
+
+                Row header;
+                header.kind = Row::Kind::Action;
+                header.enum_key = "source_toggle";
+                header.label = (expanded ? std::string("▾ ") : std::string("▸ ")) +
+                               (src.is_error() ? std::string("! ") : (src.mode == "off" ? std::string("○ ") : std::string("● "))) +
+                               (src.title.empty() ? src.id : src.title);
+                header.source_index = idx;
+                rows.push_back(header);
+
+                if (!expanded) {
+                    continue;
+                }
+
+                Row title_row;
+                title_row.label = "  Title";
+                title_row.kind = Row::Kind::Text;
+                title_row.enum_key = "source_title";
+                title_row.source_index = idx;
+                rows.push_back(title_row);
+
+                Row file_row;
+                file_row.label = "  File";
+                file_row.kind = Row::Kind::FixedValue;
+                file_row.enum_key = "source_file";
+                file_row.source_index = idx;
+                rows.push_back(file_row);
+
+                Row mode_row;
+                mode_row.label = "  Mode";
+                mode_row.kind = Row::Kind::EnumCycle;
+                mode_row.enum_key = "source_mode";
+                mode_row.enum_values = {"pin", "idx", "off"};
+                mode_row.source_index = idx;
+                rows.push_back(mode_row);
+
+                Row status_row;
+                status_row.label = "  Status";
+                status_row.kind = Row::Kind::FixedValue;
+                status_row.enum_key = "source_status";
+                status_row.source_index = idx;
+                rows.push_back(status_row);
+
+                if (!src.is_error()) {
+                    Row preview_row;
+                    preview_row.label = "  ";
+                    preview_row.kind = Row::Kind::Action;
+                    preview_row.enum_key = "source_preview";
+                    preview_row.source_index = idx;
+                    rows.push_back(preview_row);
+                }
+
+                Row reindex_row;
+                reindex_row.label = "  Reindex";
+                reindex_row.kind = Row::Kind::Action;
+                reindex_row.enum_key = "source_reindex";
+                reindex_row.source_index = idx;
+                rows.push_back(reindex_row);
+
+                Row remove_row;
+                remove_row.label = "  ";
+                remove_row.kind = Row::Kind::Action;
+                remove_row.enum_key = "source_remove";
+                remove_row.source_index = idx;
+                rows.push_back(remove_row);
+
+                Row gap;
+                gap.kind = Row::Kind::Gap;
+                rows.push_back(gap);
+            }
+
+            Row add_gap;
+            add_gap.kind = Row::Kind::Gap;
+            rows.push_back(add_gap);
+
+            Row add_row;
+            add_row.label = "Add Source";
+            add_row.kind = Row::Kind::Action;
+            add_row.enum_key = "source_add";
+            rows.push_back(add_row);
+
+            if (!is_global_surface && !sources_.global_sources.empty()) {
+                Row gs_gap;
+                gs_gap.kind = Row::Kind::Gap;
+                rows.push_back(gs_gap);
+
+                Row gs_sec;
+                gs_sec.kind = Row::Kind::Section;
+                gs_sec.label = "Global Sources";
+                rows.push_back(gs_sec);
+
+                for (std::size_t i = 0; i < sources_.global_sources.size(); ++i) {
+                    const auto& gs = sources_.global_sources[i];
+                    Row gs_row;
+                    gs_row.kind = Row::Kind::EnumCycle;
+                    gs_row.enum_key = "global_source_override";
+                    gs_row.enum_values = {"inherit", "pin", "idx", "off"};
+                    gs_row.label = gs.title.empty() ? gs.id : gs.title;
+                    gs_row.source_index = static_cast<int>(i);
+                    rows.push_back(gs_row);
+                }
+            }
+
+            if (!is_global_surface && !sources_.project_packs.empty()) {
+                Row pp_gap;
+                pp_gap.kind = Row::Kind::Gap;
+                rows.push_back(pp_gap);
+
+                Row pp_sec;
+                pp_sec.kind = Row::Kind::Section;
+                pp_sec.label = "Project Packs";
+                rows.push_back(pp_sec);
+
+                for (std::size_t i = 0; i < sources_.project_packs.size(); ++i) {
+                    const int pidx = static_cast<int>(i);
+                    const auto& pp = sources_.project_packs[i];
+                    Row pp_row;
+                    pp_row.kind = Row::Kind::Action;
+                    pp_row.enum_key = "project_pack_toggle";
+                    pp_row.label = pp.name;
+                    pp_row.global_pack_index = pidx;
+                    pp_row.pack_is_project = true;
+                    rows.push_back(pp_row);
+
+                    if (expanded_project_pack_ == pidx) {
+                        for (std::size_t j = 0; j < pp.nodes.size(); ++j) {
+                            Row nrow;
+                            nrow.kind = Row::Kind::Action;
+                            nrow.enum_key = "pack_node_row";
+                            nrow.label = pp.nodes[j].name;
+                            nrow.global_pack_index = pidx;
+                            nrow.pack_node_index = static_cast<int>(j);
+                            nrow.pack_is_project = true;
+                            rows.push_back(nrow);
+                        }
+                    }
+                }
+            }
+
+            Row gp_gap;
+            gp_gap.kind = Row::Kind::Gap;
+            rows.push_back(gp_gap);
+
+            Row gp_sec;
+            gp_sec.kind = Row::Kind::Section;
+            gp_sec.label = is_global_surface ? "Global Packs" : "Global Packs (Opt-In)";
+            rows.push_back(gp_sec);
+
+            if (sources_.global_packs.empty()) {
+                Row empty_gp;
+                empty_gp.label = "";
+                empty_gp.kind = Row::Kind::FixedValue;
+                empty_gp.enum_key = "global_packs_none";
+                rows.push_back(empty_gp);
+            } else {
+                for (std::size_t i = 0; i < sources_.global_packs.size(); ++i) {
+                    const int gidx = static_cast<int>(i);
+                    const auto& gp = sources_.global_packs[i];
+                    Row gp_row;
+                    gp_row.kind = is_global_surface ? Row::Kind::Action : Row::Kind::BoolToggle;
+                    gp_row.enum_key = "global_pack_toggle";
+                    gp_row.label = gp.name;
+                    gp_row.global_pack_index = gidx;
+                    gp_row.pack_is_project = false;
+                    rows.push_back(gp_row);
+
+                    if (expanded_global_pack_ == gidx) {
+                        for (std::size_t j = 0; j < gp.nodes.size(); ++j) {
+                            Row nrow;
+                            nrow.kind = Row::Kind::Action;
+                            nrow.enum_key = "pack_node_row";
+                            nrow.label = gp.nodes[j].name;
+                            nrow.global_pack_index = gidx;
+                            nrow.pack_node_index = static_cast<int>(j);
+                            nrow.pack_is_project = false;
+                            rows.push_back(nrow);
+                        }
+                    }
+                }
+            }
             break;
         }
         case Category::Audio: {
@@ -2450,21 +2881,27 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                  text_edit_target_ == row.enum_key)) {
                 return text_edit_buffer_ + "█";
             }
-            if ((row.enum_key == "repo_name" || row.enum_key == "repo_path" || row.enum_key == "repo_description") &&
-                row.repo_index >= 0 && row.repo_index < static_cast<int>(draft_.repos.size())) {
-                const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
-                const std::string& val = row.enum_key == "repo_name"
-                                             ? repo.name
-                                             : (row.enum_key == "repo_path" ? repo.path : repo.description);
-                if (val.empty()) {
-                    return settings_value_label("empty", "(empty)");
+            if (row.enum_key == "repo_name" || row.enum_key == "repo_path" || row.enum_key == "repo_description") {
+                if (row.repo_index >= 0 && row.repo_index < static_cast<int>(draft_.repos.size())) {
+                    const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+                    const std::string& val = row.enum_key == "repo_name"
+                                                 ? repo.name
+                                                 : (row.enum_key == "repo_path" ? repo.path : repo.description);
+                    if (val.empty()) {
+                        return settings_value_label("empty", "(empty)");
+                    }
+                    if (row.enum_key == "repo_path") {
+                        const PanelRect p = panel_rect();
+                        const int vw = std::max(12, content_right_x(p) - (nav_width() + 2 + key_col_width()) - 2);
+                        return middle_ellipsize(abbreviate_home_path(val), vw);
+                    }
+                    return val;
                 }
-                if (row.enum_key == "repo_path") {
-                    const PanelRect p = panel_rect();
-                    const int vw = std::max(12, content_right_x(p) - (nav_width() + 2 + key_col_width()) - 2);
-                    return middle_ellipsize(abbreviate_home_path(val), vw);
-                }
-                return val;
+            }
+            if (row.enum_key == "source_title" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+                return src.title.empty() ? src.id : src.title;
             }
             if (row.enum_key == "session_name") {
                 return draft_.session_name.empty() ? settings_value_label("empty", "(empty)") : draft_.session_name;
@@ -2607,6 +3044,39 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             return id;
         }
         case Row::Kind::FixedValue:
+            if (row.enum_key == "sources_pinned_budget") {
+                std::string text = taiji::sources_ui::format_pinned_budget(sources_.pinned_chars, sources_.max_pinned_chars);
+                if (sources_.max_pinned_chars > 0 && sources_.pinned_chars > sources_.max_pinned_chars) {
+                    text += " (truncated)";
+                }
+                return text;
+            }
+            if (row.enum_key == "sources_none") {
+                return "(no sources added yet)";
+            }
+            if (row.enum_key == "sources_unavailable") {
+                return "(notebook projects only)";
+            }
+            if (row.enum_key == "global_packs_none") {
+                return "(none in ~/.config/taiji/packs)";
+            }
+            if (row.enum_key == "source_file" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+                const std::string raw_path = src.origin_path.empty() ? src.file_path : src.origin_path;
+                const PanelRect p = panel_rect();
+                const int vw = std::max(12, content_right_x(p) - (nav_width() + 2 + key_col_width()) - 2);
+                return middle_ellipsize(taiji::sources_ui::abbreviate_home_path(raw_path), vw);
+            }
+            if (row.enum_key == "source_status" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+                if (src.is_error()) {
+                    return src.error_msg.empty() ? "error" : src.error_msg;
+                }
+                return "ready · " + std::to_string(src.line_count) + " lines · ~" +
+                       taiji::sources_ui::format_compact_count(src.token_estimate) + " tok";
+            }
             if (row.enum_key == "context_window") {
                 if (model_context_limit_fixed()) {
                     return format_context_window(draft_.model_catalog_context);
@@ -2728,6 +3198,18 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             return format_float(draft_.temperature);
         case Row::Kind::EnumCycle:
+            if (row.enum_key == "global_source_override" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.global_sources.size())) {
+                const auto& gs = sources_.global_sources[static_cast<std::size_t>(row.source_index)];
+                const std::string eff = taiji::sources_ui::source_mode_badge(gs);
+                if (!gs.overridden) {
+                    return "inherit (" + eff + ")";
+                }
+                if (gs.mode == "off") {
+                    return "OFF (override)";
+                }
+                return eff + " (override)";
+            }
             if (row.enum_key == "project_decisions_enabled") {
                 if (!draft_.project_decisions_enabled.has_value()) {
                     return std::string("inherit (") + settings_bool_label(draft_.decisions_enabled) + ")";
@@ -2758,6 +3240,17 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 row.repo_index < static_cast<int>(draft_.repos.size())) {
                 return repo_preset_display_label(draft_,
                                                  draft_.repos[static_cast<std::size_t>(row.repo_index)].preset);
+            }
+            if (row.enum_key == "source_mode" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.sources.size())) {
+                const std::string& m = sources_.sources[static_cast<std::size_t>(row.source_index)].mode;
+                if (m == "pin") {
+                    return "PIN";
+                }
+                if (m == "off") {
+                    return "OFF";
+                }
+                return "IDX";
             }
             if (row.enum_key == "repo_tool_effect" && row.repo_index >= 0 &&
                 row.repo_index < static_cast<int>(draft_.repos.size())) {
@@ -2969,6 +3462,15 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "call_tool_chime") {
                 return settings_bool_label(draft_.call_tool_chime);
             }
+            if (row.enum_key == "global_pack_toggle" && row.global_pack_index >= 0 &&
+                row.global_pack_index < static_cast<int>(sources_.global_packs.size())) {
+                const auto& gp = sources_.global_packs[static_cast<std::size_t>(row.global_pack_index)];
+                const std::string nlabel = std::to_string(gp.node_count) + (gp.node_count == 1 ? " node" : " nodes");
+                if (surface_ == Surface::Personal) {
+                    return nlabel;
+                }
+                return (gp.enabled ? "● On" : "○ Off") + std::string(" · ") + nlabel;
+            }
             return settings_bool_label(false);
         case Row::Kind::MCPToggle: {
             const std::string& name = draft_.mcp_available[row.mcp_index];
@@ -3049,6 +3551,65 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             if (row.enum_key == "repo_add") {
                 return "+ Add";
+            }
+            if (row.enum_key == "source_toggle" && row.source_index >= 0 &&
+                row.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+                return taiji::sources_ui::source_mode_badge(src) + " · ~" +
+                       taiji::sources_ui::format_compact_count(src.token_estimate) + " tok · " + src.kind;
+            }
+            if (row.enum_key == "source_preview") {
+                return "Preview";
+            }
+            if (row.enum_key == "source_reindex") {
+                return "Reindex";
+            }
+            if (row.enum_key == "project_pack_toggle" && row.global_pack_index >= 0 &&
+                row.global_pack_index < static_cast<int>(sources_.project_packs.size())) {
+                const auto& pp = sources_.project_packs[static_cast<std::size_t>(row.global_pack_index)];
+                std::string s = std::to_string(pp.node_count) + (pp.node_count == 1 ? " node" : " nodes");
+                if (pp.read_only) {
+                    s += " · [RO]";
+                }
+                return s;
+            }
+            if (row.enum_key == "global_pack_toggle" && row.global_pack_index >= 0 &&
+                row.global_pack_index < static_cast<int>(sources_.global_packs.size())) {
+                const auto& gp = sources_.global_packs[static_cast<std::size_t>(row.global_pack_index)];
+                return std::to_string(gp.node_count) + (gp.node_count == 1 ? " node" : " nodes");
+            }
+            if (row.enum_key == "pack_node_row") {
+                const auto& list = row.pack_is_project ? sources_.project_packs : sources_.global_packs;
+                if (row.global_pack_index >= 0 && row.global_pack_index < static_cast<int>(list.size())) {
+                    const auto& pack = list[static_cast<std::size_t>(row.global_pack_index)];
+                    if (row.pack_node_index >= 0 && row.pack_node_index < static_cast<int>(pack.nodes.size())) {
+                        const auto& n = pack.nodes[static_cast<std::size_t>(row.pack_node_index)];
+                        std::string v = taiji::sources_ui::injection_short_badge(n.injection) + " · " +
+                                        taiji::sources_ui::format_node_size(n.token_estimate, n.char_count);
+                        if (n.read_only || pack.read_only) {
+                            v += " · [RO]";
+                        }
+                        if (!n.description.empty()) {
+                            v += " · " + n.description;
+                        } else if (!n.keywords.empty()) {
+                            v += " · " + n.keywords[0];
+                            for (std::size_t k = 1; k < n.keywords.size() && k < 3; ++k) {
+                                v += ", " + n.keywords[k];
+                            }
+                        }
+                        return v;
+                    }
+                }
+                return "";
+            }
+            if (row.enum_key == "source_remove") {
+                if (confirm_remove_source_ == row.source_index) {
+                    return "Confirm Remove (y/n)";
+                }
+                return "Remove Source";
+            }
+            if (row.enum_key == "source_add") {
+                return "+ Add Source";
             }
             if (row.enum_key == "project_instructions_edit") {
                 return "View/Edit";
@@ -3240,6 +3801,10 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
     }
     if (confirm_discard_) {
         return "Discard unsaved changes? [y] Discard  [n] Keep editing";
+    }
+    if (confirm_remove_source_ >= 0 && confirm_remove_source_ < static_cast<int>(sources_.sources.size())) {
+        return "Remove source '" + sources_.sources[static_cast<std::size_t>(confirm_remove_source_)].title +
+               "'? Press y/Enter to confirm, n/Esc to cancel";
     }
     if (confirm_remove_repo_ >= 0 && confirm_remove_repo_ < static_cast<int>(draft_.repos.size())) {
         return "Remove repo '" + draft_.repos[static_cast<std::size_t>(confirm_remove_repo_)].name +
@@ -3463,6 +4028,39 @@ void SettingsModal::commit_text_edit() {
     text_edit_target_.clear();
     text_edit_buffer_.clear();
 
+    if (target.rfind("source_title:", 0) == 0) {
+        const std::size_t colon = target.find(':');
+        if (colon != std::string::npos) {
+            try {
+                const int idx = std::stoi(target.substr(colon + 1));
+                if (idx >= 0 && idx < static_cast<int>(sources_.sources.size()) && !buf.empty()) {
+                    auto& src = sources_.sources[static_cast<std::size_t>(idx)];
+                    src.title = buf;
+                    if (handle_ != 0) {
+                        char* err = nullptr;
+                        const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+                        char* res = taiji_source_set_title_scope(handle_, const_cast<char*>(scope),
+                                                                 const_cast<char*>(src.id.c_str()),
+                                                                 const_cast<char*>(buf.c_str()), &err);
+                        if (res != nullptr) {
+                            std::free(res);
+                        }
+                        if (err != nullptr) {
+                            inline_error_ = err;
+                            std::free(err);
+                        }
+                    }
+                    if (on_sources_changed_) {
+                        on_sources_changed_();
+                    }
+                    rebuild_rows();
+                    mark_dirty();
+                }
+            } catch (...) {
+            }
+        }
+        return;
+    }
     if (target.rfind("repo_name:", 0) == 0 || target.rfind("repo_path:", 0) == 0 ||
         target.rfind("repo_description:", 0) == 0) {
         const bool is_name = target.rfind("repo_name:", 0) == 0;
@@ -3938,6 +4536,13 @@ void SettingsModal::activate_row(int row, int direction) {
                 break;
             }
             editing_text_ = true;
+            if (r.enum_key == "source_title" && r.source_index >= 0 &&
+                r.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(r.source_index)];
+                text_edit_target_ = "source_title:" + std::to_string(r.source_index);
+                text_edit_buffer_ = src.title;
+                break;
+            }
             if ((r.enum_key == "repo_name" || r.enum_key == "repo_path" || r.enum_key == "repo_description") &&
                 r.repo_index >= 0 && r.repo_index < static_cast<int>(draft_.repos.size())) {
                 const auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
@@ -4077,6 +4682,81 @@ void SettingsModal::activate_row(int row, int direction) {
                 }
                 draft_.project_chain_of_thought_override = kCotOrder[(cur + dir + 4) % 4];
                 note_dirty();
+                return;
+            }
+            if (r.enum_key == "global_source_override" && r.source_index >= 0 &&
+                r.source_index < static_cast<int>(sources_.global_sources.size())) {
+                auto& gs = sources_.global_sources[static_cast<std::size_t>(r.source_index)];
+                static const char* kOvModes[] = {"inherit", "pin", "idx", "off"};
+                const std::string cur = gs.overridden ? gs.mode : "inherit";
+                int idx = 0;
+                for (int i = 0; i < 4; ++i) {
+                    if (cur == kOvModes[i]) {
+                        idx = i;
+                        break;
+                    }
+                }
+                const std::string next = kOvModes[(idx + dir + 4) % 4];
+                if (next == "inherit") {
+                    gs.overridden = false;
+                    gs.mode = gs.global_mode.empty() ? "idx" : gs.global_mode;
+                } else {
+                    gs.overridden = true;
+                    gs.mode = next;
+                }
+                if (handle_ != 0) {
+                    char* err = nullptr;
+                    char* res = taiji_source_set_mode_scope(handle_, const_cast<char*>("project"),
+                                                            const_cast<char*>(gs.id.c_str()),
+                                                            const_cast<char*>(next.c_str()), &err);
+                    if (res != nullptr) {
+                        std::free(res);
+                    }
+                    if (err != nullptr) {
+                        inline_error_ = err;
+                        std::free(err);
+                    }
+                    reload_sources_from_backend();
+                }
+                if (on_sources_changed_) {
+                    on_sources_changed_();
+                }
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "source_mode" && r.source_index >= 0 &&
+                r.source_index < static_cast<int>(sources_.sources.size())) {
+                auto& src = sources_.sources[static_cast<std::size_t>(r.source_index)];
+                static const char* kModes[] = {"pin", "idx", "off"};
+                int idx = 1;
+                for (int i = 0; i < 3; ++i) {
+                    if (src.mode == kModes[i]) {
+                        idx = i;
+                        break;
+                    }
+                }
+                src.mode = kModes[(idx + dir + 3) % 3];
+                if (handle_ != 0) {
+                    char* err = nullptr;
+                    const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+                    char* res = taiji_source_set_mode_scope(handle_, const_cast<char*>(scope),
+                                                            const_cast<char*>(src.id.c_str()),
+                                                            const_cast<char*>(src.mode.c_str()), &err);
+                    if (res != nullptr) {
+                        std::free(res);
+                    }
+                    if (err != nullptr) {
+                        inline_error_ = err;
+                        std::free(err);
+                    }
+                    reload_sources_from_backend();
+                }
+                if (on_sources_changed_) {
+                    on_sources_changed_();
+                }
+                rebuild_rows();
+                mark_dirty();
                 return;
             }
             if (r.enum_key == "repo_preset" && r.repo_index >= 0 &&
@@ -4332,6 +5012,15 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             break;
         case Row::Kind::BoolToggle:
+            if (r.enum_key == "global_pack_toggle" && r.global_pack_index >= 0 &&
+                r.global_pack_index < static_cast<int>(sources_.global_packs.size())) {
+                auto& gp = sources_.global_packs[static_cast<std::size_t>(r.global_pack_index)];
+                gp.enabled = !gp.enabled;
+                persist_global_packs_opt_in();
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
             if (r.enum_key == "repo_enabled" && r.repo_index >= 0 &&
                 r.repo_index < static_cast<int>(draft_.repos.size())) {
                 auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
@@ -4517,6 +5206,98 @@ void SettingsModal::activate_row(int row, int direction) {
                 rebuild_rows();
                 selected_row_ = first_interactive_row();
                 note_dirty();
+                return;
+            }
+            if (r.enum_key == "source_toggle" && r.source_index >= 0) {
+                confirm_remove_source_ = -1;
+                expanded_source_ = (expanded_source_ == r.source_index) ? -1 : r.source_index;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "source_preview" && r.source_index >= 0) {
+                open_text_preview_for_source(r.source_index);
+                return;
+            }
+            if (r.enum_key == "global_pack_toggle" && r.global_pack_index >= 0 &&
+                surface_ == Surface::Personal) {
+                expanded_global_pack_ = (expanded_global_pack_ == r.global_pack_index) ? -1 : r.global_pack_index;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "project_pack_toggle" && r.global_pack_index >= 0) {
+                expanded_project_pack_ = (expanded_project_pack_ == r.global_pack_index) ? -1 : r.global_pack_index;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "pack_node_row") {
+                open_text_preview_for_pack_node(r.pack_is_project, r.global_pack_index, r.pack_node_index);
+                return;
+            }
+            if (r.enum_key == "source_reindex" && r.source_index >= 0 &&
+                r.source_index < static_cast<int>(sources_.sources.size())) {
+                const auto& src = sources_.sources[static_cast<std::size_t>(r.source_index)];
+                if (handle_ != 0) {
+                    char* err = nullptr;
+                    const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+                    char* res = taiji_source_reindex_scope(handle_, const_cast<char*>(scope),
+                                                           const_cast<char*>(src.id.c_str()), &err);
+                    if (res != nullptr) {
+                        std::free(res);
+                    }
+                    if (err != nullptr) {
+                        inline_error_ = err;
+                        std::free(err);
+                    }
+                    reload_sources_from_backend();
+                }
+                if (on_sources_changed_) {
+                    on_sources_changed_();
+                }
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "source_remove" && r.source_index >= 0 &&
+                r.source_index < static_cast<int>(sources_.sources.size())) {
+                if (confirm_remove_source_ != r.source_index) {
+                    confirm_remove_source_ = r.source_index;
+                    mark_dirty();
+                    return;
+                }
+                const int removed = r.source_index;
+                const std::string remove_id = sources_.sources[static_cast<std::size_t>(removed)].id;
+                confirm_remove_source_ = -1;
+                if (handle_ != 0) {
+                    char* err = nullptr;
+                    const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+                    taiji_source_remove_scope(handle_, const_cast<char*>(scope),
+                                              const_cast<char*>(remove_id.c_str()), &err);
+                    if (err != nullptr) {
+                        inline_error_ = err;
+                        std::free(err);
+                    }
+                    reload_sources_from_backend();
+                } else {
+                    sources_.sources.erase(sources_.sources.begin() + removed);
+                }
+                if (expanded_source_ == removed) {
+                    expanded_source_ = -1;
+                } else if (expanded_source_ > removed) {
+                    --expanded_source_;
+                }
+                if (on_sources_changed_) {
+                    on_sources_changed_();
+                }
+                rebuild_rows();
+                selected_row_ = first_interactive_row();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "source_add") {
+                open_source_add_fuzzy();
                 return;
             }
             if (r.enum_key == "repo_add") {
@@ -4872,7 +5653,64 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
 
     const int label_budget = std::max(1, key_col_width() - (label_x - content_x));
-    if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
+    if (row.enum_key == "source_toggle" && row.source_index >= 0 &&
+        row.source_index < static_cast<int>(sources_.sources.size())) {
+        const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+        const bool dim_src = (src.mode == "off");
+        tuinator::Style header_style = key_style;
+        if (dim_src) {
+            header_style.foreground_rgb = pal.text_muted;
+        } else if (src.is_error()) {
+            header_style.foreground_rgb = settings_ui::blend_rgb(pal.text_label, pal.semantic_danger_idle, 0.45f);
+        }
+        const std::string chev = (expanded_source_ == row.source_index) ? "▾ " : "▸ ";
+        clipped.draw_text({label_x, y}, chev, header_style);
+        int cx = label_x + tuinator::text_display_width(chev);
+        tuinator::Style dot_style = header_style;
+        const char* dot = "● ";
+        if (src.is_error()) {
+            dot_style.foreground_rgb = pal.semantic_danger_idle;
+            dot = "● ";
+        } else if (dim_src) {
+            dot_style.foreground_rgb = pal.semantic_off;
+            dot = "○ ";
+        } else {
+            dot_style.foreground_rgb = pal.semantic_on;
+            dot = "● ";
+        }
+        clipped.draw_text({cx, y}, dot, dot_style);
+        cx += 2;
+        const std::string title = src.title.empty() ? src.id : src.title;
+        clipped.draw_text({cx, y}, clip(title, std::max(1, key_col_width() - (cx - content_x))), header_style);
+    } else if ((row.enum_key == "global_pack_toggle" || row.enum_key == "project_pack_toggle") &&
+               row.global_pack_index >= 0) {
+        const bool is_proj = (row.enum_key == "project_pack_toggle");
+        const auto& list = is_proj ? sources_.project_packs : sources_.global_packs;
+        if (row.global_pack_index < static_cast<int>(list.size())) {
+            const auto& pack = list[static_cast<std::size_t>(row.global_pack_index)];
+            const bool expanded = is_proj ? (expanded_project_pack_ == row.global_pack_index)
+                                          : (expanded_global_pack_ == row.global_pack_index);
+            tuinator::Style header_style = key_style;
+            if (!is_proj && surface_ != Surface::Personal && !pack.enabled) {
+                header_style.foreground_rgb = pal.text_muted;
+            }
+            const std::string chev = expanded ? "▾ " : "▸ ";
+            clipped.draw_text({label_x, y}, chev, header_style);
+            const int cx = label_x + tuinator::text_display_width(chev);
+            clipped.draw_text({cx, y}, clip(pack.name, std::max(1, key_col_width() - (cx - content_x))), header_style);
+        }
+    } else if (row.enum_key == "pack_node_row") {
+        tuinator::Style node_style = key_style;
+        if (row.pack_is_project && row.global_pack_index >= 0 &&
+            row.global_pack_index < static_cast<int>(sources_.project_packs.size())) {
+            const auto& p = sources_.project_packs[static_cast<std::size_t>(row.global_pack_index)];
+            if (p.read_only) {
+                node_style.foreground_rgb = pal.text_muted;
+            }
+        }
+        const int nx = label_x + 2;
+        clipped.draw_text({nx, y}, clip(row.label, std::max(1, key_col_width() - (nx - content_x))), node_style);
+    } else if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
         row.repo_index < static_cast<int>(draft_.repos.size())) {
         const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
         const bool dim_repo = !repo.enabled;
@@ -4916,6 +5754,87 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
 
     if (is_accounts_header || row.enum_key == "web_pending_tree" || row.enum_key == "web_pending_empty" ||
         row.enum_key == "web_accounts_empty") {
+        return;
+    }
+
+    if (row.enum_key == "pack_node_row") {
+        const auto& list = row.pack_is_project ? sources_.project_packs : sources_.global_packs;
+        if (row.global_pack_index >= 0 && row.global_pack_index < static_cast<int>(list.size())) {
+            const auto& pack = list[static_cast<std::size_t>(row.global_pack_index)];
+            if (row.pack_node_index >= 0 && row.pack_node_index < static_cast<int>(pack.nodes.size())) {
+                const auto& n = pack.nodes[static_cast<std::size_t>(row.pack_node_index)];
+                const std::string badge = " " + taiji::sources_ui::injection_short_badge(n.injection) + " ";
+                tuinator::Rgb badge_fg = pal.text_muted;
+                if (n.injection == "always") {
+                    badge_fg = pal.semantic_on;
+                } else if (n.injection == "semantic") {
+                    badge_fg = ui_git_branch_accent();
+                } else if (n.injection == "keyword") {
+                    badge_fg = pal.semantic_half;
+                }
+                const tuinator::Rgb chip_bg = settings_ui::blend_rgb(row_bg, badge_fg, 0.14f);
+                tuinator::Style chip_style;
+                chip_style.foreground_rgb = badge_fg;
+                chip_style.background_rgb = chip_bg;
+                const int chip_w = tuinator::text_display_width(badge);
+                clipped.draw_text({value_x, y}, badge, chip_style);
+
+                int tail_x = value_x + chip_w;
+                std::string tail = " " + taiji::sources_ui::format_node_size(n.token_estimate, n.char_count);
+                if (n.read_only || pack.read_only) {
+                    tail += " [RO]";
+                }
+                if (!n.description.empty()) {
+                    tail += " · " + n.description;
+                } else if (!n.keywords.empty()) {
+                    tail += " · " + n.keywords[0];
+                    for (std::size_t k = 1; k < n.keywords.size() && k < 3; ++k) {
+                        tail += ", " + n.keywords[k];
+                    }
+                }
+                tuinator::Style tail_style = value_style;
+                tail_style.foreground_rgb = pal.text_muted;
+                if (tail_x < value_x + value_w) {
+                    clipped.draw_text({tail_x, y}, clip(tail, value_x + value_w - tail_x), tail_style);
+                }
+            }
+        }
+        return;
+    }
+
+    if (row.enum_key == "source_toggle" && row.source_index >= 0 &&
+        row.source_index < static_cast<int>(sources_.sources.size())) {
+        const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+        const bool dim_src = (src.mode == "off");
+        const std::string badge_txt = taiji::sources_ui::source_mode_badge(src);
+        tuinator::Rgb badge_fg = pal.text_muted;
+        if (src.is_error()) {
+            badge_fg = pal.semantic_danger_idle;
+        } else if (dim_src) {
+            badge_fg = pal.text_muted;
+        } else if (src.mode == "pin") {
+            badge_fg = ui_git_branch_accent();
+        } else {
+            badge_fg = pal.semantic_half;
+        }
+        const std::string chip = (badge_txt.size() == 1) ? ("  " + badge_txt + " ") : (" " + badge_txt + " ");
+        const int chip_w = tuinator::text_display_width(chip);
+        const tuinator::Rgb chip_bg = settings_ui::blend_rgb(row_bg, badge_fg, dim_src ? 0.08f : 0.14f);
+        tuinator::Style chip_style;
+        chip_style.foreground_rgb = badge_fg;
+        chip_style.background_rgb = chip_bg;
+        if (!dim_src && src.is_error()) {
+            chip_style.bold = true;
+        }
+        clipped.draw_text({value_x, y}, chip, chip_style);
+
+        const int tail_x = value_x + chip_w;
+        tuinator::Style tail_style = value_style;
+        tail_style.foreground_rgb = pal.text_muted;
+        const std::string tail = " · ~" + taiji::sources_ui::format_compact_count(src.token_estimate) + " tok · " + src.kind;
+        if (tail_x < value_x + value_w) {
+            clipped.draw_text({tail_x, y}, clip(tail, value_x + value_w - tail_x), tail_style);
+        }
         return;
     }
 
@@ -5144,10 +6063,39 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         }
         return;
     }
+    if (row.enum_key == "sources_pinned_budget") {
+        tuinator::Style bstyle = value_style;
+        const double ratio = sources_.max_pinned_chars > 0
+                                 ? static_cast<double>(sources_.pinned_chars) /
+                                       static_cast<double>(sources_.max_pinned_chars)
+                                 : 0.0;
+        if (ratio > 1.0) {
+            bstyle.foreground_rgb = pal.semantic_danger_idle;
+            bstyle.bold = true;
+        } else if (ratio > 0.8) {
+            bstyle.foreground_rgb = pal.semantic_half;
+            bstyle.bold = true;
+        } else {
+            bstyle.foreground_rgb = pal.semantic_on;
+        }
+        clipped.draw_text({value_x, y}, clip(value, value_w), bstyle);
+        return;
+    }
+    if (row.enum_key == "source_status" && row.source_index >= 0 &&
+        row.source_index < static_cast<int>(sources_.sources.size())) {
+        const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
+        tuinator::Style sstyle = value_style;
+        sstyle.foreground_rgb = src.is_error() ? pal.semantic_danger_idle : pal.semantic_on;
+        clipped.draw_text({value_x, y}, clip(value, value_w), sstyle);
+        return;
+    }
     if (row.kind == Row::Kind::Action &&
         (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user" ||
-         row.enum_key == "repo_add" || row.enum_key == "repo_remove")) {
-        const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove");
+         row.enum_key == "repo_add" || row.enum_key == "repo_remove" ||
+         row.enum_key == "source_add" || row.enum_key == "source_remove" ||
+         row.enum_key == "source_reindex" || row.enum_key == "source_preview")) {
+        const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove" ||
+                                row.enum_key == "source_remove");
         const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
         const bool active_fill = selected && pane_focused && !is_disabled;
         tuinator::Rgb pill_bg = pal.bg_chip;
@@ -5160,7 +6108,7 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             pill_fg = pal.accent_on_fill;
         } else if (is_danger) {
             pill_fg = pal.semantic_danger_idle;
-        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add") {
+        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add" || row.enum_key == "source_add") {
             pill_fg = pal.accent_primary_tint;
         }
         settings_ui::draw_pill(clipped, value_x, y, value, pill_bg, pill_fg, row_bg, active_fill);
@@ -5713,6 +6661,10 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
     paint_create_user_overlay(canvas);
     paint_manage_user_overlay(canvas);
     paint_instructions_overlay(canvas);
+    {
+        const PanelRect pr = panel_rect();
+        text_preview_overlay_.paint(canvas, {pr.x, pr.y, pr.w, pr.h});
+    }
 }
 
 bool SettingsModal::hit_nav(tuinator::Point local, Category& cat) const {
@@ -5807,6 +6759,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
     }
     if (manage_user_open_) {
         return handle_manage_user_overlay_event(event);
+    }
+    if (text_preview_overlay_.is_open()) {
+        const bool handled = text_preview_overlay_.handle_event(event, text_preview_overlay_.last_visible_rows());
+        mark_dirty();
+        return handled;
     }
     if (instructions_overlay_open_) {
         return handle_instructions_overlay_event(event);
@@ -5912,6 +6869,47 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             if (key->character == 'n' || key->character == 'N' || key->key == tuinator::Key::Escape ||
                 key->key == tuinator::Key::Enter) {
                 confirm_discard_ = false;
+                mark_dirty();
+                return true;
+            }
+            return true;
+        }
+        if (confirm_remove_source_ >= 0 && !editing_text_) {
+            if (key->character == 'y' || key->character == 'Y' || key->key == tuinator::Key::Enter ||
+                key->character == ' ') {
+                const int removed = confirm_remove_source_;
+                confirm_remove_source_ = -1;
+                if (removed >= 0 && removed < static_cast<int>(sources_.sources.size())) {
+                    const std::string remove_id = sources_.sources[static_cast<std::size_t>(removed)].id;
+                    if (handle_ != 0) {
+                        char* err = nullptr;
+                        const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+                        taiji_source_remove_scope(handle_, const_cast<char*>(scope),
+                                                  const_cast<char*>(remove_id.c_str()), &err);
+                        if (err != nullptr) {
+                            inline_error_ = err;
+                            std::free(err);
+                        }
+                        reload_sources_from_backend();
+                    } else {
+                        sources_.sources.erase(sources_.sources.begin() + removed);
+                    }
+                    if (expanded_source_ == removed) {
+                        expanded_source_ = -1;
+                    } else if (expanded_source_ > removed) {
+                        --expanded_source_;
+                    }
+                    if (on_sources_changed_) {
+                        on_sources_changed_();
+                    }
+                    rebuild_rows();
+                    selected_row_ = first_interactive_row();
+                    mark_dirty();
+                }
+                return true;
+            }
+            if (key->character == 'n' || key->character == 'N' || key->key == tuinator::Key::Escape) {
+                confirm_remove_source_ = -1;
                 mark_dirty();
                 return true;
             }
@@ -6138,6 +7136,66 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 }
                 return true;
             }
+            // Sources category keyboard shortcuts: 'a' adds source, 'p' previews source, 'e' edits pack node, 'd'/Delete removes selected source.
+            if (category_ == Category::Sources && !key->ctrl && !key->alt) {
+                if ((key->character == 'p' || key->character == 'P') && row_is_interactive(selected_row_)) {
+                    const Row& sr = rows_[static_cast<std::size_t>(selected_row_)];
+                    if (sr.enum_key == "global_source_override" && sr.source_index >= 0 &&
+                        sr.source_index < static_cast<int>(sources_.global_sources.size())) {
+                        const auto& gs = sources_.global_sources[static_cast<std::size_t>(sr.source_index)];
+                        init_text_preview_overlay_callback();
+                        if (handle_ != 0) {
+                            char* err = nullptr;
+                            if (char* raw = taiji_read_text_preview(handle_, const_cast<char*>("source"),
+                                                                    const_cast<char*>(gs.id.c_str()), &err)) {
+                                const std::string json(raw);
+                                std::free(raw);
+                                const auto p = taiji::sources_ui::parse_text_preview_json(json);
+                                text_preview_overlay_.open({p.title.empty() ? gs.title : p.title, p.abs_path, p.meta,
+                                                            p.content, true, p.truncated, "source", gs.id});
+                            }
+                            if (err != nullptr) {
+                                inline_error_ = err;
+                                std::free(err);
+                            }
+                        }
+                        mark_dirty();
+                        return true;
+                    }
+                    if (sr.source_index >= 0 && sr.source_index < static_cast<int>(sources_.sources.size())) {
+                        open_text_preview_for_source(sr.source_index);
+                        return true;
+                    }
+                    if (sr.enum_key == "pack_node_row") {
+                        open_text_preview_for_pack_node(sr.pack_is_project, sr.global_pack_index, sr.pack_node_index);
+                        return true;
+                    }
+                }
+                if ((key->character == 'e' || key->character == 'E') && row_is_interactive(selected_row_)) {
+                    const Row& sr = rows_[static_cast<std::size_t>(selected_row_)];
+                    if (sr.enum_key == "pack_node_row") {
+                        edit_pack_node_in_editor(sr.pack_is_project, sr.global_pack_index, sr.pack_node_index);
+                        return true;
+                    }
+                }
+                if (key->character == 'a' || key->character == 'A') {
+                    for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+                        if (rows_[static_cast<std::size_t>(i)].enum_key == "source_add") {
+                            activate_row(i, 1);
+                            return true;
+                        }
+                    }
+                }
+                if ((key->character == 'd' || key->character == 'D' || key->key == tuinator::Key::Delete) &&
+                    row_is_interactive(selected_row_)) {
+                    const int idx = rows_[static_cast<std::size_t>(selected_row_)].source_index;
+                    if (idx >= 0 && idx < static_cast<int>(sources_.sources.size())) {
+                        confirm_remove_source_ = idx;
+                        mark_dirty();
+                        return true;
+                    }
+                }
+            }
             // Repos category keyboard shortcuts: 'a' adds repo, 'd'/Delete removes selected repo.
             if (category_ == Category::Repositories && !key->ctrl && !key->alt) {
                 if (key->character == 'a' || key->character == 'A') {
@@ -6192,6 +7250,12 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
             if (key->key == tuinator::Key::Enter) {
                 if (row_is_interactive(selected_row_)) {
                     const Row& r = rows_[selected_row_];
+                    if (r.enum_key == "global_pack_toggle" && r.global_pack_index >= 0) {
+                        expanded_global_pack_ = (expanded_global_pack_ == r.global_pack_index) ? -1 : r.global_pack_index;
+                        rebuild_rows();
+                        mark_dirty();
+                        return true;
+                    }
                     if (r.kind == Row::Kind::MCPToggle && r.mcp_index >= 0 &&
                         r.mcp_index < static_cast<int>(draft_.mcp_available.size())) {
                         toggle_mcp_server_expanded(draft_.mcp_available[static_cast<std::size_t>(r.mcp_index)]);
@@ -6460,11 +7524,20 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                 project_instructions_action_ = 0;
                                 open_instructions_overlay();
                             }
+                        } else if (r.enum_key == "global_pack_toggle" && r.global_pack_index >= 0) {
+                            expanded_global_pack_ =
+                                (expanded_global_pack_ == r.global_pack_index) ? -1 : r.global_pack_index;
+                            rebuild_rows();
+                            mark_dirty();
                         } else if (r.kind == Row::Kind::Action &&
                                    (r.enum_key == "web_pending_tree" || r.enum_key == "web_accounts_tree" ||
                                     r.enum_key == "web_create_user" || r.enum_key == "web_account_user" ||
                                     r.enum_key == "repo_toggle" || r.enum_key == "repo_tools_toggle" ||
-                                    r.enum_key == "repo_remove" || r.enum_key == "repo_add")) {
+                                    r.enum_key == "repo_remove" || r.enum_key == "repo_add" ||
+                                    r.enum_key == "source_toggle" || r.enum_key == "source_preview" ||
+                                    r.enum_key == "source_reindex" || r.enum_key == "source_remove" ||
+                                    r.enum_key == "source_add" || r.enum_key == "project_pack_toggle" ||
+                                    r.enum_key == "pack_node_row")) {
                             activate_row(row, 1);
                         } else {
                             mark_dirty();

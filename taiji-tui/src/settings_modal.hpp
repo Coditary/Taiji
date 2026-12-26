@@ -1,5 +1,8 @@
 #pragma once
 
+#include "sources_json.hpp"
+#include "text_preview_overlay.hpp"
+
 #include <tuinator/tuinator.hpp>
 
 #include <chrono>
@@ -26,6 +29,7 @@ class SettingsModal : public tuinator::Widget {
         AgentBehaviour,
         ToolsSkills,
         Repositories,
+        Sources,
         Audio,
         Appearance,
         Shortcuts,
@@ -252,6 +256,39 @@ class SettingsModal : public tuinator::Widget {
     void set_instructions_editor_launcher(std::function<bool(const std::string&)> launcher) {
         instructions_editor_launcher_ = std::move(launcher);
     }
+    void set_external_editor_launcher(std::function<bool(const std::string&, bool& mtime_changed)> launcher) {
+        external_editor_launcher_ = std::move(launcher);
+    }
+    void set_on_sources_changed(std::function<void()> callback) {
+        on_sources_changed_ = std::move(callback);
+    }
+    void open_sources_add_for_project();
+    void set_sources_snapshot_for_test(const std::string& json);
+    const taiji::sources_ui::SourcesSnapshot& sources_snapshot() const { return sources_; }
+    void expand_source_for_test(int index) {
+        expanded_source_ = index;
+        rebuild_rows();
+        mark_dirty();
+    }
+    void expand_project_pack_for_test(int index) {
+        expanded_project_pack_ = index;
+        rebuild_rows();
+        mark_dirty();
+    }
+    void expand_global_pack_for_test(int index) {
+        expanded_global_pack_ = index;
+        rebuild_rows();
+        mark_dirty();
+    }
+    void toggle_global_pack_for_test(int index) {
+        if (index >= 0 && index < static_cast<int>(sources_.global_packs.size())) {
+            sources_.global_packs[static_cast<std::size_t>(index)].enabled =
+                !sources_.global_packs[static_cast<std::size_t>(index)].enabled;
+            rebuild_rows();
+            mark_dirty();
+        }
+    }
+    bool text_preview_overlay_open() const { return text_preview_overlay_.is_open(); }
     /// Theme swaps do not change row sizes. Width, locale, and message chrome do.
     static bool preview_needs_chat_layout(const Draft& applied, const Draft& next);
     void open();
@@ -270,6 +307,10 @@ class SettingsModal : public tuinator::Widget {
     bool manage_user_overlay_open() const { return manage_user_open_; }
     bool instructions_overlay_open() const { return instructions_overlay_open_; }
     bool instructions_overlay_dirty() const { return instructions_dirty_; }
+    void open_in_tui_editor_for_test(const std::string& path, const std::string& title,
+                                     const std::string& reload_kind, const std::string& reload_id) {
+        open_in_tui_editor(path, title, reload_kind, reload_id);
+    }
     const WebAdminState& web_admin_state() const { return web_admin_; }
     const std::string& last_web_admin_action_for_test() const { return last_web_admin_action_; }
     bool look_preview_focused_for_test() const { return focus_preview_; }
@@ -366,6 +407,10 @@ class SettingsModal : public tuinator::Widget {
         int web_user_index = -1;
         int repo_index = -1;
         std::string repo_tool_name;
+        int source_index = -1;
+        int global_pack_index = -1;
+        int pack_node_index = -1;
+        bool pack_is_project = false;
     };
 
     void reload_from_backend();
@@ -403,7 +448,7 @@ class SettingsModal : public tuinator::Widget {
     int content_row_start_y() const;
     bool any_child_overlay_open() const {
         return fuzzy_open_ || model_detail_open_ || qr_overlay_open_ || create_user_open_ || manage_user_open_ ||
-               instructions_overlay_open_;
+               instructions_overlay_open_ || text_preview_overlay_.is_open();
     }
 
     struct NavItem {
@@ -446,7 +491,7 @@ class SettingsModal : public tuinator::Widget {
     std::string model_display_text(const std::string& model) const;
     std::string current_model_id() const;
     void toggle_scope();
-    enum class FuzzyPickerMode { Model, Provider, Theme, EnumOption, RepoAdd };
+    enum class FuzzyPickerMode { Model, Provider, Theme, EnumOption, RepoAdd, SourceAdd };
 
     void open_model_fuzzy();
     void open_provider_fuzzy(bool project_scope);
@@ -456,6 +501,10 @@ class SettingsModal : public tuinator::Widget {
     void reset_project_row_override(int row);
     bool open_project_instructions_editor();
     void open_instructions_overlay();
+    void open_in_tui_editor(const std::string& path, const std::string& title,
+                            const std::string& reload_kind, const std::string& reload_id);
+    std::string editor_active_path() const;
+    void run_editor_reload_hook();
     void close_instructions_overlay(bool force);
     bool load_instructions_from_disk();
     bool save_instructions_to_disk();
@@ -470,6 +519,11 @@ class SettingsModal : public tuinator::Widget {
     void open_repo_add_fuzzy();
     void rebuild_repo_add_entries();
     bool complete_repo_add_path_tab();
+    void reload_sources_from_backend();
+    void open_source_add_fuzzy();
+    void rebuild_source_add_entries();
+    bool complete_source_add_path_tab();
+    void persist_global_packs_opt_in();
     bool enum_option_index_and_count(const Row& row, int& out_index, int& out_count) const;
     bool numeric_at_min(const Row& row) const;
     bool numeric_at_max(const Row& row) const;
@@ -520,8 +574,21 @@ class SettingsModal : public tuinator::Widget {
     std::function<std::optional<std::string>()> repo_dir_picker_;
     std::function<std::vector<FolderOption>()> workspace_folders_provider_;
     std::function<bool(const std::string&)> instructions_editor_launcher_;
+    std::function<bool(const std::string&, bool& mtime_changed)> external_editor_launcher_;
     int expanded_repo_ = -1;
     int confirm_remove_repo_ = -1;
+    taiji::sources_ui::SourcesSnapshot sources_;
+    int expanded_source_ = -1;
+    int confirm_remove_source_ = -1;
+    int expanded_project_pack_ = -1;
+    int expanded_global_pack_ = -1;
+    taiji::ui::TextPreviewOverlay text_preview_overlay_;
+    std::function<void()> on_sources_changed_;
+    void open_text_preview_for_source(int source_index);
+    void open_text_preview_for_pack_node(bool is_project, int pack_index, int node_index);
+    void edit_pack_node_in_editor(bool is_project, int pack_index, int node_index);
+    void edit_from_text_preview(const taiji::ui::TextPreviewData& data);
+    void init_text_preview_overlay_callback();
     bool confirm_discard_ = false;
     bool open_ = false;
     Surface surface_ = Surface::Personal;
@@ -618,6 +685,10 @@ class SettingsModal : public tuinator::Widget {
     bool manage_user_open_ = false;
     bool manage_user_confirm_delete_ = false;
     bool instructions_overlay_open_ = false;
+    std::string editor_overlay_path_;
+    std::string editor_overlay_title_;
+    std::string editor_overlay_reload_kind_;
+    std::string editor_overlay_reload_id_;
     bool instructions_dirty_ = false;
     bool instructions_confirm_discard_ = false;
     bool instructions_file_exists_ = false;

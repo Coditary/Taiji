@@ -377,6 +377,87 @@ categories:
               - { id: repo_remove, label: "Remove", control: action }
           - { id: repo_add, label: "Add Repo", control: action, owner_surface: project, override_surfaces: [], tier: admin_only, web_status: planned }
 
+  - id: sources
+    label: "Sources"
+    owner_surface: personal
+    override_surfaces: [project]
+    preview_overlay:
+      test_id: overlay.text-preview
+      presentation: modal_overlay
+      shortcuts:
+        scroll_down: ["j", "ArrowDown"]
+        scroll_up: ["k", "ArrowUp"]
+        page_down: "PageDown"
+        page_up: "PageUp"
+        top: "g"
+        bottom: "G"
+        edit: "e"
+        close: ["Esc", "q"]
+    sections:
+      - id: sources_budget
+        title: "Pinned Budget"
+        fields:
+          - { id: sources_pinned_budget, label: "Pinned Budget", control: info, owner_surface: personal, override_surfaces: [project], tier: admin_only, web_status: planned }
+      - id: sources_list
+        title: "Project Sources"
+        fields:
+          - id: source_entry
+            label: "<source_title>"
+            control: source_list_item
+            owner_surface: personal
+            override_surfaces: [project]
+            tier: admin_only
+            web_status: planned
+            fields:
+              - { id: source_title, label: "Title", control: text }
+              - { id: source_file, label: "File", control: info }
+              - id: source_mode
+                label: "Mode"
+                control: select
+                values: ["pin", "idx", "off"]
+                labels: { "pin": "PIN", "idx": "IDX", "off": "OFF" }
+              - { id: source_status, label: "Status", control: info }
+              - { id: source_preview, label: "Preview", control: action }
+              - { id: source_reindex, label: "Reindex", control: action }
+              - { id: source_remove, label: "Remove Source", control: action }
+          - { id: source_add, label: "Add Source", control: action, owner_surface: personal, override_surfaces: [project], tier: admin_only, web_status: planned }
+      - id: global_sources_override
+        title: "Global Sources"
+        fields:
+          - id: global_source_override
+            label: "<global_source_title>"
+            control: select
+            values: ["inherit", "pin", "idx", "off"]
+            owner_surface: project
+            override_surfaces: []
+            tier: admin_only
+            web_status: planned
+      - id: project_packs_inspect
+        title: "Project Packs"
+        hidden_when_empty: true
+        fields:
+          - id: project_pack_entry
+            label: "<pack_name> (<N> nodes)"
+            control: expandable_pack_list_item
+            owner_surface: project
+            override_surfaces: []
+            tier: admin_only
+            web_status: planned
+            actions: ["expand", "preview_node", "edit_node_in_editor"]
+      - id: global_packs_opt_in
+        title: "Global Packs"
+        fields:
+          - id: enabled_global_packs
+            label: "<pack_name> (<N> nodes)"
+            control: expandable_pack_toggle_list
+            options_source: "global_packs_available"
+            empty_hint: "(none in ~/.config/taiji/packs)"
+            owner_surface: personal
+            override_surfaces: [project]
+            tier: admin_only
+            web_status: planned
+            actions: ["toggle_opt_in", "expand", "preview_node", "edit_node_in_editor"]
+
   - id: audio
     label: "Audio & Speech"
     sections:

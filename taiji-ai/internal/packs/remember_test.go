@@ -50,3 +50,35 @@ func TestAppendToNodeRejectsInvalid(t *testing.T) {
 		t.Fatal("expected path escape error")
 	}
 }
+
+func TestAppendToNodeWithScopeRoutesGlobalAndProject(t *testing.T) {
+	projDir := filepath.Join(t.TempDir(), "proj-packs")
+	globalDir := filepath.Join(t.TempDir(), "global-packs")
+
+	// Explicit scope=global writes to globalDir even when projDir is first.
+	gPath, err := AppendToNodeWithScope([]string{projDir, globalDir}, globalDir, "global", "shared", "rules", "Global rule.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(gPath, globalDir) {
+		t.Fatalf("expected global path under %q, got %q", globalDir, gPath)
+	}
+
+	// Explicit scope=project writes to projDir.
+	pPath, err := AppendToNodeWithScope([]string{projDir, globalDir}, globalDir, "project", "local", "notes", "Project note.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(pPath, projDir) {
+		t.Fatalf("expected project path under %q, got %q", projDir, pPath)
+	}
+
+	// When only globalDir is writable (standalone chat), scope=project still routes to globalDir.
+	sPath, err := AppendToNodeWithScope([]string{globalDir}, globalDir, "project", "fallback", "notes", "Standalone note.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sPath, globalDir) {
+		t.Fatalf("expected standalone fallback under %q, got %q", globalDir, sPath)
+	}
+}

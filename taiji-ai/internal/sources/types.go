@@ -36,6 +36,9 @@ type Source struct {
 	LineCount     int       `json:"line_count"`
 	Status        string    `json:"status"`
 	ErrorMsg      string    `json:"error_msg,omitempty"`
+	Scope         string    `json:"scope,omitempty"`
+	GlobalMode    string    `json:"global_mode,omitempty"`
+	Overridden    bool      `json:"overridden,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -72,11 +75,24 @@ type ReadResult struct {
 	Content    string `json:"content"`
 }
 
+// SourcePreview is a bounded plain-text preview for inspecting a source in the UI.
+type SourcePreview struct {
+	Title     string `json:"title"`
+	AbsPath   string `json:"abs_path"`
+	Meta      string `json:"meta"`
+	LineCount int    `json:"line_count"`
+	Truncated bool   `json:"truncated"`
+	ReadOnly  bool   `json:"read_only"`
+	Extracted bool   `json:"extracted"`
+	Content   string `json:"content"`
+}
+
 // PDFExtractor extracts plain text from a PDF file path.
 type PDFExtractor func(ctx context.Context, absPath string) (string, error)
 
 // Options configures a sources Service.
 type Options struct {
+	Collection     string
 	MaxPinnedChars int
 	MaxReadLines   int
 	ChunkChars     int

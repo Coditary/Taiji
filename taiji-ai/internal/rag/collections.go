@@ -12,6 +12,8 @@ const (
 	GlobalPacksCollection = "packs-global"
 	// ProjectPacksCollectionPrefix namespaces per-project/folder pack collections.
 	ProjectPacksCollectionPrefix = "packs-proj-"
+	// GlobalSourcesCollection stores embeddings for global-scope sources.
+	GlobalSourcesCollection = "sources-global"
 	// ProjectSourcesCollectionPrefix namespaces per-project sources collections.
 	ProjectSourcesCollectionPrefix = "sources-proj-"
 )
@@ -50,4 +52,13 @@ func ProjectPacksCollection(packsDir string) string {
 // ProjectSourcesCollection returns the isolated RAG collection name for a sources directory.
 func ProjectSourcesCollection(sourcesDir string) string {
 	return ScopedCollection(ProjectSourcesCollectionPrefix, sourcesDir)
+}
+
+// SourcesCollectionForDir returns GlobalSourcesCollection for the global sources directory,
+// or an isolated ProjectSourcesCollection otherwise.
+func SourcesCollectionForDir(sourcesDir, globalSourcesDir string) string {
+	if globalSourcesDir != "" && CanonicalPath(sourcesDir) == CanonicalPath(globalSourcesDir) {
+		return GlobalSourcesCollection
+	}
+	return ProjectSourcesCollection(sourcesDir)
 }
