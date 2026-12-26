@@ -1305,6 +1305,9 @@ void ChatApp::set_root() {
         if (taiji_handle_ == 0 || model_id.empty()) {
             return;
         }
+        thinking_choice_.clear();
+        thinking_choice_model_.clear();
+        chat_thinking_mode_.clear();
         taiji_session_set_model(taiji_handle_, const_cast<char*>(model_id.c_str()));
         refresh_input_model_info();
         const std::string picked = format_model_display_label(model_id);
@@ -3735,24 +3738,46 @@ void ChatApp::refresh_input_model_info() {
 
     char* model = taiji_model_name(taiji_handle_);
     char* provider = taiji_provider_label(taiji_handle_);
+    char* effort = taiji_thinking_level(taiji_handle_);
     const std::string model_text = model != nullptr ? model : "";
     const std::string provider_text = provider != nullptr ? provider : "";
-    note_chat_model_label(format_model_display_label(model_text));
-    if (!thinking_choice_.empty() && thinking_choice_model_ == model_text) {
-        chat_thinking_mode_ = thinking_choice_;
-        model_card_pending_ = false;
-    } else if (!model_text.empty()) {
-        model_card_model_ = model_text;
-        model_card_pending_ = true;
-    }
-    sync_thinking_level();
-    input_->set_model_info(chat_model_label_, provider_text);
-    input_->set_thinking_mode(chat_thinking_mode_);
+    const std::string backend_effort = effort != nullptr ? effort : "";
     if (model != nullptr) {
         std::free(model);
     }
     if (provider != nullptr) {
         std::free(provider);
+    }
+    if (effort != nullptr) {
+        std::free(effort);
+    }
+
+    note_chat_model_label(format_model_display_label(model_text));
+    if (!backend_effort.empty()) {
+        thinking_choice_ = backend_effort;
+        thinking_choice_model_ = model_text;
+        chat_thinking_mode_ = backend_effort;
+        model_card_pending_ = false;
+    } else if (!thinking_choice_.empty() && thinking_choice_model_ == model_text) {
+        chat_thinking_mode_ = thinking_choice_;
+        model_card_pending_ = false;
+    } else if (!model_text.empty()) {
+        thinking_choice_.clear();
+        thinking_choice_model_.clear();
+        chat_thinking_mode_.clear();
+        model_card_model_ = model_text;
+        model_card_pending_ = true;
+    } else {
+        thinking_choice_.clear();
+        thinking_choice_model_.clear();
+        chat_thinking_mode_.clear();
+        model_card_pending_ = false;
+    }
+    input_->set_model_info(chat_model_label_, provider_text);
+    input_->set_thinking_mode(chat_thinking_mode_);
+    if (context_panel_ != nullptr) {
+        context_panel_->set_model_label(chat_model_label_);
+        context_panel_->set_thinking_mode(chat_thinking_mode_);
     }
 }
 
@@ -3915,10 +3940,15 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
     tools_section_->set_header_badge(default_glyph, default_kind);
 
     std::vector<std::pair<std::string, int>> entries;
+    int full_tool_count = 0;
     if (!available_tools.empty()) {
         entries.reserve(available_tools.size());
         for (const std::string& name : available_tools) {
-            if (name.empty() || name == "turn_route" || !is_tool_allowed_by_repos(name)) {
+            if (name.empty() || name == "turn_route") {
+                continue;
+            }
+            ++full_tool_count;
+            if (!is_tool_allowed_by_repos(name)) {
                 continue;
             }
             const auto it = counts.find(name);
@@ -3926,7 +3956,11 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
         }
     } else {
         for (const auto& [name, count] : counts) {
-            if (name.empty() || name == "turn_route" || !is_tool_allowed_by_repos(name)) {
+            if (name.empty() || name == "turn_route") {
+                continue;
+            }
+            ++full_tool_count;
+            if (!is_tool_allowed_by_repos(name)) {
                 continue;
             }
             entries.emplace_back(name, count);
@@ -3953,6 +3987,7 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
         item.status_kind = kind;
         rich.push_back(std::move(item));
     }
+    tools_section_->set_total_count_override(full_tool_count);
     tools_section_->set_rich_items(std::move(rich));
     if (capabilities_section_ != nullptr) {
         capabilities_section_->mark_dirty();
@@ -4170,6 +4205,7 @@ void ChatApp::rebuild_repos_sidebar_view() {
         repos_section_->set_header_badge("", "");
     }
     repos_section_->set_active_count_override(enabled_count);
+    repos_section_->set_total_count_override(total);
     repos_section_->set_rich_items(std::move(items));
     if (!last_available_tools_.empty()) {
         apply_tools_sidebar_data(last_available_tools_, session_tool_counts_);
@@ -8044,11 +8080,17 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     }
 
     close_agent_transcript_for_session_switch();
+    thinking_choice_.clear();
+    thinking_choice_model_.clear();
+    chat_thinking_mode_.clear();
+    model_card_model_.clear();
+    model_card_pending_ = false;
     if (!try_reattach_worker_for_session(session_id)) {
         reload_turns_from_backend();
     } else {
         apply_turns_to_chat_ui();
     }
+    refresh_input_model_info();
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
@@ -8443,6 +8485,12 @@ void ChatApp::open_workspace_folder(const std::string& path) {
     flush_chat_layout(true);
     reload_turns_from_backend();
 
+    thinking_choice_.clear();
+    thinking_choice_model_.clear();
+    chat_thinking_mode_.clear();
+    model_card_model_.clear();
+    model_card_pending_ = false;
+    refresh_input_model_info();
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
@@ -8558,6 +8606,12 @@ void ChatApp::create_new_session(const std::string& project_root) {
         session_nav_->expand_project(project_root);
     }
 
+    thinking_choice_.clear();
+    thinking_choice_model_.clear();
+    chat_thinking_mode_.clear();
+    model_card_model_.clear();
+    model_card_pending_ = false;
+    refresh_input_model_info();
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();

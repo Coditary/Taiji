@@ -67,6 +67,7 @@ vertical_slots:
         title: "CAPABILITIES"
         collapsible: true
         default_collapsed: true
+        note: "Displays CAPABILITIES (<active>/<total>) when capabilities are pruned/disabled (e.g. tools pruned by read-only repos or disabled repos), otherwise CAPABILITIES (<total>)."
         children:
           - id: repos
             test_id: sidebar.repos

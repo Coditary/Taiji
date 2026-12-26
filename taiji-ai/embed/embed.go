@@ -166,9 +166,14 @@ func (h *runtimeHandle) setThinkingLevel(level string) {
 	if h == nil {
 		return
 	}
+	trimmed := strings.TrimSpace(level)
 	h.mu.Lock()
-	h.thinkLevel = strings.TrimSpace(level)
+	h.thinkLevel = trimmed
 	h.mu.Unlock()
+	if h.session != nil {
+		h.session.State.Settings.ReasoningEffort = trimmed
+		_ = h.session.Save()
+	}
 }
 
 var (
@@ -757,6 +762,26 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 				permissions.Bind(rt.Tools, base)
 			}()
 		}
+		// Remember the resolved (provider, model, reasoning_effort) on this chat whenever a message is sent.
+		if h.session != nil {
+			resolvedModel := formatModelName(h)
+			changed := false
+			if providerID != "" && strings.TrimSpace(h.session.State.Provider) == "" {
+				h.session.State.Provider = providerID
+				changed = true
+			}
+			if resolvedModel != "" && strings.TrimSpace(h.session.State.Settings.Model) == "" {
+				h.session.State.Settings.Model = resolvedModel
+				changed = true
+			}
+			if eff := h.thinkingLevel(); eff != "" && strings.TrimSpace(h.session.State.Settings.ReasoningEffort) != eff {
+				h.session.State.Settings.ReasoningEffort = eff
+				changed = true
+			}
+			if changed {
+				_ = h.session.Save()
+			}
+		}
 		bus := agent.SessionBus(h.session.State.ID)
 		h.ensureBusWakeup(bus)
 		ctx = agent.WithAgentBus(ctx, bus)
@@ -927,8 +952,18 @@ func taiji_session_id(handle C.uint64_t) *C.char {
 	return C.CString(h.session.State.ID)
 }
 
+func effectiveProjectProvider(cfg *taijicfg.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(cfg.Project.Provider); id != "" {
+		return id
+	}
+	return strings.TrimSpace(cfg.DefaultProvider)
+}
+
 // chatProviderID resolves the provider for a chat turn.
-// An empty caller argument uses the session selection, then the project default.
+// An empty caller argument uses the session selection, then the project/global default.
 func chatProviderID(explicit string, sess *session.Session, cfg *taijicfg.Config) string {
 	if id := strings.TrimSpace(explicit); id != "" {
 		return id
@@ -938,24 +973,19 @@ func chatProviderID(explicit string, sess *session.Session, cfg *taijicfg.Config
 			return id
 		}
 	}
-	if cfg != nil {
-		return strings.TrimSpace(cfg.DefaultProvider)
-	}
-	return ""
+	return effectiveProjectProvider(cfg)
 }
 
 func activeProviderID(h *runtimeHandle) string {
 	if h == nil {
 		return ""
 	}
-	providerID := ""
 	if h.session != nil {
-		providerID = strings.TrimSpace(h.session.State.Provider)
+		if id := h.session.ResolveProviderID(h.cfg); id != "" {
+			return id
+		}
 	}
-	if providerID == "" && h.cfg != nil {
-		providerID = strings.TrimSpace(h.cfg.DefaultProvider)
-	}
-	return providerID
+	return effectiveProjectProvider(h.cfg)
 }
 
 func formatProviderLabel(h *runtimeHandle) string {
@@ -989,6 +1019,12 @@ func formatModelName(h *runtimeHandle) string {
 		if model := strings.TrimSpace(h.session.State.Settings.Model); model != "" {
 			return modelref.Display(model)
 		}
+		if _, histModel, _ := session.LastUsedModel(h.session); histModel != "" {
+			return modelref.Display(histModel)
+		}
+	}
+	if model := strings.TrimSpace(h.cfg.Project.Model); model != "" {
+		return modelref.Display(model)
 	}
 	pc, ok := h.cfg.Providers[providerID]
 	if !ok {
@@ -1030,6 +1066,17 @@ func taiji_session_set_model(handle C.uint64_t, model *C.char) C.int {
 		return 0
 	}
 	return 1
+}
+
+//export taiji_thinking_level
+func taiji_thinking_level(handle C.uint64_t) *C.char {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		return C.CString("")
+	}
+	return C.CString(h.thinkingLevel())
 }
 
 //export taiji_set_thinking_level
@@ -1591,8 +1638,20 @@ func (h *runtimeHandle) setSession(sess *session.Session) {
 	h.session = sess
 	if sess != nil {
 		applyGlobalChatSettings(h.cfg, sess)
+		effort := strings.TrimSpace(sess.State.Settings.ReasoningEffort)
+		if effort == "" && len(sess.State.Messages) > 0 {
+			if _, _, histEffort := session.LastUsedModel(sess); histEffort != "" {
+				effort = histEffort
+			}
+		}
+		h.mu.Lock()
+		h.thinkLevel = effort
+		h.mu.Unlock()
 		h.activeSkills = skills.ActiveFromMessages(sess.State.Messages)
 	} else {
+		h.mu.Lock()
+		h.thinkLevel = ""
+		h.mu.Unlock()
 		h.activeSkills = nil
 	}
 }
@@ -2439,6 +2498,17 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		wantRoot := strings.TrimSpace(root)
 		if wantRoot == currentRoot {
 			h.adoptProjectWorkspace(wantRoot)
+			if h.cfg != nil && len(h.session.State.Messages) == 0 {
+				if strings.TrimSpace(h.cfg.Project.Provider) != "" {
+					h.session.State.Provider = strings.TrimSpace(h.cfg.Project.Provider)
+					h.session.State.Settings.Provider = ""
+					h.session.State.Settings.Model = ""
+				}
+				if strings.TrimSpace(h.cfg.Project.Model) != "" {
+					h.session.State.Settings.Model = ""
+				}
+			}
+			applyGlobalChatSettings(h.cfg, h.session)
 			if !isChats {
 				_ = taijicfg.RegisterProject(wantRoot, h.localMode)
 			}
@@ -2461,7 +2531,7 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 		}
 	}
 
-	providerID := strings.TrimSpace(h.cfg.DefaultProvider)
+	providerID := effectiveProjectProvider(h.cfg)
 	if providerID == "" && h.session != nil {
 		providerID = strings.TrimSpace(h.session.State.Provider)
 	}

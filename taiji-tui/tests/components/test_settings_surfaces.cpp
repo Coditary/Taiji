@@ -497,3 +497,114 @@ TAIJI_TUI_TEST(project_settings_add_repo_fuzzy_picker_supports_folders_and_tab_c
     TAIJI_TUI_CHECK(modal.draft_for_test().repos.size() == 3);
     TAIJI_TUI_CHECK(modal.draft_for_test().repos[2].path == "/tmp/picked-by-dialog");
 }
+
+TAIJI_TUI_TEST(project_settings_model_agent_tools_show_inherit_and_override_cascade) {
+    SettingsModal modal(tuinator::dark_theme());
+    std::string opened_instructions_path;
+    modal.set_instructions_editor_launcher([&](const std::string& path) {
+        opened_instructions_path = path;
+        return true;
+    });
+    modal.open_surface(SettingsModal::Surface::Project);
+
+    SettingsModal::Draft draft = modal.draft_for_test();
+    draft.scope = "project";
+    draft.provider = "local";
+    draft.provider_options = {"local", "coder"};
+    draft.provider_labels = {"Llama (Local)", "Coder API"};
+    draft.provider_models = {"qwen3.8_27b", "gemma4_26b"};
+    draft.model_default = "qwen3.8_27b";
+    draft.temperature_default = 0.7;
+    draft.max_tokens_default = 4096;
+    draft.context_window_default = 65536;
+    draft.max_steps = 25;
+    draft.decisions_enabled = true;
+    draft.memory_enabled = true;
+    draft.council_enabled = false;
+    draft.council_actors = {"taiji"};
+    draft.chain_of_thought = "prompt";
+    draft.mcp_available = {"work-mcp", "home-mcp"};
+    draft.mcp_enabled = {"work-mcp", "home-mcp"};
+    draft.skills_available = {"git-workflow", "sauerteig"};
+    draft.builtin_tools_available = {"read_file", "edit_file", "delete_file"};
+    draft.permissions = {{"edit_file", "AGENTS.md", "allow"}};
+    draft.project_instructions_path = "/home/demo/.config/taiji/notebooks/alpha/instructions.md";
+    modal.set_draft_for_test(draft);
+
+    // 1. Model tab shows all 5 inherit rows (Provider, Model, Temperature, Max Tokens, Context Limit).
+    modal.select_category_for_test(SettingsModal::Category::Model);
+    const std::string model_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(model_snap.find("Provider") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("Model") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("Temperature") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("Max Tokens") != std::string::npos ||
+                    model_snap.find("Max tokens") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("Context") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("inherit") != std::string::npos);
+    TAIJI_TUI_CHECK(model_snap.find("Llama (Local)") != std::string::npos);
+
+    // Override Provider with Right arrow, verify (override), then reset with 'r'.
+    tuinator::KeyPress right;
+    right.key = tuinator::Key::Right;
+    TAIJI_TUI_CHECK(modal.handle_event(right));
+    const std::string model_override_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(modal.draft_for_test().project_provider == "coder");
+    TAIJI_TUI_CHECK(model_override_snap.find("(override)") != std::string::npos);
+    tuinator::KeyPress key_r;
+    key_r.character = 'r';
+    TAIJI_TUI_CHECK(modal.handle_event(key_r));
+    TAIJI_TUI_CHECK(modal.draft_for_test().project_provider.empty());
+
+    // 2. Agent tab shows Execution, Council, Thinking, and Project instructions (no stray Default provider).
+    modal.select_category_for_test(SettingsModal::Category::AgentBehaviour);
+    const std::string agent_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(agent_snap.find("Default provider") == std::string::npos &&
+                    agent_snap.find("Default Provider") == std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Execution") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Max Steps") != std::string::npos ||
+                    agent_snap.find("Max steps") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Decisions") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Memory") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Council") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Chain of Thought") != std::string::npos ||
+                    agent_snap.find("Chain of thought") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Edit in $EDITOR") != std::string::npos);
+    // Navigate down to Project instructions and press Enter -> invokes editor launcher.
+    tuinator::KeyPress down;
+    down.key = tuinator::Key::Down;
+    for (int i = 0; i < 6; ++i) {
+        TAIJI_TUI_CHECK(modal.handle_event(down));
+    }
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    TAIJI_TUI_CHECK(modal.handle_event(enter));
+    TAIJI_TUI_CHECK(opened_instructions_path == "/home/demo/.config/taiji/notebooks/alpha/instructions.md");
+
+    // 3. Tools tab shows MCP Servers, Skills, Built-in tools with 4-state cycle & provenance (no stray Default provider).
+    modal.select_category_for_test(SettingsModal::Category::ToolsSkills);
+    const std::string tools_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(tools_snap.find("Default provider") == std::string::npos &&
+                    tools_snap.find("Default Provider") == std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("MCP Servers") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("work-mcp") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("Skills") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("git-workflow") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("Built-in tools") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("global=") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_snap.find("AGENTS.md=allow") != std::string::npos);
+
+    // Move to edit_file (2 MCP + 2 Skills + 1 read_file = 5 Downs) and cycle inherit -> allow -> ask -> deny -> inherit.
+    for (int i = 0; i < 5; ++i) {
+        TAIJI_TUI_CHECK(modal.handle_event(down));
+    }
+    TAIJI_TUI_CHECK(modal.handle_event(right));
+    TAIJI_TUI_CHECK(modal.draft_for_test().project_builtin_tool_policy.at("edit_file") == "allow");
+    const std::string proj_prov_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(proj_prov_snap.find("project=allow") != std::string::npos);
+
+    // Backspace resets back to inherit.
+    tuinator::KeyPress bs;
+    bs.key = tuinator::Key::Backspace;
+    TAIJI_TUI_CHECK(modal.handle_event(bs));
+    TAIJI_TUI_CHECK(modal.draft_for_test().project_builtin_tool_policy.count("edit_file") == 0);
+}

@@ -18,6 +18,7 @@ class SidebarCapabilitiesSection : public tuinator::Widget {
     bool collapsed() const { return collapsed_; }
     void set_collapsed(bool collapsed);
     int total_count() const;
+    int full_total_count() const;
     std::string heading() const;
 
     std::string_view widget_type_name() const override { return "SidebarCapabilitiesSection"; }

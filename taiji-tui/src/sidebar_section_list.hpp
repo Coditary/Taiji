@@ -49,6 +49,8 @@ class SidebarSectionList : public tuinator::Widget {
     void set_heading_override(std::string text);
     void set_active_count_override(int count);
     int active_count() const;
+    void set_total_count_override(int count);
+    int total_count() const;
     void set_default_collapsed(bool collapsed);
     void set_hide_when_empty(bool hide);
     bool hidden_when_empty() const { return hide_when_empty_; }
@@ -91,6 +93,7 @@ class SidebarSectionList : public tuinator::Widget {
     std::string header_badge_;
     std::string header_badge_kind_;
     int active_count_override_ = -1;
+    int total_count_override_ = -1;
     bool hide_item_glyph_ = false;
     bool hide_when_empty_ = false;
     bool selected_accent_bar_ = false;

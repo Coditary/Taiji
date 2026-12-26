@@ -1,0 +1,127 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ProjectOverrides stores explicit project-scoped overrides over global settings.
+// Nil pointers, empty strings, and nil slices/maps mean "inherit from global settings".
+type ProjectOverrides struct {
+	// Model overrides
+	Provider      string   `yaml:"provider,omitempty" json:"provider,omitempty"`
+	Model         string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Temperature   *float64 `yaml:"temperature,omitempty" json:"temperature,omitempty"`
+	MaxTokens     *int     `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty"`
+	ContextWindow *int     `yaml:"context_window,omitempty" json:"context_window,omitempty"`
+
+	// Agent & Behaviour overrides
+	MaxSteps         *int     `yaml:"max_steps,omitempty" json:"max_steps,omitempty"`
+	DecisionsEnabled *bool    `yaml:"decisions_enabled,omitempty" json:"decisions_enabled,omitempty"`
+	MemoryEnabled    *bool    `yaml:"memory_enabled,omitempty" json:"memory_enabled,omitempty"`
+	CouncilEnabled   *bool    `yaml:"council_enabled,omitempty" json:"council_enabled,omitempty"`
+	CouncilActors    []string `yaml:"council_actors,omitempty" json:"council_actors,omitempty"`
+	ChainOfThought   string   `yaml:"chain_of_thought,omitempty" json:"chain_of_thought,omitempty"`
+
+	// Tools & Skills overrides (only explicitly overridden entries are stored).
+	MCPPolicy         map[string]bool   `yaml:"mcp_policy,omitempty" json:"mcp_policy,omitempty"`
+	SkillsPolicy      map[string]string `yaml:"skills_policy,omitempty" json:"skills_policy,omitempty"`
+	BuiltinToolPolicy map[string]string `yaml:"builtin_tool_policy,omitempty" json:"builtin_tool_policy,omitempty"`
+}
+
+// Normalize trims strings, validates enum values, and strips empty maps so YAML stays minimal.
+func (p ProjectOverrides) Normalize() ProjectOverrides {
+	out := ProjectOverrides{
+		Provider:         strings.TrimSpace(p.Provider),
+		Model:            strings.TrimSpace(p.Model),
+		Temperature:      p.Temperature,
+		MaxTokens:        p.MaxTokens,
+		ContextWindow:    p.ContextWindow,
+		MaxSteps:         p.MaxSteps,
+		DecisionsEnabled: p.DecisionsEnabled,
+		MemoryEnabled:    p.MemoryEnabled,
+		CouncilEnabled:   p.CouncilEnabled,
+		ChainOfThought:   strings.TrimSpace(p.ChainOfThought),
+	}
+	if len(p.CouncilActors) > 0 {
+		for _, a := range p.CouncilActors {
+			if trimmed := strings.TrimSpace(a); trimmed != "" {
+				out.CouncilActors = append(out.CouncilActors, trimmed)
+			}
+		}
+	}
+	if len(p.MCPPolicy) > 0 {
+		for k, v := range p.MCPPolicy {
+			key := strings.TrimSpace(k)
+			if key == "" {
+				continue
+			}
+			if out.MCPPolicy == nil {
+				out.MCPPolicy = map[string]bool{}
+			}
+			out.MCPPolicy[key] = v
+		}
+	}
+	if len(p.SkillsPolicy) > 0 {
+		for k, v := range p.SkillsPolicy {
+			key := strings.TrimSpace(k)
+			val := strings.ToLower(strings.TrimSpace(v))
+			if key == "" || (val != "auto" && val != "pinned" && val != "off") {
+				continue
+			}
+			if out.SkillsPolicy == nil {
+				out.SkillsPolicy = map[string]string{}
+			}
+			out.SkillsPolicy[key] = val
+		}
+	}
+	if len(p.BuiltinToolPolicy) > 0 {
+		for k, v := range p.BuiltinToolPolicy {
+			key := strings.TrimSpace(k)
+			val := strings.ToLower(strings.TrimSpace(v))
+			if key == "" || (val != "allow" && val != "ask" && val != "deny") {
+				continue
+			}
+			if out.BuiltinToolPolicy == nil {
+				out.BuiltinToolPolicy = map[string]string{}
+			}
+			out.BuiltinToolPolicy[key] = val
+		}
+	}
+	return out
+}
+
+// ProjectInstructionsPath returns ~/.config/taiji/notebooks/<project>/instructions.md
+// (honoring XDG_CONFIG_HOME).
+func ProjectInstructionsPath(projectRoot string) string {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return ""
+	}
+	name := strings.TrimSpace(filepath.Base(cleanProjectRoot(projectRoot)))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "default"
+	}
+	return filepath.Join(dir, "notebooks", name, "instructions.md")
+}
+
+// LoadProjectInstructions reads the project's multi-line instructions.md when present.
+func LoadProjectInstructions(projectRoot string) (string, bool, error) {
+	path := ProjectInstructionsPath(projectRoot)
+	if path == "" {
+		return "", false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return "", false, nil
+	}
+	return text, true, nil
+}

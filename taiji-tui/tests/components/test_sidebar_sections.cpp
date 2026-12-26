@@ -986,3 +986,61 @@ TAIJI_TUI_TEST(sidebar_repos_quick_interactions_and_tool_pruning) {
     TAIJI_TUI_CHECK(tools->items().size() == 1); // memory_recall only
     TAIJI_TUI_CHECK(repos->active_count() == 0);
 }
+
+TAIJI_TUI_TEST(capabilities_shows_active_over_total_when_tools_pruned) {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("taiji-caps-ratio-" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "cfg");
+    std::filesystem::create_directories(dir / "data");
+    std::filesystem::create_directories(dir / "home");
+    std::filesystem::create_directories(dir / "proj");
+    char* prev_xdg = std::getenv("XDG_CONFIG_HOME") ? strdup(std::getenv("XDG_CONFIG_HOME")) : nullptr;
+    char* prev_data = std::getenv("XDG_DATA_HOME") ? strdup(std::getenv("XDG_DATA_HOME")) : nullptr;
+    char* prev_home = std::getenv("HOME") ? strdup(std::getenv("HOME")) : nullptr;
+    char* prev_root = std::getenv("TAIJI_ROOT") ? strdup(std::getenv("TAIJI_ROOT")) : nullptr;
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>((dir / "cfg").c_str()));
+    taiji_setenv(const_cast<char*>("XDG_DATA_HOME"), const_cast<char*>((dir / "data").c_str()));
+    taiji_setenv(const_cast<char*>("HOME"), const_cast<char*>((dir / "home").c_str()));
+    taiji_setenv(const_cast<char*>("TAIJI_ROOT"), const_cast<char*>((dir / "proj").c_str()));
+    struct RestoreEnv {
+        char* xdg;
+        char* data;
+        char* home;
+        char* root;
+        std::filesystem::path dir;
+        ~RestoreEnv() {
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), xdg && xdg[0] ? xdg : nullptr);
+            taiji_setenv(const_cast<char*>("XDG_DATA_HOME"), data && data[0] ? data : nullptr);
+            taiji_setenv(const_cast<char*>("HOME"), home && home[0] ? home : nullptr);
+            taiji_setenv(const_cast<char*>("TAIJI_ROOT"), root && root[0] ? root : nullptr);
+            std::free(xdg);
+            std::free(data);
+            std::free(home);
+            std::free(root);
+            std::error_code e;
+            std::filesystem::remove_all(dir, e);
+        }
+    } restore{prev_xdg, prev_data, prev_home, prev_root, dir};
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 48}));
+    ChatApp chat(app);
+    chat.set_root();
+    ui_set_locale("en");
+    chat.refresh_shell_strings_for_test();
+
+    chat.apply_repos_sidebar_from_settings_json_for_test(
+        R"({"repos":[{"name":"docs","path":"/tmp/docs","preset":"read_only","enabled":true,"exists":true}]})");
+    chat.apply_tools_sidebar_data_for_test({"read_file", "write_file", "edit_file", "shell", "memory_recall"});
+
+    auto* caps = dynamic_cast<SidebarCapabilitiesSection*>(
+        tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarCapabilities));
+    TAIJI_TUI_CHECK(caps != nullptr);
+    if (!caps) {
+        return;
+    }
+    caps->set_collapsed(false);
+    // Active: docs (1) + read_file (1) + memory_recall (1) = 3; Total: docs (1) + 5 tools = 6.
+    TAIJI_TUI_CHECK(caps->heading() == "CAPABILITIES (3/6)");
+}

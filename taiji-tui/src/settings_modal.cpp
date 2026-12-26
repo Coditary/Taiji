@@ -115,6 +115,86 @@ int json_extract_int(const std::string& json, const std::string& key, int fallba
     return static_cast<int>(json_extract_double(json, key, fallback));
 }
 
+bool json_has_key_non_null(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\":";
+    const std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) {
+        return false;
+    }
+    std::size_t i = pos + needle.size();
+    while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+        ++i;
+    }
+    if (i >= json.size()) {
+        return false;
+    }
+    return json.compare(i, 4, "null") != 0;
+}
+
+std::map<std::string, bool> json_extract_bool_map(const std::string& json, const std::string& key) {
+    std::map<std::string, bool> out;
+    const std::string needle = "\"" + key + "\":";
+    const std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) {
+        return out;
+    }
+    std::size_t i = pos + needle.size();
+    while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+        ++i;
+    }
+    if (i >= json.size() || json[i] != '{') {
+        return out;
+    }
+    ++i;
+    while (i < json.size()) {
+        while (i < json.size() && (std::isspace(static_cast<unsigned char>(json[i])) || json[i] == ',')) {
+            ++i;
+        }
+        if (i >= json.size() || json[i] == '}') {
+            break;
+        }
+        if (json[i] != '"') {
+            break;
+        }
+        ++i;
+        std::string k;
+        while (i < json.size()) {
+            if (json[i] == '"') {
+                ++i;
+                break;
+            }
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                k.push_back(json[i]);
+                k.push_back(json[i + 1]);
+                i += 2;
+                continue;
+            }
+            k.push_back(json[i]);
+            ++i;
+        }
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+            ++i;
+        }
+        if (i >= json.size() || json[i] != ':') {
+            break;
+        }
+        ++i;
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+            ++i;
+        }
+        if (json.compare(i, 4, "true") == 0) {
+            out[json_unescape(k)] = true;
+            i += 4;
+        } else if (json.compare(i, 5, "false") == 0) {
+            out[json_unescape(k)] = false;
+            i += 5;
+        } else {
+            break;
+        }
+    }
+    return out;
+}
+
 std::string json_extract_value(const std::string& json, const std::string& key) {
     const std::string needle = "\"" + key + "\":";
     const std::size_t pos = json.find(needle);
@@ -504,6 +584,36 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     if (out.project_chain_of_thought.empty()) {
         out.project_chain_of_thought = out.chain_of_thought;
     }
+    out.project_provider = json_extract_string(json, "project_provider");
+    out.project_model = json_extract_string(json, "project_model");
+    out.project_temperature = json_has_key_non_null(json, "project_temperature")
+                                  ? std::optional<double>(json_extract_double(json, "project_temperature", 0.7))
+                                  : std::nullopt;
+    out.project_max_tokens = json_has_key_non_null(json, "project_max_tokens")
+                                 ? std::optional<int>(json_extract_int(json, "project_max_tokens", 0))
+                                 : std::nullopt;
+    out.project_context_window = json_has_key_non_null(json, "project_context_window")
+                                     ? std::optional<int>(json_extract_int(json, "project_context_window", 32768))
+                                     : std::nullopt;
+    out.project_max_steps_override = json_has_key_non_null(json, "project_max_steps_override")
+                                         ? std::optional<int>(json_extract_int(json, "project_max_steps_override", 25))
+                                         : std::nullopt;
+    out.project_decisions_enabled = json_has_key_non_null(json, "project_decisions_enabled")
+                                        ? std::optional<bool>(json_extract_bool(json, "project_decisions_enabled"))
+                                        : std::nullopt;
+    out.project_memory_enabled = json_has_key_non_null(json, "project_memory_enabled")
+                                     ? std::optional<bool>(json_extract_bool(json, "project_memory_enabled"))
+                                     : std::nullopt;
+    out.project_council_enabled = json_has_key_non_null(json, "project_council_enabled")
+                                      ? std::optional<bool>(json_extract_bool(json, "project_council_enabled"))
+                                      : std::nullopt;
+    out.project_council_actors = json_extract_string_array(json, "project_council_actors");
+    out.project_council_actors_set = json_extract_bool(json, "project_council_actors_set");
+    out.project_chain_of_thought_override = json_extract_string(json, "project_chain_of_thought_override");
+    out.project_mcp_policy = json_extract_bool_map(json, "project_mcp_policy");
+    out.project_skills_policy = json_extract_string_map(json, "project_skills_policy");
+    out.project_builtin_tool_policy = json_extract_string_map(json, "project_builtin_tool_policy");
+    out.project_instructions_path = json_extract_string(json, "project_instructions_path");
     for (const std::string& obj : json_extract_object_strings(json, "templates")) {
         SettingsModal::TemplateOption opt;
         opt.id = json_extract_string(obj, "id");
@@ -890,6 +1000,88 @@ std::string SettingsModal::build_apply_json_for_draft(const Draft& draft_, bool 
     body += ",\"project_max_steps\":" + std::to_string(draft_.project_max_steps);
     body += ",\"project_chain_of_thought\":";
     json_escape_append(body, draft_.project_chain_of_thought);
+    if (!chat_only_ && draft_.scope == "project") {
+        body += ",\"project_overrides_set\":true";
+    }
+    body += ",\"project_provider\":";
+    json_escape_append(body, draft_.project_provider);
+    body += ",\"project_model\":";
+    json_escape_append(body, draft_.project_model);
+    if (draft_.project_temperature.has_value()) {
+        std::ostringstream num;
+        num << *draft_.project_temperature;
+        body += ",\"project_temperature\":" + num.str();
+    }
+    if (draft_.project_max_tokens.has_value()) {
+        body += ",\"project_max_tokens\":" + std::to_string(*draft_.project_max_tokens);
+    }
+    if (draft_.project_context_window.has_value()) {
+        body += ",\"project_context_window\":" + std::to_string(*draft_.project_context_window);
+    }
+    if (draft_.project_max_steps_override.has_value()) {
+        body += ",\"project_max_steps_override\":" + std::to_string(*draft_.project_max_steps_override);
+    }
+    if (draft_.project_decisions_enabled.has_value()) {
+        body += std::string(",\"project_decisions_enabled\":") + (*draft_.project_decisions_enabled ? "true" : "false");
+    }
+    if (draft_.project_memory_enabled.has_value()) {
+        body += std::string(",\"project_memory_enabled\":") + (*draft_.project_memory_enabled ? "true" : "false");
+    }
+    if (draft_.project_council_enabled.has_value()) {
+        body += std::string(",\"project_council_enabled\":") + (*draft_.project_council_enabled ? "true" : "false");
+    }
+    body += std::string(",\"project_council_actors_set\":") + (draft_.project_council_actors_set ? "true" : "false");
+    body += ",\"project_council_actors\":[";
+    for (std::size_t i = 0; i < draft_.project_council_actors.size(); ++i) {
+        if (i > 0) {
+            body += ",";
+        }
+        json_escape_append(body, draft_.project_council_actors[i]);
+    }
+    body += "]";
+    body += ",\"project_chain_of_thought_override\":";
+    json_escape_append(body, draft_.project_chain_of_thought_override);
+    body += ",\"project_mcp_policy\":{";
+    {
+        bool first = true;
+        for (const auto& [k, v] : draft_.project_mcp_policy) {
+            if (!first) {
+                body += ",";
+            }
+            first = false;
+            json_escape_append(body, k);
+            body += v ? ":true" : ":false";
+        }
+    }
+    body += "}";
+    body += ",\"project_skills_policy\":{";
+    {
+        bool first = true;
+        for (const auto& [k, v] : draft_.project_skills_policy) {
+            if (!first) {
+                body += ",";
+            }
+            first = false;
+            json_escape_append(body, k);
+            body += ":";
+            json_escape_append(body, v);
+        }
+    }
+    body += "}";
+    body += ",\"project_builtin_tool_policy\":{";
+    {
+        bool first = true;
+        for (const auto& [k, v] : draft_.project_builtin_tool_policy) {
+            if (!first) {
+                body += ",";
+            }
+            first = false;
+            json_escape_append(body, k);
+            body += ":";
+            json_escape_append(body, v);
+        }
+    }
+    body += "}";
     body += ",\"repos\":[";
     for (std::size_t i = 0; i < draft_.repos.size(); ++i) {
         if (i > 0) {

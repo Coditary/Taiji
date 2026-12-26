@@ -52,8 +52,8 @@ func TestApplySessionModelOverrideKeepsNonDefaultModel(t *testing.T) {
 	if payload2.Model != "gemma4_e2b" {
 		t.Fatalf("reload model=%q want gemma4_e2b", payload2.Model)
 	}
-	if payload2.ModelDefault != "gemma4_e2b" {
-		t.Fatalf("model_default=%q", payload2.ModelDefault)
+	if payload2.ModelDefault != "gemma4_26b-128k-nothink" {
+		t.Fatalf("model_default=%q want provider default untouched", payload2.ModelDefault)
 	}
 
 	path := filepath.Join(root, ".taiji", "sessions", "m1.json")
@@ -64,8 +64,8 @@ func TestApplySessionModelOverrideKeepsNonDefaultModel(t *testing.T) {
 	if s2.State.Settings.Model != "gemma4_e2b" {
 		t.Fatalf("persisted model=%q path=%s", s2.State.Settings.Model, path)
 	}
-	if cfg.Providers["gemma4"].Model != "ollama/gemma4_e2b.gguf" {
-		t.Fatalf("provider model=%q", cfg.Providers["gemma4"].Model)
+	if cfg.Providers["gemma4"].Model != "ollama/gemma4_26b-128k-nothink.gguf" {
+		t.Fatalf("chat override must not mutate provider default model=%q", cfg.Providers["gemma4"].Model)
 	}
 }
 
@@ -124,8 +124,8 @@ func TestSetActiveSessionModelPinsChoiceAndKeepsOtherSettings(t *testing.T) {
 	if len(s.State.Settings.SkillsAllow) != 1 || s.State.Settings.SkillsAllow[0] != "keep-me" {
 		t.Fatalf("skills=%v", s.State.Settings.SkillsAllow)
 	}
-	if !strings.Contains(cfg.Providers["local"].Model, "beta-model") {
-		t.Fatalf("provider model=%q", cfg.Providers["local"].Model)
+	if !strings.Contains(cfg.Providers["local"].Model, "alpha") {
+		t.Fatalf("session model change must not mutate provider default=%q", cfg.Providers["local"].Model)
 	}
 
 	s2, err := session.New(root, "m4", "local", "chat")
@@ -138,6 +138,9 @@ func TestSetActiveSessionModelPinsChoiceAndKeepsOtherSettings(t *testing.T) {
 	}
 	if s2.State.Settings.Model != "gamma" {
 		t.Fatalf("second model=%q", s2.State.Settings.Model)
+	}
+	if s.State.Settings.Model != "beta-model" {
+		t.Fatalf("first session model should remain beta-model, got %q", s.State.Settings.Model)
 	}
 }
 
@@ -215,21 +218,19 @@ func TestApplySettingsFollowTheNextFolder(t *testing.T) {
 	if sessB.State.Name != "Chat B" {
 		t.Fatalf("session name = %q", sessB.State.Name)
 	}
-	if sessB.State.Provider != "gemma4" {
-		t.Fatalf("provider = %q", sessB.State.Provider)
+	// Chat-scoped save in Folder A must NOT bleed into Folder B's session.
+	if sessB.State.Provider != "other" {
+		t.Fatalf("provider = %q, want session-specific 'other'", sessB.State.Provider)
 	}
-	if sessB.State.Settings.Presentation != "whatsapp" {
-		t.Fatalf("presentation = %q", sessB.State.Settings.Presentation)
+	if sessB.State.Settings.Presentation != "" {
+		t.Fatalf("presentation = %q, want empty", sessB.State.Settings.Presentation)
 	}
-	if sessB.State.Settings.MaxSteps == nil || *sessB.State.Settings.MaxSteps != 12 {
-		t.Fatalf("max_steps = %v", sessB.State.Settings.MaxSteps)
+	if sessB.State.Settings.MaxSteps != nil {
+		t.Fatalf("max_steps = %v, want nil", sessB.State.Settings.MaxSteps)
 	}
 	got := buildSettingsPayload(next, "chat")
-	if got.Presentation != "whatsapp" || got.Provider != "gemma4" || got.MaxSteps != 12 {
+	if got.Provider != "other" {
 		t.Fatalf("settings in other folder = %+v", got)
-	}
-	if got.ChainOfThought != "full" {
-		t.Fatalf("chain_of_thought = %q", got.ChainOfThought)
 	}
 }
 
@@ -323,11 +324,11 @@ func TestSetActiveSessionModelFollowsTheNextFolder(t *testing.T) {
 	}
 	next := &runtimeHandle{cfg: cfgB, workDir: rootB}
 	next.setSession(sessB)
-	if sessB.State.Settings.Model != "beta-model" {
-		t.Fatalf("next folder model=%q", sessB.State.Settings.Model)
+	if sessB.State.Settings.Model != "" {
+		t.Fatalf("session model change in folder A must not bleed into folder B: %q", sessB.State.Settings.Model)
 	}
-	if !strings.Contains(cfgB.Providers["local"].Model, "beta-model") {
-		t.Fatalf("next folder provider model=%q", cfgB.Providers["local"].Model)
+	if !strings.Contains(cfgB.Providers["local"].Model, "alpha") {
+		t.Fatalf("next folder provider model=%q want unchanged alpha", cfgB.Providers["local"].Model)
 	}
 }
 
@@ -358,8 +359,11 @@ func TestSetActiveSessionModelSecondChoiceReplacesTheFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.setSession(other)
-	if other.State.Settings.Model != "gamma-model" {
-		t.Fatalf("model=%q", other.State.Settings.Model)
+	if other.State.Settings.Model != "" {
+		t.Fatalf("other session must not inherit first session's model=%q", other.State.Settings.Model)
+	}
+	if sess.State.Settings.Model != "gamma-model" {
+		t.Fatalf("original session model=%q want gamma-model", sess.State.Settings.Model)
 	}
 }
 
@@ -392,8 +396,8 @@ func TestSetActiveSessionModelKeepsOtherGlobalChatFields(t *testing.T) {
 	if chat["presentation"] != "whatsapp" {
 		t.Fatalf("presentation=%v", chat["presentation"])
 	}
-	if chat["model"] != "beta-model" {
-		t.Fatalf("model=%v", chat["model"])
+	if chat["model"] != nil {
+		t.Fatalf("session model change must not overwrite GlobalChat model=%v", chat["model"])
 	}
 }
 

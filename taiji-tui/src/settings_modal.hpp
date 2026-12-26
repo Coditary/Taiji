@@ -135,6 +135,23 @@ class SettingsModal : public tuinator::Widget {
         std::string project_default_provider;
         int project_max_steps = 25;
         std::string project_chain_of_thought = "off";
+        // Explicit Project Settings overrides (empty / nullopt = inherit from Global Settings).
+        std::string project_provider;
+        std::string project_model;
+        std::optional<double> project_temperature;
+        std::optional<int> project_max_tokens;
+        std::optional<int> project_context_window;
+        std::optional<int> project_max_steps_override;
+        std::optional<bool> project_decisions_enabled;
+        std::optional<bool> project_memory_enabled;
+        std::optional<bool> project_council_enabled;
+        std::vector<std::string> project_council_actors;
+        bool project_council_actors_set = false;
+        std::string project_chain_of_thought_override;
+        std::map<std::string, bool> project_mcp_policy;
+        std::map<std::string, std::string> project_skills_policy;
+        std::map<std::string, std::string> project_builtin_tool_policy;
+        std::string project_instructions_path;
         bool model_catalog_known = false;
         bool model_catalog_temperature = false;
         int model_catalog_context = 0;
@@ -231,6 +248,9 @@ class SettingsModal : public tuinator::Widget {
     };
     void set_workspace_folders_provider(std::function<std::vector<FolderOption>()> provider) {
         workspace_folders_provider_ = std::move(provider);
+    }
+    void set_instructions_editor_launcher(std::function<bool(const std::string&)> launcher) {
+        instructions_editor_launcher_ = std::move(launcher);
     }
     /// Theme swaps do not change row sizes. Width, locale, and message chrome do.
     static bool preview_needs_chat_layout(const Draft& applied, const Draft& next);
@@ -427,6 +447,15 @@ class SettingsModal : public tuinator::Widget {
 
     void open_model_fuzzy();
     void open_provider_fuzzy(bool project_scope);
+    bool is_project_surface() const { return !chat_only_ && draft_.scope == "project"; }
+    std::string project_effective_provider() const;
+    bool row_is_project_overridden(const Row& row) const;
+    void reset_project_row_override(int row);
+    void open_project_instructions_editor();
+    std::string project_builtin_tool_effect(const std::string& tool) const;
+    void cycle_project_builtin_tool_effect(const std::string& tool, int direction);
+    void cycle_project_mcp_policy(const std::string& server, int direction);
+    void cycle_project_skill_policy(const std::string& skill, int direction);
     void open_enum_fuzzy(int row);
     void open_repo_add_fuzzy();
     void rebuild_repo_add_entries();
@@ -480,6 +509,7 @@ class SettingsModal : public tuinator::Widget {
     std::function<void(const Draft&)> on_preview_baseline_;
     std::function<std::optional<std::string>()> repo_dir_picker_;
     std::function<std::vector<FolderOption>()> workspace_folders_provider_;
+    std::function<bool(const std::string&)> instructions_editor_launcher_;
     int expanded_repo_ = -1;
     int confirm_remove_repo_ = -1;
     bool confirm_discard_ = false;
@@ -593,6 +623,7 @@ class SettingsModal : public tuinator::Widget {
     std::string fuzzy_target_enum_key_;
     bool fuzzy_show_filter_ = false;
     bool fuzzy_provider_project_ = false;
+    bool fuzzy_model_project_ = false;
     std::vector<FuzzyEntry> fuzzy_entries_;
     std::vector<int> fuzzy_filtered_;
     std::string fuzzy_query_;

@@ -35,6 +35,7 @@ type AgentStatePolicy struct {
 type Settings struct {
 	Provider          string   `json:"provider,omitempty" yaml:"provider,omitempty"`
 	Model             string   `json:"model,omitempty" yaml:"model,omitempty"`
+	ReasoningEffort   string   `json:"reasoning_effort,omitempty" yaml:"reasoning_effort,omitempty"`
 	ModelProfile      string   `json:"model_profile,omitempty" yaml:"model_profile,omitempty"`
 	Temperature       *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty"`
 	MaxTokens         *int     `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
@@ -100,9 +101,14 @@ type AgentRuntime struct {
 	BuiltinToolsAllow []string
 	BuiltinToolsDeny  []string
 	ChatToolNames     []string
-	DecisionsEnabled  bool
-	MemoryEnabled     bool
-	InteractionMode   string
+	DecisionsEnabled         bool
+	MemoryEnabled            bool
+	CouncilEnabled           *bool
+	CouncilActors            []string
+	ProjectMCPPolicy         map[string]bool
+	ProjectSkillsPolicy      map[string]string
+	ProjectBuiltinToolPolicy map[string]string
+	InteractionMode          string
 }
 
 // ResolveProviderID returns the provider id for this session.
@@ -117,6 +123,9 @@ func (s *Session) ResolveProviderID(cfg *taijicfg.Config) string {
 		return id
 	}
 	if cfg != nil {
+		if id := strings.TrimSpace(cfg.Project.Provider); id != "" {
+			return id
+		}
 		return strings.TrimSpace(cfg.DefaultProvider)
 	}
 	return ""
@@ -143,6 +152,55 @@ func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 		out.DecisionsEnabled = dec.EnabledOrDefault()
 		mem := cfg.ResolvedMemory()
 		out.MemoryEnabled = mem.EnabledOrDefault()
+
+		// Project-level explicit overrides sit between global defaults and chat overrides.
+		po := cfg.Project
+		if m := strings.TrimSpace(po.Model); m != "" {
+			out.Model = m
+		}
+		if po.Temperature != nil && *po.Temperature >= 0 {
+			out.Temperature = *po.Temperature
+		}
+		if po.MaxTokens != nil && *po.MaxTokens > 0 {
+			out.MaxTokens = *po.MaxTokens
+		}
+		if po.MaxSteps != nil && *po.MaxSteps > 0 {
+			out.MaxSteps = *po.MaxSteps
+		}
+		if mode := strings.TrimSpace(po.ChainOfThought); mode != "" {
+			out.ChainOfThought = taijicfg.ChainOfThoughtMode(mode).OrDefault()
+		}
+		if po.DecisionsEnabled != nil {
+			out.DecisionsEnabled = *po.DecisionsEnabled
+		}
+		if po.MemoryEnabled != nil {
+			out.MemoryEnabled = *po.MemoryEnabled
+		}
+		if po.CouncilEnabled != nil {
+			v := *po.CouncilEnabled
+			out.CouncilEnabled = &v
+		}
+		if len(po.CouncilActors) > 0 {
+			out.CouncilActors = append([]string(nil), po.CouncilActors...)
+		}
+		if len(po.MCPPolicy) > 0 {
+			out.ProjectMCPPolicy = make(map[string]bool, len(po.MCPPolicy))
+			for k, v := range po.MCPPolicy {
+				out.ProjectMCPPolicy[strings.ToLower(strings.TrimSpace(k))] = v
+			}
+		}
+		if len(po.SkillsPolicy) > 0 {
+			out.ProjectSkillsPolicy = make(map[string]string, len(po.SkillsPolicy))
+			for k, v := range po.SkillsPolicy {
+				out.ProjectSkillsPolicy[strings.ToLower(strings.TrimSpace(k))] = strings.ToLower(strings.TrimSpace(v))
+			}
+		}
+		if len(po.BuiltinToolPolicy) > 0 {
+			out.ProjectBuiltinToolPolicy = make(map[string]string, len(po.BuiltinToolPolicy))
+			for k, v := range po.BuiltinToolPolicy {
+				out.ProjectBuiltinToolPolicy[strings.ToLower(strings.TrimSpace(k))] = strings.ToLower(strings.TrimSpace(v))
+			}
+		}
 	}
 	if s == nil {
 		return out
@@ -158,7 +216,9 @@ func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 		out.ThoughtMaxChars = *st.ThoughtMaxChars
 	}
 	out.SystemPromptExtra = strings.TrimSpace(st.SystemPromptExtra)
-	out.Model = strings.TrimSpace(st.Model)
+	if m := strings.TrimSpace(st.Model); m != "" {
+		out.Model = m
+	}
 	if mp := strings.TrimSpace(st.ModelProfile); mp != "" {
 		out.ModelProfile = mp
 	}
@@ -262,15 +322,18 @@ func (rt AgentRuntime) SkillAllowed(name string) bool {
 			return false
 		}
 	}
-	if len(rt.SkillsAllow) == 0 {
-		return true
-	}
-	for _, allow := range rt.SkillsAllow {
-		if strings.EqualFold(strings.TrimSpace(allow), name) {
-			return true
+	if len(rt.SkillsAllow) > 0 {
+		for _, allow := range rt.SkillsAllow {
+			if strings.EqualFold(strings.TrimSpace(allow), name) {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	if pol, ok := rt.ProjectSkillsPolicy[strings.ToLower(name)]; ok {
+		return pol != "off"
+	}
+	return true
 }
 
 // BuiltinToolAllowed reports whether a built-in tool may be exposed or executed.
@@ -291,6 +354,9 @@ func (rt AgentRuntime) BuiltinToolAllowed(name string) bool {
 	}
 	if strings.EqualFold(name, "delegate_task") {
 		return true
+	}
+	if pol, ok := rt.ProjectBuiltinToolPolicy[strings.ToLower(name)]; ok && pol == "deny" {
+		return false
 	}
 	if len(rt.BuiltinToolsAllow) == 0 {
 		return true
@@ -350,13 +416,16 @@ func (rt AgentRuntime) MCPServerAllowed(name string) bool {
 	if name == "" {
 		return false
 	}
-	if len(rt.MCPServers) == 0 {
-		return true
-	}
-	for _, allow := range rt.MCPServers {
-		if strings.EqualFold(strings.TrimSpace(allow), name) {
-			return true
+	if len(rt.MCPServers) > 0 {
+		for _, allow := range rt.MCPServers {
+			if strings.EqualFold(strings.TrimSpace(allow), name) {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	if allowed, ok := rt.ProjectMCPPolicy[strings.ToLower(name)]; ok {
+		return allowed
+	}
+	return true
 }

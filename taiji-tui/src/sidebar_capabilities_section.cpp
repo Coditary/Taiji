@@ -83,12 +83,27 @@ int SidebarCapabilitiesSection::total_count() const {
     return total;
 }
 
+int SidebarCapabilitiesSection::full_total_count() const {
+    int total = 0;
+    for (const auto& child : children_) {
+        if (const auto* list = dynamic_cast<const SidebarSectionList*>(child.get())) {
+            total += list->total_count();
+        } else if (const auto* mcp = dynamic_cast<const McpServerList*>(child.get())) {
+            total += mcp->count();
+        }
+    }
+    return total;
+}
+
 std::string SidebarCapabilitiesSection::heading() const {
-    const int count = total_count();
-    if (count <= 0 || count_pattern_.empty()) {
+    const int active = total_count();
+    const int total = full_total_count();
+    if (total <= 0 || count_pattern_.empty()) {
         return title_;
     }
-    return ui_format(count_pattern_, "count", std::to_string(count));
+    const std::string count_str =
+        (active < total) ? (std::to_string(active) + "/" + std::to_string(total)) : std::to_string(active);
+    return ui_format(count_pattern_, "count", count_str);
 }
 
 tuinator::Size SidebarCapabilitiesSection::preferred_size() const {
@@ -146,8 +161,12 @@ void SidebarCapabilitiesSection::paint(tuinator::PaintContext& ctx) const {
     ctx.canvas.draw_text({pad, 0}, chevron, muted);
     const int title_x = pad + tuinator::text_display_width(chevron) + 1;
     const std::string shown = collapsed_ ? title_ : heading();
-    const int count = total_count();
-    const std::string count_str = count > 0 ? std::to_string(count) : std::string{};
+    const int active = total_count();
+    const int total = full_total_count();
+    const std::string count_str =
+        total <= 0 ? std::string{}
+                   : ((active < total) ? (std::to_string(active) + "/" + std::to_string(total))
+                                       : std::to_string(active));
     const int right_reserve = (collapsed_ && !count_str.empty()) ? (tuinator::text_display_width(count_str) + 1) : 0;
     const int title_max = std::max(0, bounds_.width - title_x - pad - right_reserve);
     const std::size_t bytes = tuinator::text_byte_length_for_width(shown, title_max);

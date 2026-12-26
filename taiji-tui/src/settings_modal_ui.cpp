@@ -210,6 +210,10 @@ bool repo_tool_globally_denied(const SettingsModal::Draft& draft, const std::str
         draft.builtin_tools_deny.end()) {
         return true;
     }
+    const auto proj_it = draft.project_builtin_tool_policy.find(tool);
+    if (proj_it != draft.project_builtin_tool_policy.end()) {
+        return proj_it->second == "deny";
+    }
     return tool_star_effect(draft, tool) == "deny";
 }
 
@@ -573,8 +577,27 @@ void SettingsModal::reload_from_backend() {
     if (handle_ == 0) {
         return;
     }
-    char scope_buf[] = "chat";
-    char* raw = taiji_settings_get(handle_, scope_buf);
+    std::string req_scope = "chat";
+    if (!chat_only_) {
+        switch (surface_) {
+            case Surface::Personal:
+                req_scope = "user";
+                break;
+            case Surface::Project:
+                req_scope = "project";
+                break;
+            case Surface::Admin:
+                req_scope = "system";
+                break;
+            case Surface::Chat:
+            default:
+                req_scope = "chat";
+                break;
+        }
+    }
+    std::vector<char> scope_buf(req_scope.begin(), req_scope.end());
+    scope_buf.push_back('\0');
+    char* raw = taiji_settings_get(handle_, scope_buf.data());
     if (raw == nullptr) {
         return;
     }
@@ -841,7 +864,8 @@ void SettingsModal::localize_settings_row(Row& row) {
     if (!row.enum_key.empty() && row.enum_key != "web_pending_user" && row.enum_key != "web_account_user" &&
         row.enum_key != "web_pending_tree" && row.enum_key != "web_accounts_tree" &&
         row.enum_key != "web_pending_empty" && row.enum_key != "web_accounts_empty" &&
-        row.repo_index < 0 && row.enum_key != "repo_add" && row.enum_key != "repo_empty") {
+        row.repo_index < 0 && row.enum_key != "repo_add" && row.enum_key != "repo_empty" &&
+        row.enum_key.rfind("project_", 0) != 0) {
         row.label = ui_settings_row_label(row.enum_key, row.label);
     }
 }
@@ -854,8 +878,15 @@ void SettingsModal::refresh_translated_content() {
 
 void SettingsModal::rebuild_rows() {
     std::string keep_enum_key;
+    std::string keep_builtin_tool;
+    int keep_mcp_index = -1;
+    int keep_skill_index = -1;
     if (selected_row_ >= 0 && selected_row_ < static_cast<int>(rows_.size())) {
-        keep_enum_key = rows_[static_cast<std::size_t>(selected_row_)].enum_key;
+        const Row& prev = rows_[static_cast<std::size_t>(selected_row_)];
+        keep_enum_key = prev.enum_key;
+        keep_builtin_tool = prev.builtin_tool_name;
+        keep_mcp_index = prev.mcp_index;
+        keep_skill_index = prev.skill_index;
     }
     sync_context_from_catalog();
     rows_ = rows_for_category();
@@ -892,7 +923,9 @@ void SettingsModal::rebuild_rows() {
     }
     if (!keep_enum_key.empty()) {
         for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
-            if (rows_[static_cast<std::size_t>(i)].enum_key == keep_enum_key) {
+            const Row& r = rows_[static_cast<std::size_t>(i)];
+            if (r.enum_key == keep_enum_key && r.builtin_tool_name == keep_builtin_tool &&
+                r.mcp_index == keep_mcp_index && r.skill_index == keep_skill_index) {
                 selected_row_ = i;
                 break;
             }
@@ -1031,13 +1064,199 @@ void SettingsModal::move_selected_row(int delta) {
 std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
     std::vector<Row> rows;
 
-    if (!chat_only_ && draft_.scope == "project" && category_ != Category::Repositories) {
-        Row provider;
-        provider.label = "Default Provider";
-        provider.kind = Row::Kind::ProviderCycle;
-        provider.enum_key = "project_provider";
-        rows.push_back(provider);
-        return rows;
+    if (is_project_surface()) {
+        switch (category_) {
+            case Category::Model: {
+                Row provider;
+                provider.label = "Provider";
+                provider.kind = Row::Kind::ProviderCycle;
+                provider.enum_key = "project_provider";
+                rows.push_back(provider);
+
+                Row model;
+                model.label = "Model";
+                model.kind = Row::Kind::Text;
+                model.enum_key = "project_model";
+                rows.push_back(model);
+
+                Row temp;
+                temp.label = "Temperature";
+                temp.kind = Row::Kind::FloatValue;
+                temp.enum_key = "project_temperature";
+                rows.push_back(temp);
+
+                Row tokens;
+                tokens.label = "Max Tokens";
+                tokens.kind = Row::Kind::IntValue;
+                tokens.enum_key = "project_max_tokens";
+                tokens.int_min = 0;
+                tokens.int_max = 200000;
+                rows.push_back(tokens);
+
+                Row ctx;
+                ctx.label = "Context Limit";
+                ctx.kind = Row::Kind::IntValue;
+                ctx.enum_key = "project_context_window";
+                ctx.int_min = 1024;
+                ctx.int_max = 2'000'000;
+                rows.push_back(ctx);
+                return rows;
+            }
+            case Category::AgentBehaviour: {
+                Row sec1;
+                sec1.kind = Row::Kind::Section;
+                sec1.label = settings_section_label("execution", "Execution");
+                rows.push_back(sec1);
+
+                Row steps;
+                steps.label = "Max Steps";
+                steps.kind = Row::Kind::IntValue;
+                steps.enum_key = "project_max_steps";
+                steps.int_min = 1;
+                steps.int_max = 200;
+                rows.push_back(steps);
+
+                Row dec;
+                dec.label = "Decisions";
+                dec.kind = Row::Kind::EnumCycle;
+                dec.enum_key = "project_decisions_enabled";
+                dec.enum_values = {"", "on", "off"};
+                rows.push_back(dec);
+
+                Row mem;
+                mem.label = "Memory";
+                mem.kind = Row::Kind::EnumCycle;
+                mem.enum_key = "project_memory_enabled";
+                mem.enum_values = {"", "on", "off"};
+                rows.push_back(mem);
+
+                Row gap_c;
+                gap_c.kind = Row::Kind::Gap;
+                rows.push_back(gap_c);
+
+                Row sec_c;
+                sec_c.kind = Row::Kind::Section;
+                sec_c.label = settings_section_label("council", "Council");
+                rows.push_back(sec_c);
+
+                Row council_on;
+                council_on.label = "Council enabled";
+                council_on.kind = Row::Kind::EnumCycle;
+                council_on.enum_key = "project_council_enabled";
+                council_on.enum_values = {"", "on", "off"};
+                rows.push_back(council_on);
+
+                Row council_actors;
+                council_actors.label = "Council actors";
+                council_actors.kind = Row::Kind::Text;
+                council_actors.enum_key = "project_council_actors";
+                rows.push_back(council_actors);
+
+                Row gap_t;
+                gap_t.kind = Row::Kind::Gap;
+                rows.push_back(gap_t);
+
+                Row sec_t;
+                sec_t.kind = Row::Kind::Section;
+                sec_t.label = settings_section_label("thinking", "Thinking");
+                rows.push_back(sec_t);
+
+                Row cot;
+                cot.label = "Chain of Thought";
+                cot.kind = Row::Kind::EnumCycle;
+                cot.enum_key = "project_chain_of_thought";
+                cot.enum_values = {"", "off", "prompt", "full"};
+                rows.push_back(cot);
+
+                Row gap_p;
+                gap_p.kind = Row::Kind::Gap;
+                rows.push_back(gap_p);
+
+                Row sec_p;
+                sec_p.kind = Row::Kind::Section;
+                sec_p.label = settings_section_label("prompt", "Prompt");
+                rows.push_back(sec_p);
+
+                Row instr;
+                instr.label = "Project instructions";
+                instr.kind = Row::Kind::Action;
+                instr.enum_key = "project_instructions_edit";
+                rows.push_back(instr);
+                return rows;
+            }
+            case Category::ToolsSkills: {
+                Row sec_mcp;
+                sec_mcp.kind = Row::Kind::Section;
+                sec_mcp.label = settings_section_label("mcp_servers", "MCP Servers");
+                rows.push_back(sec_mcp);
+                for (std::size_t i = 0; i < draft_.mcp_available.size(); ++i) {
+                    Row row;
+                    row.label = draft_.mcp_available[i];
+                    row.kind = Row::Kind::MCPToggle;
+                    row.enum_key = "project_mcp";
+                    row.mcp_index = static_cast<int>(i);
+                    rows.push_back(row);
+                }
+                if (draft_.mcp_available.empty()) {
+                    Row hint;
+                    hint.label = settings_empty_label("mcp_none", "(none connected)");
+                    hint.kind = Row::Kind::Text;
+                    hint.enum_key = "none";
+                    rows.push_back(hint);
+                }
+
+                Row gap_sk;
+                gap_sk.kind = Row::Kind::Gap;
+                rows.push_back(gap_sk);
+
+                Row sec_sk;
+                sec_sk.kind = Row::Kind::Section;
+                sec_sk.label = settings_section_label("skills", "Skills");
+                rows.push_back(sec_sk);
+                for (std::size_t i = 0; i < draft_.skills_available.size(); ++i) {
+                    Row row;
+                    row.label = draft_.skills_available[i];
+                    row.kind = Row::Kind::SkillAllowToggle;
+                    row.enum_key = "project_skill";
+                    row.skill_index = static_cast<int>(i);
+                    rows.push_back(row);
+                }
+                if (draft_.skills_available.empty()) {
+                    Row hint;
+                    hint.label = settings_empty_label("skills_none", "(none loaded)");
+                    hint.kind = Row::Kind::Text;
+                    hint.enum_key = "none";
+                    rows.push_back(hint);
+                }
+
+                Row gap_bt;
+                gap_bt.kind = Row::Kind::Gap;
+                rows.push_back(gap_bt);
+
+                Row sec_bt;
+                sec_bt.kind = Row::Kind::Section;
+                sec_bt.label = settings_section_label("builtin_tools", "Built-in tools");
+                rows.push_back(sec_bt);
+                for (const std::string& tool : draft_.builtin_tools_available) {
+                    Row tool_row;
+                    tool_row.label = tool;
+                    tool_row.kind = Row::Kind::BuiltinToolToggle;
+                    tool_row.enum_key = "project_builtin_tool";
+                    tool_row.builtin_tool_name = tool;
+                    rows.push_back(tool_row);
+                }
+                if (draft_.builtin_tools_available.empty()) {
+                    Row hint;
+                    hint.label = settings_empty_label("builtin_tools_none", "(none)");
+                    hint.kind = Row::Kind::Text;
+                    hint.enum_key = "none";
+                    rows.push_back(hint);
+                }
+                return rows;
+            }
+            default:
+                break;
+        }
     }
 
     switch (category_) {
@@ -2250,6 +2469,41 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "session_name") {
                 return draft_.session_name.empty() ? settings_value_label("empty", "(empty)") : draft_.session_name;
             }
+            if (row.enum_key == "project_model") {
+                const std::string global_model = draft_.model.empty() ? draft_.model_default : draft_.model;
+                const std::string global_disp = global_model.empty() ? settings_value_label("empty", "(empty)")
+                                                                     : model_value_with_thinking(global_model);
+                if (draft_.project_model.empty()) {
+                    return "inherit (" + global_disp + ")";
+                }
+                return model_value_with_thinking(draft_.project_model) + " (override)";
+            }
+            if (row.enum_key == "project_council_actors") {
+                if (!draft_.project_council_actors_set) {
+                    if (draft_.council_actors.empty()) {
+                        return "inherit (none)";
+                    }
+                    std::string joined;
+                    for (std::size_t i = 0; i < draft_.council_actors.size(); ++i) {
+                        if (i > 0) {
+                            joined += ", ";
+                        }
+                        joined += draft_.council_actors[i];
+                    }
+                    return "inherit (" + joined + ")";
+                }
+                if (draft_.project_council_actors.empty()) {
+                    return "(none) (override)";
+                }
+                std::string joined;
+                for (std::size_t i = 0; i < draft_.project_council_actors.size(); ++i) {
+                    if (i > 0) {
+                        joined += ", ";
+                    }
+                    joined += draft_.project_council_actors[i];
+                }
+                return joined + " (override)";
+            }
             if (row.enum_key == "model") {
                 const std::string model = draft_.model.empty() ? draft_.model_default : draft_.model;
                 return model.empty() ? settings_value_label("empty", "(empty)") : model_value_with_thinking(model);
@@ -2326,10 +2580,24 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             return "";
         case Row::Kind::ProviderCycle: {
-            std::string id = provider_display_id();
             if (row.enum_key == "project_provider") {
-                id = draft_.project_default_provider.empty() ? id : draft_.project_default_provider;
+                const std::string base_id = draft_.project_default_provider.empty() ? provider_display_id()
+                                                                                    : draft_.project_default_provider;
+                auto label_for = [&](const std::string& id) -> std::string {
+                    for (std::size_t i = 0; i < draft_.provider_options.size(); ++i) {
+                        if (draft_.provider_options[i] == id && i < draft_.provider_labels.size() &&
+                            !draft_.provider_labels[i].empty()) {
+                            return draft_.provider_labels[i];
+                        }
+                    }
+                    return id;
+                };
+                if (draft_.project_provider.empty()) {
+                    return "inherit (" + label_for(base_id) + ")";
+                }
+                return label_for(draft_.project_provider) + " (override)";
             }
+            std::string id = provider_display_id();
             for (std::size_t i = 0; i < draft_.provider_options.size(); ++i) {
                 if (draft_.provider_options[i] == id && i < draft_.provider_labels.size() &&
                     !draft_.provider_labels[i].empty()) {
@@ -2371,6 +2639,27 @@ std::string SettingsModal::row_value_text(const Row& row) const {
         case Row::Kind::IntValue:
             if (editing_text_ && text_edit_target_ == row.enum_key) {
                 return text_edit_buffer_ + "█";
+            }
+            if (row.enum_key == "project_max_tokens") {
+                if (!draft_.project_max_tokens.has_value()) {
+                    const int base = draft_.max_tokens_set ? draft_.max_tokens : draft_.max_tokens_default;
+                    return "inherit (" + std::to_string(base) + ")";
+                }
+                return std::to_string(*draft_.project_max_tokens) + " (override)";
+            }
+            if (row.enum_key == "project_context_window") {
+                if (!draft_.project_context_window.has_value()) {
+                    const int base = draft_.context_window_set ? draft_.context_window : draft_.context_window_default;
+                    return "inherit (" + format_context_window(base) + ")";
+                }
+                return format_context_window(*draft_.project_context_window) + " (override)";
+            }
+            if (row.enum_key == "project_max_steps") {
+                if (!draft_.project_max_steps_override.has_value()) {
+                    const int base = draft_.project_max_steps > 0 ? draft_.project_max_steps : draft_.max_steps;
+                    return "inherit (" + std::to_string(base) + ")";
+                }
+                return std::to_string(*draft_.project_max_steps_override) + " (override)";
             }
             if (row.enum_key == "context_window") {
                 if (!draft_.context_window_set) {
@@ -2417,6 +2706,13 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (editing_text_ && text_edit_target_ == row.enum_key) {
                 return text_edit_buffer_ + "█";
             }
+            if (row.enum_key == "project_temperature") {
+                if (!draft_.project_temperature.has_value()) {
+                    const double base = draft_.temperature_set ? draft_.temperature : draft_.temperature_default;
+                    return "inherit (" + format_float(base) + ")";
+                }
+                return format_float(*draft_.project_temperature) + " (override)";
+            }
             if (row.enum_key == "stt_silence_level") {
                 if (draft_.stt_silence_level <= 0.f) {
                     return settings_value_label("silence_off", "0 (off)");
@@ -2432,6 +2728,32 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             return format_float(draft_.temperature);
         case Row::Kind::EnumCycle:
+            if (row.enum_key == "project_decisions_enabled") {
+                if (!draft_.project_decisions_enabled.has_value()) {
+                    return std::string("inherit (") + settings_bool_label(draft_.decisions_enabled) + ")";
+                }
+                return settings_bool_label(*draft_.project_decisions_enabled) + " (override)";
+            }
+            if (row.enum_key == "project_memory_enabled") {
+                if (!draft_.project_memory_enabled.has_value()) {
+                    return std::string("inherit (") + settings_bool_label(draft_.memory_enabled) + ")";
+                }
+                return settings_bool_label(*draft_.project_memory_enabled) + " (override)";
+            }
+            if (row.enum_key == "project_council_enabled") {
+                if (!draft_.project_council_enabled.has_value()) {
+                    return std::string("inherit (") + settings_bool_label(draft_.council_enabled) + ")";
+                }
+                return settings_bool_label(*draft_.project_council_enabled) + " (override)";
+            }
+            if (row.enum_key == "project_chain_of_thought") {
+                if (draft_.project_chain_of_thought_override.empty()) {
+                    const std::string base = draft_.project_chain_of_thought.empty() ? draft_.chain_of_thought
+                                                                                     : draft_.project_chain_of_thought;
+                    return "inherit (" + settings_cot_label(base) + ")";
+                }
+                return settings_cot_label(draft_.project_chain_of_thought_override) + " (override)";
+            }
             if (row.enum_key == "repo_preset" && row.repo_index >= 0 &&
                 row.repo_index < static_cast<int>(draft_.repos.size())) {
                 return repo_preset_display_label(draft_,
@@ -2728,6 +3050,9 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "repo_add") {
                 return "+ Add";
             }
+            if (row.enum_key == "project_instructions_edit") {
+                return "Edit in $EDITOR";
+            }
             if (row.enum_key == "web_create_user") {
                 return "+ Add";
             }
@@ -2966,6 +3291,24 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
     if (row.enum_key == "repo_add") {
         return "Enter/Space or 'a' adds a repo (opens folder picker).";
     }
+    if (row.enum_key == "project_instructions_edit") {
+        if (!draft_.project_instructions_path.empty()) {
+            return "Opens " + abbreviate_home_path(draft_.project_instructions_path) + " in $EDITOR.";
+        }
+        return "Opens project instructions.md in $EDITOR.";
+    }
+    if (row.enum_key.rfind("project_", 0) == 0) {
+        if (row.enum_key == "project_builtin_tool") {
+            return "Left/Right/Space cycles inherit → allow → ask → deny. Backspace/r resets to inherit.";
+        }
+        if (row.enum_key == "project_mcp" || row.enum_key == "project_skill") {
+            return "Left/Right/Space cycles override. Backspace/r resets to inherit.";
+        }
+        if (row_is_project_overridden(row)) {
+            return "Overridden for this project. Press Backspace or r to reset to inherit.";
+        }
+        return "Inheriting global setting. Change value to override for this project.";
+    }
     if (row.enum_key == "web_show_qr") {
         return web_admin_.running ? "Display the LAN login QR code."
                                   : "Start the local LAN server and display a login QR code.";
@@ -3045,6 +3388,18 @@ void SettingsModal::begin_value_edit(int row, const std::string& initial_buffer,
         text_edit_buffer_ = initial_buffer;
     } else if (r.enum_key == "max_steps") {
         text_edit_buffer_ = std::to_string(draft_.max_steps);
+    } else if (r.enum_key == "project_max_steps") {
+        text_edit_buffer_ = std::to_string(draft_.project_max_steps_override.value_or(
+            draft_.project_max_steps > 0 ? draft_.project_max_steps : draft_.max_steps));
+    } else if (r.enum_key == "project_max_tokens") {
+        text_edit_buffer_ = std::to_string(draft_.project_max_tokens.value_or(
+            draft_.max_tokens_set ? draft_.max_tokens : draft_.max_tokens_default));
+    } else if (r.enum_key == "project_context_window") {
+        text_edit_buffer_ = std::to_string(draft_.project_context_window.value_or(
+            draft_.context_window_set ? draft_.context_window : draft_.context_window_default));
+    } else if (r.enum_key == "project_temperature") {
+        text_edit_buffer_ = format_float(draft_.project_temperature.value_or(
+            draft_.temperature_set ? draft_.temperature : draft_.temperature_default));
     } else if (r.enum_key == "max_tokens") {
         text_edit_buffer_ = draft_.max_tokens_set ? std::to_string(draft_.max_tokens)
                                                  : std::to_string(draft_.max_tokens_default);
@@ -3138,6 +3493,62 @@ void SettingsModal::commit_text_edit() {
     }
     if (target == "session_name") {
         draft_.session_name = buf;
+        note_dirty();
+        return;
+    }
+    if (target == "project_council_actors") {
+        draft_.project_council_actors.clear();
+        std::size_t i = 0;
+        while (i < buf.size()) {
+            while (i < buf.size() && (buf[i] == ' ' || buf[i] == ',')) {
+                ++i;
+            }
+            if (i >= buf.size()) {
+                break;
+            }
+            const std::size_t end = buf.find(',', i);
+            std::string part = buf.substr(i, end == std::string::npos ? std::string::npos : end - i);
+            i = end == std::string::npos ? buf.size() : end + 1;
+            while (!part.empty() && part.back() == ' ') {
+                part.pop_back();
+            }
+            if (!part.empty()) {
+                draft_.project_council_actors.push_back(part);
+            }
+        }
+        draft_.project_council_actors_set = true;
+        note_dirty();
+        return;
+    }
+    if (target == "project_max_steps") {
+        try {
+            draft_.project_max_steps_override = std::clamp(std::stoi(buf), 1, 200);
+        } catch (...) {
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "project_max_tokens") {
+        try {
+            draft_.project_max_tokens = std::clamp(std::stoi(buf), 0, 200000);
+        } catch (...) {
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "project_context_window") {
+        try {
+            draft_.project_context_window = std::clamp(std::stoi(buf), 1024, 2'000'000);
+        } catch (...) {
+        }
+        note_dirty();
+        return;
+    }
+    if (target == "project_temperature") {
+        try {
+            draft_.project_temperature = std::clamp(std::stod(buf), 0.0, 2.0);
+        } catch (...) {
+        }
         note_dirty();
         return;
     }
@@ -3518,7 +3929,7 @@ void SettingsModal::activate_row(int row, int direction) {
                 text_edit_buffer_ = rule.action + " | " + rule.resource;
                 break;
             }
-            if (r.enum_key == "model") {
+            if (r.enum_key == "model" || r.enum_key == "project_model") {
                 open_model_fuzzy();
                 break;
             }
@@ -3538,6 +3949,17 @@ void SettingsModal::activate_row(int row, int direction) {
             text_edit_target_ = r.enum_key;
             if (text_edit_target_ == "session_name") {
                 text_edit_buffer_ = draft_.session_name;
+            } else if (text_edit_target_ == "project_council_actors") {
+                std::string joined;
+                const auto& src = draft_.project_council_actors_set ? draft_.project_council_actors
+                                                                    : draft_.council_actors;
+                for (std::size_t i = 0; i < src.size(); ++i) {
+                    if (i > 0) {
+                        joined += ", ";
+                    }
+                    joined += src[i];
+                }
+                text_edit_buffer_ = joined;
             } else if (text_edit_target_ == "system_prompt_extra") {
                 text_edit_buffer_ = draft_.system_prompt_extra;
             } else if (text_edit_target_ == "stt_model") {
@@ -3576,6 +3998,19 @@ void SettingsModal::activate_row(int row, int direction) {
         case Row::Kind::IntValue:
             if (r.enum_key == "max_steps") {
                 draft_.max_steps = std::clamp(draft_.max_steps + dir, r.int_min, r.int_max);
+            } else if (r.enum_key == "project_max_steps") {
+                const int base = draft_.project_max_steps_override.value_or(
+                    draft_.project_max_steps > 0 ? draft_.project_max_steps : draft_.max_steps);
+                draft_.project_max_steps_override = std::clamp(base + dir, r.int_min, r.int_max);
+            } else if (r.enum_key == "project_max_tokens") {
+                const int base = draft_.project_max_tokens.value_or(
+                    draft_.max_tokens_set ? draft_.max_tokens : draft_.max_tokens_default);
+                draft_.project_max_tokens = std::clamp(base + dir * 256, 0, r.int_max);
+            } else if (r.enum_key == "project_context_window") {
+                const int base = draft_.project_context_window.value_or(
+                    draft_.context_window_set ? draft_.context_window : draft_.context_window_default);
+                const int step = base >= 100000 ? 50000 : (base >= 10000 ? 4096 : 1024);
+                draft_.project_context_window = std::clamp(base + dir * step, r.int_min, r.int_max);
             } else if (r.enum_key == "max_tokens") {
                 draft_.max_tokens_set = true;
                 draft_.max_tokens = std::clamp(draft_.max_tokens + dir * 256, 0, r.int_max);
@@ -3596,7 +4031,11 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             break;
         case Row::Kind::FloatValue:
-            if (r.enum_key == "stt_silence_level") {
+            if (r.enum_key == "project_temperature") {
+                const double base = draft_.project_temperature.value_or(
+                    draft_.temperature_set ? draft_.temperature : draft_.temperature_default);
+                draft_.project_temperature = std::clamp(base + dir * 0.1, 0.0, 2.0);
+            } else if (r.enum_key == "stt_silence_level") {
                 draft_.stt_silence_level =
                     std::clamp(draft_.stt_silence_level + dir * 0.05f, 0.f, 1.f);
             } else if (r.enum_key == "tts_speed") {
@@ -3608,6 +4047,37 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             break;
         case Row::Kind::EnumCycle: {
+            if (r.enum_key == "project_decisions_enabled" || r.enum_key == "project_memory_enabled" ||
+                r.enum_key == "project_council_enabled") {
+                std::optional<bool>* target = &draft_.project_decisions_enabled;
+                if (r.enum_key == "project_memory_enabled") {
+                    target = &draft_.project_memory_enabled;
+                } else if (r.enum_key == "project_council_enabled") {
+                    target = &draft_.project_council_enabled;
+                }
+                const int cur = !target->has_value() ? 0 : (**target ? 1 : 2);
+                const int next = (cur + dir + 3) % 3;
+                if (next == 0) {
+                    target->reset();
+                } else {
+                    *target = (next == 1);
+                }
+                note_dirty();
+                return;
+            }
+            if (r.enum_key == "project_chain_of_thought") {
+                static const char* kCotOrder[] = {"", "off", "prompt", "full"};
+                int cur = 0;
+                for (int i = 0; i < 4; ++i) {
+                    if (draft_.project_chain_of_thought_override == kCotOrder[i]) {
+                        cur = i;
+                        break;
+                    }
+                }
+                draft_.project_chain_of_thought_override = kCotOrder[(cur + dir + 4) % 4];
+                note_dirty();
+                return;
+            }
             if (r.enum_key == "repo_preset" && r.repo_index >= 0 &&
                 r.repo_index < static_cast<int>(draft_.repos.size())) {
                 auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
@@ -3976,6 +4446,10 @@ void SettingsModal::activate_row(int row, int direction) {
         }
         case Row::Kind::MCPToggle: {
             const std::string& name = draft_.mcp_available[r.mcp_index];
+            if (r.enum_key == "project_mcp") {
+                cycle_project_mcp_policy(name, dir);
+                break;
+            }
             auto it = std::find(draft_.mcp_enabled.begin(), draft_.mcp_enabled.end(), name);
             if (it == draft_.mcp_enabled.end()) {
                 draft_.mcp_enabled.push_back(name);
@@ -3989,12 +4463,20 @@ void SettingsModal::activate_row(int row, int direction) {
             toggle_mcp_tool_denied(r.mcp_tool_server, r.mcp_tool_name);
             break;
         case Row::Kind::BuiltinToolToggle: {
+            if (r.enum_key == "project_builtin_tool") {
+                cycle_project_builtin_tool_effect(r.builtin_tool_name, dir);
+                break;
+            }
             const std::string effect = tool_star_effect(draft_, r.builtin_tool_name);
             set_tool_star_effect(draft_, r.builtin_tool_name, next_permission_effect(effect, dir));
             break;
         }
         case Row::Kind::SkillAllowToggle: {
             const std::string& name = draft_.skills_available[r.skill_index];
+            if (r.enum_key == "project_skill") {
+                cycle_project_skill_policy(name, dir);
+                break;
+            }
             cycle_skill_state(name);
             break;
         }
@@ -4038,6 +4520,10 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             if (r.enum_key == "repo_add") {
                 open_repo_add_fuzzy();
+                return;
+            }
+            if (r.enum_key == "project_instructions_edit") {
+                open_project_instructions_editor();
                 return;
             }
             if (r.enum_key == "web_show_qr") {
@@ -4249,7 +4735,7 @@ SettingsModal::PanelRect SettingsModal::panel_rect() const {
     }
     const int max_w = std::max(48, bounds_.width - 4);
     const int max_h = std::max(18, bounds_.height - 4);
-    panel.w = std::min(86, max_w);
+    panel.w = std::min(100, max_w);
     if (is_look_studio_three_col()) {
         panel.h = std::min(34, max_h);
     } else {
@@ -4479,14 +4965,36 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
 
     const std::string value = row_value_text(row);
-    const bool dim_value = value.find("(default)") != std::string::npos || value.find("(empty)") != std::string::npos ||
-                           value.find("(none)") != std::string::npos || value == "0 (unlimited)" ||
-                           value == "(server stopped)";
+    const bool dim_value = value.find("inherit (") == 0 || value.find("(default)") != std::string::npos ||
+                           value.find("(empty)") != std::string::npos || value.find("(none)") != std::string::npos ||
+                           value == "0 (unlimited)" || value == "(server stopped)";
     if (dim_value) {
         value_style.foreground_rgb = pal.text_muted;
+    } else if (is_project_surface() && row_is_project_overridden(row)) {
+        value_style.foreground_rgb = pal.text_primary;
+        value_style.bold = true;
     }
 
     // 3.1 Flags & Tri-State Toggles (no background box)
+    if (row.kind == Row::Kind::MCPToggle && row.enum_key == "project_mcp" && row.mcp_index >= 0 &&
+        row.mcp_index < static_cast<int>(draft_.mcp_available.size())) {
+        const std::string& server = draft_.mcp_available[static_cast<std::size_t>(row.mcp_index)];
+        const bool global_on =
+            std::find(draft_.mcp_enabled.begin(), draft_.mcp_enabled.end(), server) != draft_.mcp_enabled.end();
+        const auto pit = draft_.project_mcp_policy.find(server);
+        tuinator::Style toggle = value_style;
+        std::string rendered;
+        if (pit == draft_.project_mcp_policy.end()) {
+            toggle.foreground_rgb = pal.text_muted;
+            rendered = std::string(global_on ? "● " : "○ ") + "inherit (" + (global_on ? "on" : "off") + ")";
+        } else {
+            toggle.foreground_rgb = pit->second ? pal.semantic_on : pal.semantic_off;
+            toggle.bold = true;
+            rendered = std::string(pit->second ? "● " : "○ ") + (pit->second ? "on" : "off") + " (override)";
+        }
+        clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
+        return;
+    }
     if (row.kind == Row::Kind::BoolToggle || row.kind == Row::Kind::MCPToggle ||
         row.kind == Row::Kind::MCPToolToggle || row.kind == Row::Kind::PackAllowToggle) {
         bool on = false;
@@ -4504,23 +5012,60 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         return;
     }
     if (row.kind == Row::Kind::BuiltinToolToggle) {
-        const std::string effect = tool_star_effect(draft_, row.builtin_tool_name);
+        const std::string global_effect = tool_star_effect(draft_, row.builtin_tool_name);
         const std::string extra = tool_extra_rules(draft_, row.builtin_tool_name);
+        if (row.enum_key == "project_builtin_tool") {
+            const std::string proj_effect = project_builtin_tool_effect(row.builtin_tool_name);
+            const bool overridden = !proj_effect.empty();
+            const std::string eff = overridden ? proj_effect : global_effect;
+            tuinator::Style toggle = value_style;
+            std::string glyph = "◐ ";
+            if (!overridden) {
+                toggle.foreground_rgb = pal.text_muted;
+                glyph = (eff == "allow") ? "● " : ((eff == "deny") ? "○ " : "◐ ");
+            } else if (eff == "allow") {
+                toggle.foreground_rgb = pal.semantic_on;
+                toggle.bold = true;
+                glyph = "● ";
+            } else if (eff == "deny") {
+                toggle.foreground_rgb = pal.semantic_off;
+                toggle.bold = true;
+                glyph = "○ ";
+            } else {
+                toggle.foreground_rgb = pal.semantic_half;
+                toggle.bold = true;
+            }
+            const std::string main_txt =
+                overridden ? (glyph + eff) : (glyph + "inherit (" + global_effect + ")");
+            clipped.draw_text({value_x, y}, clip(main_txt, value_w), toggle);
+            std::string prov = overridden ? ("project=" + proj_effect) : ("global=" + global_effect);
+            if (!extra.empty()) {
+                prov += "  " + extra;
+            }
+            const int mw = tuinator::text_display_width(main_txt) + 2;
+            if (mw < value_w) {
+                tuinator::Style prov_style = value_style;
+                prov_style.foreground_rgb = overridden ? pal.accent_primary_tint : pal.text_muted;
+                prov_style.bold = false;
+                clipped.draw_text({value_x + mw, y}, clip(prov, value_w - mw), prov_style);
+            }
+            return;
+        }
         tuinator::Style toggle = value_style;
         std::string glyph = "◐ ";
-        if (effect == "allow") {
+        if (global_effect == "allow") {
             toggle.foreground_rgb = pal.semantic_on;
             glyph = "● ";
-        } else if (effect == "deny") {
+        } else if (global_effect == "deny") {
             toggle.foreground_rgb = pal.semantic_off;
             glyph = "○ ";
         } else {
             toggle.foreground_rgb = pal.semantic_half;
         }
-        const std::string main_txt = glyph + effect;
+        const std::string main_txt = glyph + global_effect;
         clipped.draw_text({value_x, y}, clip(main_txt, value_w), toggle);
         if (!extra.empty()) {
-            const int mw = tuinator::text_display_width(main_txt) + 3;
+            const int mw = tuinator::text_display_width(main_txt) + 2;
             if (mw < value_w) {
                 tuinator::Style extra_style = value_style;
                 extra_style.foreground_rgb = pal.text_muted;
@@ -4534,6 +5079,32 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             return;
         }
         const std::string& name = draft_.skills_available[static_cast<std::size_t>(row.skill_index)];
+        if (row.enum_key == "project_skill") {
+            const std::string global_state = skill_state(name);
+            const auto pit = draft_.project_skills_policy.find(name);
+            tuinator::Style toggle = value_style;
+            std::string rendered;
+            if (pit == draft_.project_skills_policy.end()) {
+                toggle.foreground_rgb = pal.text_muted;
+                const char* g = global_state == "pinned" ? "● " : (global_state == "off" ? "○ " : "◐ ");
+                rendered = std::string(g) + "inherit (" + global_state + ")";
+            } else {
+                const std::string& st = pit->second;
+                if (st == "pinned") {
+                    toggle.foreground_rgb = pal.semantic_on;
+                    rendered = "● pinned (override)";
+                } else if (st == "auto") {
+                    toggle.foreground_rgb = pal.semantic_half;
+                    rendered = "◐ auto (override)";
+                } else {
+                    toggle.foreground_rgb = pal.semantic_off;
+                    rendered = "○ off (override)";
+                }
+                toggle.bold = true;
+            }
+            clipped.draw_text({value_x, y}, clip(rendered, value_w), toggle);
+            return;
+        }
         const std::string state = skill_state(name);
         tuinator::Style toggle = value_style;
         std::string rendered;
@@ -4554,7 +5125,7 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     // 3.3 Inline Action Buttons (Iconless Powerline Pills)
     if (row.kind == Row::Kind::Action &&
         (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user" ||
-         row.enum_key == "repo_add" || row.enum_key == "repo_remove")) {
+         row.enum_key == "repo_add" || row.enum_key == "repo_remove" || row.enum_key == "project_instructions_edit")) {
         const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove");
         const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
         const bool active_fill = selected && pane_focused && !is_disabled;
@@ -4568,7 +5139,8 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             pill_fg = pal.accent_on_fill;
         } else if (is_danger) {
             pill_fg = pal.semantic_danger_idle;
-        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add") {
+        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add" ||
+                   row.enum_key == "project_instructions_edit") {
             pill_fg = pal.accent_primary_tint;
         }
         settings_ui::draw_pill(clipped, value_x, y, value, pill_bg, pill_fg, row_bg, active_fill);
@@ -4614,7 +5186,8 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
 
     // 3.2 Unified Selector (inline row: zero shift on focus, k/N + right-anchored ▾)
     if (row.kind == Row::Kind::EnumCycle || row.kind == Row::Kind::ProviderCycle ||
-        row.kind == Row::Kind::PresetCombo || (row.kind == Row::Kind::Text && row.enum_key == "model")) {
+        row.kind == Row::Kind::PresetCombo ||
+        (row.kind == Row::Kind::Text && (row.enum_key == "model" || row.enum_key == "project_model"))) {
         if (row.enum_key == "repo_preset" && row.repo_index >= 0 &&
             row.repo_index < static_cast<int>(draft_.repos.size()) &&
             !blocked_tools_for_repo_preset(draft_, draft_.repos[static_cast<std::size_t>(row.repo_index)].preset)
@@ -5551,6 +6124,13 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     }
                 }
             }
+            // Project Settings quick reset: Backspace or 'r' snaps an overridden row back to inherit.
+            if (is_project_surface() && !key->ctrl && !key->alt &&
+                (key->key == tuinator::Key::Backspace || key->character == 'r' || key->character == 'R') &&
+                row_is_interactive(selected_row_) && row_is_project_overridden(rows_[selected_row_])) {
+                reset_project_row_override(selected_row_);
+                return true;
+            }
             // Keybind reset/unbind on Backspace / Delete
             if ((key->key == tuinator::Key::Backspace || key->key == tuinator::Key::Delete) &&
                 row_is_interactive(selected_row_) &&
@@ -5569,7 +6149,8 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     return true;
                 }
             }
-            if (!focus_nav_ && row_is_interactive(selected_row_) && rows_[selected_row_].enum_key == "model" &&
+            if (!focus_nav_ && row_is_interactive(selected_row_) &&
+                (rows_[selected_row_].enum_key == "model" || rows_[selected_row_].enum_key == "project_model") &&
                 (key->character == '?' || key->character == 'i' || key->character == 'I')) {
                 open_model_detail(current_model_id());
                 return true;

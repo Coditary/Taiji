@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 SettingsModal::FuzzyOverlayLayout SettingsModal::fuzzy_overlay_layout(const PanelRect& panel) const {
     FuzzyOverlayLayout layout;
@@ -697,7 +698,7 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
             }
         }
         if (fuzzy_provider_project_) {
-            draft_.project_default_provider = pick.provider_id;
+            draft_.project_provider = pick.provider_id;
         } else {
             draft_.provider = pick.provider_id;
             if (idx < draft_.provider_models.size()) {
@@ -705,6 +706,12 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
             }
         }
         refresh_model_catalog_hints();
+        rebuild_rows();
+        return;
+    }
+    if (fuzzy_model_project_) {
+        draft_.project_model = pick.model;
+        note_dirty();
         rebuild_rows();
         return;
     }
@@ -724,7 +731,7 @@ void SettingsModal::cycle_provider_row(int row, int direction) {
     }
     const int dir = direction >= 0 ? 1 : -1;
     const std::string current =
-        r.enum_key == "project_provider" ? draft_.project_default_provider : provider_display_id();
+        r.enum_key == "project_provider" ? project_effective_provider() : provider_display_id();
     std::size_t idx = 0;
     for (std::size_t i = 0; i < draft_.provider_options.size(); ++i) {
         if (draft_.provider_options[i] == current) {
@@ -736,7 +743,7 @@ void SettingsModal::cycle_provider_row(int row, int direction) {
     const int next = (static_cast<int>(idx) + dir + n) % n;
     const std::string picked = draft_.provider_options[static_cast<std::size_t>(next)];
     if (r.enum_key == "project_provider") {
-        draft_.project_default_provider = picked;
+        draft_.project_provider = picked;
     } else {
         draft_.provider = picked;
         if (next < static_cast<int>(draft_.provider_models.size())) {
@@ -748,12 +755,209 @@ void SettingsModal::cycle_provider_row(int row, int direction) {
     note_dirty();
 }
 
+std::string SettingsModal::project_effective_provider() const {
+    if (!draft_.project_provider.empty()) {
+        return draft_.project_provider;
+    }
+    if (!draft_.project_default_provider.empty()) {
+        return draft_.project_default_provider;
+    }
+    return provider_display_id();
+}
+
+bool SettingsModal::row_is_project_overridden(const Row& row) const {
+    if (row.enum_key == "project_provider") {
+        return !draft_.project_provider.empty();
+    }
+    if (row.enum_key == "project_model") {
+        return !draft_.project_model.empty();
+    }
+    if (row.enum_key == "project_temperature") {
+        return draft_.project_temperature.has_value();
+    }
+    if (row.enum_key == "project_max_tokens") {
+        return draft_.project_max_tokens.has_value();
+    }
+    if (row.enum_key == "project_context_window") {
+        return draft_.project_context_window.has_value();
+    }
+    if (row.enum_key == "project_max_steps") {
+        return draft_.project_max_steps_override.has_value();
+    }
+    if (row.enum_key == "project_decisions_enabled") {
+        return draft_.project_decisions_enabled.has_value();
+    }
+    if (row.enum_key == "project_memory_enabled") {
+        return draft_.project_memory_enabled.has_value();
+    }
+    if (row.enum_key == "project_council_enabled") {
+        return draft_.project_council_enabled.has_value();
+    }
+    if (row.enum_key == "project_council_actors") {
+        return draft_.project_council_actors_set;
+    }
+    if (row.enum_key == "project_chain_of_thought") {
+        return !draft_.project_chain_of_thought_override.empty();
+    }
+    if (row.enum_key == "project_mcp" && row.mcp_index >= 0 &&
+        row.mcp_index < static_cast<int>(draft_.mcp_available.size())) {
+        return draft_.project_mcp_policy.count(draft_.mcp_available[static_cast<std::size_t>(row.mcp_index)]) > 0;
+    }
+    if (row.enum_key == "project_skill" && row.skill_index >= 0 &&
+        row.skill_index < static_cast<int>(draft_.skills_available.size())) {
+        return draft_.project_skills_policy.count(
+                   draft_.skills_available[static_cast<std::size_t>(row.skill_index)]) > 0;
+    }
+    if (row.enum_key == "project_builtin_tool") {
+        return draft_.project_builtin_tool_policy.count(row.builtin_tool_name) > 0;
+    }
+    return false;
+}
+
+void SettingsModal::reset_project_row_override(int row) {
+    if (row < 0 || row >= static_cast<int>(rows_.size())) {
+        return;
+    }
+    const Row& r = rows_[static_cast<std::size_t>(row)];
+    if (r.enum_key == "project_provider") {
+        draft_.project_provider.clear();
+    } else if (r.enum_key == "project_model") {
+        draft_.project_model.clear();
+    } else if (r.enum_key == "project_temperature") {
+        draft_.project_temperature.reset();
+    } else if (r.enum_key == "project_max_tokens") {
+        draft_.project_max_tokens.reset();
+    } else if (r.enum_key == "project_context_window") {
+        draft_.project_context_window.reset();
+    } else if (r.enum_key == "project_max_steps") {
+        draft_.project_max_steps_override.reset();
+    } else if (r.enum_key == "project_decisions_enabled") {
+        draft_.project_decisions_enabled.reset();
+    } else if (r.enum_key == "project_memory_enabled") {
+        draft_.project_memory_enabled.reset();
+    } else if (r.enum_key == "project_council_enabled") {
+        draft_.project_council_enabled.reset();
+    } else if (r.enum_key == "project_council_actors") {
+        draft_.project_council_actors.clear();
+        draft_.project_council_actors_set = false;
+    } else if (r.enum_key == "project_chain_of_thought") {
+        draft_.project_chain_of_thought_override.clear();
+    } else if (r.enum_key == "project_mcp" && r.mcp_index >= 0 &&
+               r.mcp_index < static_cast<int>(draft_.mcp_available.size())) {
+        draft_.project_mcp_policy.erase(draft_.mcp_available[static_cast<std::size_t>(r.mcp_index)]);
+    } else if (r.enum_key == "project_skill" && r.skill_index >= 0 &&
+               r.skill_index < static_cast<int>(draft_.skills_available.size())) {
+        draft_.project_skills_policy.erase(draft_.skills_available[static_cast<std::size_t>(r.skill_index)]);
+    } else if (r.enum_key == "project_builtin_tool") {
+        draft_.project_builtin_tool_policy.erase(r.builtin_tool_name);
+    }
+    rebuild_rows();
+    note_dirty();
+}
+
+std::string SettingsModal::project_builtin_tool_effect(const std::string& tool) const {
+    const auto it = draft_.project_builtin_tool_policy.find(tool);
+    return it == draft_.project_builtin_tool_policy.end() ? std::string{} : it->second;
+}
+
+void SettingsModal::cycle_project_builtin_tool_effect(const std::string& tool, int direction) {
+    static const char* kCycle[] = {"", "allow", "ask", "deny"};
+    const std::string cur = project_builtin_tool_effect(tool);
+    int idx = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (cur == kCycle[i]) {
+            idx = i;
+            break;
+        }
+    }
+    const int dir = direction < 0 ? -1 : 1;
+    const int next = (idx + dir + 4) % 4;
+    if (next == 0) {
+        draft_.project_builtin_tool_policy.erase(tool);
+    } else {
+        draft_.project_builtin_tool_policy[tool] = kCycle[next];
+    }
+    rebuild_rows();
+    note_dirty();
+}
+
+void SettingsModal::cycle_project_mcp_policy(const std::string& server, int direction) {
+    const auto it = draft_.project_mcp_policy.find(server);
+    const int cur = (it == draft_.project_mcp_policy.end()) ? 0 : (it->second ? 1 : 2);
+    const int dir = direction < 0 ? -1 : 1;
+    const int next = (cur + dir + 3) % 3;
+    if (next == 0) {
+        draft_.project_mcp_policy.erase(server);
+    } else {
+        draft_.project_mcp_policy[server] = (next == 1);
+    }
+    note_dirty();
+}
+
+void SettingsModal::cycle_project_skill_policy(const std::string& skill, int direction) {
+    static const char* kCycle[] = {"", "auto", "pinned", "off"};
+    const auto it = draft_.project_skills_policy.find(skill);
+    const std::string cur = it == draft_.project_skills_policy.end() ? std::string{} : it->second;
+    int idx = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (cur == kCycle[i]) {
+            idx = i;
+            break;
+        }
+    }
+    const int dir = direction < 0 ? -1 : 1;
+    const int next = (idx + dir + 4) % 4;
+    if (next == 0) {
+        draft_.project_skills_policy.erase(skill);
+    } else {
+        draft_.project_skills_policy[skill] = kCycle[next];
+    }
+    note_dirty();
+}
+
+void SettingsModal::open_project_instructions_editor() {
+    const std::string path = draft_.project_instructions_path;
+    if (path.empty()) {
+        inline_error_ = "No instructions path available for this project.";
+        mark_dirty();
+        return;
+    }
+    if (instructions_editor_launcher_) {
+        if (!instructions_editor_launcher_(path)) {
+            inline_error_ = "Failed to launch editor for instructions.md.";
+        } else {
+            inline_error_.clear();
+        }
+        mark_dirty();
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    if (!std::filesystem::exists(path, ec)) {
+        std::ofstream out(path);
+        out << "# Project instructions\n";
+    }
+    const char* editor_env = std::getenv("VISUAL");
+    if (editor_env == nullptr || *editor_env == '\0') {
+        editor_env = std::getenv("EDITOR");
+    }
+    const std::string editor = (editor_env != nullptr && *editor_env != '\0') ? std::string(editor_env) : "vi";
+    const std::string cmd = editor + " '" + path + "'";
+    const int rc = std::system(cmd.c_str());
+    if (rc != 0) {
+        inline_error_ = "Editor exited with status " + std::to_string(rc) + ".";
+    } else {
+        inline_error_.clear();
+    }
+    mark_dirty();
+}
+
 void SettingsModal::open_provider_fuzzy(bool project_scope) {
     fuzzy_picker_mode_ = FuzzyPickerMode::Provider;
     fuzzy_provider_project_ = project_scope;
     fuzzy_entries_.clear();
     const std::string current =
-        project_scope ? draft_.project_default_provider : provider_display_id();
+        project_scope ? project_effective_provider() : provider_display_id();
     for (std::size_t i = 0; i < draft_.provider_options.size(); ++i) {
         const std::string& id = draft_.provider_options[i];
         std::string label = id;
@@ -1440,8 +1644,10 @@ void SettingsModal::open_theme_fuzzy() {
 
 void SettingsModal::open_model_fuzzy() {
     fuzzy_picker_mode_ = FuzzyPickerMode::Model;
+    fuzzy_model_project_ = is_project_surface();
     fuzzy_entries_.clear();
-    const std::string active_provider = provider_display_id();
+    const std::string active_provider =
+        fuzzy_model_project_ ? project_effective_provider() : provider_display_id();
 
     auto push_model = [&](const std::string& model_id, const std::string& label) {
         if (model_id.empty()) {

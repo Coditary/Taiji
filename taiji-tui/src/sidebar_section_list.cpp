@@ -338,6 +338,21 @@ int SidebarSectionList::active_count() const {
     return static_cast<int>(items_.size());
 }
 
+void SidebarSectionList::set_total_count_override(int count) {
+    if (total_count_override_ == count) {
+        return;
+    }
+    total_count_override_ = count;
+    mark_dirty();
+}
+
+int SidebarSectionList::total_count() const {
+    if (total_count_override_ >= 0) {
+        return total_count_override_;
+    }
+    return static_cast<int>(items_.size());
+}
+
 void SidebarSectionList::set_default_collapsed(bool collapsed) {
     if (collapsed_ == collapsed) {
         return;

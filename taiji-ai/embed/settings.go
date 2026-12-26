@@ -121,11 +121,28 @@ type settingsPayload struct {
 	MemoryEnabled    bool `json:"memory_enabled"`
 
 	// Project scope (read/write when scope=project)
-	ProjectDefaultProvider string        `json:"project_default_provider,omitempty"`
-	ProjectMaxSteps        int           `json:"project_max_steps,omitempty"`
-	ProjectChainOfThought  string        `json:"project_chain_of_thought,omitempty"`
-	Repos                  []repoPayload `json:"repos,omitempty"`
-	RepoToolsAvailable     []string      `json:"repo_tools_available,omitempty"`
+	ProjectDefaultProvider        string            `json:"project_default_provider,omitempty"`
+	ProjectMaxSteps               int               `json:"project_max_steps,omitempty"`
+	ProjectChainOfThought         string            `json:"project_chain_of_thought,omitempty"`
+	ProjectOverridesSet           bool              `json:"project_overrides_set,omitempty"`
+	ProjectProvider               string            `json:"project_provider,omitempty"`
+	ProjectModel                  string            `json:"project_model,omitempty"`
+	ProjectTemperature            *float64          `json:"project_temperature,omitempty"`
+	ProjectMaxTokens              *int              `json:"project_max_tokens,omitempty"`
+	ProjectContextWindow          *int              `json:"project_context_window,omitempty"`
+	ProjectMaxStepsOverride       *int              `json:"project_max_steps_override,omitempty"`
+	ProjectDecisionsEnabled       *bool             `json:"project_decisions_enabled,omitempty"`
+	ProjectMemoryEnabled          *bool             `json:"project_memory_enabled,omitempty"`
+	ProjectCouncilEnabled         *bool             `json:"project_council_enabled,omitempty"`
+	ProjectCouncilActors          []string          `json:"project_council_actors,omitempty"`
+	ProjectCouncilActorsSet       bool              `json:"project_council_actors_set,omitempty"`
+	ProjectChainOfThoughtOverride string            `json:"project_chain_of_thought_override,omitempty"`
+	ProjectMCPPolicy              map[string]bool   `json:"project_mcp_policy,omitempty"`
+	ProjectSkillsPolicy           map[string]string `json:"project_skills_policy,omitempty"`
+	ProjectBuiltinToolPolicy      map[string]string `json:"project_builtin_tool_policy,omitempty"`
+	ProjectInstructionsPath       string            `json:"project_instructions_path,omitempty"`
+	Repos                         []repoPayload     `json:"repos,omitempty"`
+	RepoToolsAvailable            []string          `json:"repo_tools_available,omitempty"`
 
 	Templates       []session.TemplateSummary `json:"templates"`
 	ApplyTemplateID string                    `json:"apply_template_id,omitempty"`
@@ -281,7 +298,80 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	}
 
 	rt := session.AgentRuntime{}
-	if h.session != nil {
+	if scope == "user" || scope == "project" {
+		if gst, ok := loadGlobalChatSettings(); ok {
+			out.TemplateID = strings.TrimSpace(gst.TemplateID)
+			out.Preset = strings.TrimSpace(gst.Preset)
+			out.Provider = strings.TrimSpace(gst.Provider)
+			out.Model = modelref.Display(strings.TrimSpace(gst.Model))
+			out.SystemPromptExtra = strings.TrimSpace(gst.SystemPromptExtra)
+			out.Presentation = strings.TrimSpace(gst.Presentation)
+			out.TurnMetricsPreset = strings.TrimSpace(gst.TurnMetricsPreset)
+			out.ToolLabelsLocale = strings.TrimSpace(gst.ToolLabelsLocale)
+			out.SkillsAllow = append([]string(nil), gst.SkillsAllow...)
+			out.SkillsDeny = append([]string(nil), gst.SkillsDeny...)
+			out.PacksAllow = append([]string(nil), gst.PacksAllow...)
+			out.MCPEnabled = append([]string(nil), gst.MCPServers...)
+			out.MCPToolsDeny = append([]string(nil), gst.MCPToolsDeny...)
+			out.StreamPacing = strings.TrimSpace(gst.StreamPacing)
+			out.CouncilEnabled = gst.CouncilEnabled
+			out.CouncilActors = append([]string(nil), gst.CouncilActors...)
+			out.BuiltinToolsAllow = append([]string(nil), gst.BuiltinToolsAllow...)
+			out.BuiltinToolsDeny = append([]string(nil), gst.BuiltinToolsDeny...)
+			appendDenyRulesForHiddenTools(&out)
+			if gst.Temperature != nil {
+				out.Temperature = *gst.Temperature
+				out.TemperatureSet = true
+			}
+			if gst.MaxTokens != nil {
+				out.MaxTokens = *gst.MaxTokens
+				out.MaxTokensSet = true
+			}
+			if gst.MaxSteps != nil && *gst.MaxSteps > 0 {
+				out.MaxSteps = *gst.MaxSteps
+			}
+			if mode := strings.TrimSpace(gst.ChainOfThought); mode != "" {
+				out.ChainOfThought = mode
+			}
+			if gst.ThoughtMaxChars != nil && *gst.ThoughtMaxChars > 0 {
+				out.ThoughtMaxChars = *gst.ThoughtMaxChars
+			}
+			if gst.ContextWindow != nil && *gst.ContextWindow > 0 {
+				out.ContextWindow = *gst.ContextWindow
+				out.ContextWindowSet = true
+			}
+			if gst.DecisionsEnabled != nil {
+				out.DecisionsEnabled = *gst.DecisionsEnabled
+			} else {
+				out.DecisionsEnabled = h.cfg.ResolvedDecision().EnabledOrDefault()
+			}
+			if gst.MemoryEnabled != nil {
+				out.MemoryEnabled = *gst.MemoryEnabled
+			} else {
+				out.MemoryEnabled = h.cfg.ResolvedMemory().EnabledOrDefault()
+			}
+		} else {
+			out.Provider = strings.TrimSpace(h.cfg.DefaultProvider)
+			out.MaxSteps = h.cfg.Agent.MaxSteps
+			out.ChainOfThought = string(h.cfg.Agent.ChainOfThought.OrDefault())
+			out.ThoughtMaxChars = h.cfg.Agent.ThoughtMaxChars
+			out.DecisionsEnabled = h.cfg.ResolvedDecision().EnabledOrDefault()
+			out.MemoryEnabled = h.cfg.ResolvedMemory().EnabledOrDefault()
+			out.Presentation = "markdown"
+		}
+		if out.Provider == "" {
+			out.Provider = strings.TrimSpace(h.cfg.DefaultProvider)
+		}
+		if out.MaxSteps <= 0 {
+			out.MaxSteps = h.cfg.Agent.MaxSteps
+		}
+		if out.ChainOfThought == "" {
+			out.ChainOfThought = string(h.cfg.Agent.ChainOfThought.OrDefault())
+		}
+		if h.session != nil {
+			out.SessionName = strings.TrimSpace(h.session.State.Name)
+		}
+	} else if h.session != nil {
 		rt = h.session.AgentRuntimeForRun(h.cfg)
 		out.SessionName = strings.TrimSpace(h.session.State.Name)
 		st := h.session.State.Settings
@@ -289,6 +379,9 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		out.Preset = strings.TrimSpace(st.Preset)
 		out.Provider = h.session.ResolveProviderID(h.cfg)
 		out.Model = modelref.Display(strings.TrimSpace(st.Model))
+		if out.Model == "" && h.cfg != nil {
+			out.Model = modelref.Display(strings.TrimSpace(h.cfg.Project.Model))
+		}
 		out.SystemPromptExtra = strings.TrimSpace(st.SystemPromptExtra)
 		out.Presentation = h.session.PresentationMode()
 		out.TurnMetricsPreset = strings.TrimSpace(st.TurnMetricsPreset)
@@ -336,16 +429,21 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 		} else {
 			out.MemoryEnabled = rt.MemoryEnabled
 		}
+		out.MaxSteps = rt.MaxSteps
+		out.ChainOfThought = string(rt.ChainOfThought.OrDefault())
+		out.ThoughtMaxChars = rt.ThoughtMaxChars
 	} else {
 		out.DecisionsEnabled = rt.DecisionsEnabled
 		out.MemoryEnabled = rt.MemoryEnabled
-		out.Provider = strings.TrimSpace(h.cfg.DefaultProvider)
+		out.Provider = effectiveProjectProvider(h.cfg)
+		if h.cfg != nil {
+			out.Model = modelref.Display(strings.TrimSpace(h.cfg.Project.Model))
+		}
 		out.Presentation = "markdown"
+		out.MaxSteps = rt.MaxSteps
+		out.ChainOfThought = string(rt.ChainOfThought.OrDefault())
+		out.ThoughtMaxChars = rt.ThoughtMaxChars
 	}
-
-	out.MaxSteps = rt.MaxSteps
-	out.ChainOfThought = string(rt.ChainOfThought.OrDefault())
-	out.ThoughtMaxChars = rt.ThoughtMaxChars
 
 	providerID := out.Provider
 	out.ProviderIsLocal = providerIsLocalEngine(h.cfg, providerID)
@@ -402,6 +500,61 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	out.ProjectDefaultProvider = strings.TrimSpace(h.cfg.DefaultProvider)
 	out.ProjectMaxSteps = h.cfg.Agent.MaxSteps
 	out.ProjectChainOfThought = string(h.cfg.Agent.ChainOfThought.OrDefault())
+	out.ProjectInstructionsPath = taijicfg.ProjectInstructionsPath(h.cfg.Root)
+	po := h.cfg.Project.Normalize()
+	out.ProjectProvider = po.Provider
+	out.ProjectModel = po.Model
+	if po.Temperature != nil {
+		v := *po.Temperature
+		out.ProjectTemperature = &v
+	}
+	if po.MaxTokens != nil {
+		v := *po.MaxTokens
+		out.ProjectMaxTokens = &v
+	}
+	if po.ContextWindow != nil {
+		v := *po.ContextWindow
+		out.ProjectContextWindow = &v
+	}
+	if po.MaxSteps != nil {
+		v := *po.MaxSteps
+		out.ProjectMaxStepsOverride = &v
+	}
+	if po.DecisionsEnabled != nil {
+		v := *po.DecisionsEnabled
+		out.ProjectDecisionsEnabled = &v
+	}
+	if po.MemoryEnabled != nil {
+		v := *po.MemoryEnabled
+		out.ProjectMemoryEnabled = &v
+	}
+	if po.CouncilEnabled != nil {
+		v := *po.CouncilEnabled
+		out.ProjectCouncilEnabled = &v
+	}
+	if len(po.CouncilActors) > 0 {
+		out.ProjectCouncilActors = append([]string(nil), po.CouncilActors...)
+		out.ProjectCouncilActorsSet = true
+	}
+	out.ProjectChainOfThoughtOverride = po.ChainOfThought
+	if len(po.MCPPolicy) > 0 {
+		out.ProjectMCPPolicy = make(map[string]bool, len(po.MCPPolicy))
+		for k, v := range po.MCPPolicy {
+			out.ProjectMCPPolicy[k] = v
+		}
+	}
+	if len(po.SkillsPolicy) > 0 {
+		out.ProjectSkillsPolicy = make(map[string]string, len(po.SkillsPolicy))
+		for k, v := range po.SkillsPolicy {
+			out.ProjectSkillsPolicy[k] = v
+		}
+	}
+	if len(po.BuiltinToolPolicy) > 0 {
+		out.ProjectBuiltinToolPolicy = make(map[string]string, len(po.BuiltinToolPolicy))
+		for k, v := range po.BuiltinToolPolicy {
+			out.ProjectBuiltinToolPolicy[k] = v
+		}
+	}
 	out.Templates = session.ListChatTemplates(h.cfg.Root)
 	fillModelCatalogHints(h, providerID, out.Model, out.ModelDefault, &out)
 	fillAppearancePrefs(h, &out)
@@ -638,14 +791,36 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		scope = "chat"
 	}
 	if scope == "project" {
-		if id := strings.TrimSpace(payload.ProjectDefaultProvider); id != "" {
-			h.cfg.DefaultProvider = id
-		}
-		if payload.ProjectMaxSteps > 0 {
-			h.cfg.Agent.MaxSteps = payload.ProjectMaxSteps
-		}
-		if mode := strings.TrimSpace(payload.ProjectChainOfThought); mode != "" {
-			h.cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+		if payload.ProjectOverridesSet {
+			next := taijicfg.ProjectOverrides{
+				Provider:          payload.ProjectProvider,
+				Model:             payload.ProjectModel,
+				Temperature:       payload.ProjectTemperature,
+				MaxTokens:         payload.ProjectMaxTokens,
+				ContextWindow:     payload.ProjectContextWindow,
+				MaxSteps:          payload.ProjectMaxStepsOverride,
+				DecisionsEnabled:  payload.ProjectDecisionsEnabled,
+				MemoryEnabled:     payload.ProjectMemoryEnabled,
+				CouncilEnabled:    payload.ProjectCouncilEnabled,
+				ChainOfThought:    payload.ProjectChainOfThoughtOverride,
+				MCPPolicy:         payload.ProjectMCPPolicy,
+				SkillsPolicy:      payload.ProjectSkillsPolicy,
+				BuiltinToolPolicy: payload.ProjectBuiltinToolPolicy,
+			}
+			if payload.ProjectCouncilActorsSet {
+				next.CouncilActors = append([]string(nil), payload.ProjectCouncilActors...)
+			}
+			h.cfg.Project = next.Normalize()
+		} else {
+			if id := strings.TrimSpace(payload.ProjectDefaultProvider); id != "" {
+				h.cfg.DefaultProvider = id
+			}
+			if payload.ProjectMaxSteps > 0 {
+				h.cfg.Agent.MaxSteps = payload.ProjectMaxSteps
+			}
+			if mode := strings.TrimSpace(payload.ProjectChainOfThought); mode != "" {
+				h.cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+			}
 		}
 		if payload.Repos != nil {
 			next := make([]taijicfg.ProjectRepo, 0, len(payload.Repos))
@@ -671,6 +846,9 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 		if err := h.cfg.Save(); err != nil {
 			return err
+		}
+		if payload.ProjectOverridesSet {
+			return nil
 		}
 		st := session.Settings{}
 		if chat, ok := taijicfg.LoadGlobalChat(); ok {
@@ -702,14 +880,16 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 	}
 	st := session.Settings{}
-	if h.session != nil {
-		st = h.session.State.Settings
-	} else if chat, ok := taijicfg.LoadGlobalChat(); ok {
-		if raw, err := yaml.Marshal(chat); err == nil {
-			_ = yaml.Unmarshal(raw, &st)
+	if scope == "user" {
+		if gst, ok := loadGlobalChatSettings(); ok {
+			st = gst
 		}
+	} else if h.session != nil {
+		st = h.session.State.Settings
+	} else if gst, ok := loadGlobalChatSettings(); ok {
+		st = gst
 	}
-	if h.session != nil {
+	if h.session != nil && scope != "user" {
 		if name := strings.TrimSpace(payload.SessionName); name != "" {
 			h.session.State.Name = name
 			h.session.State.NameManual = true
@@ -724,22 +904,34 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 
 	if id := strings.TrimSpace(payload.Provider); id != "" {
 		st.Provider = id
-		if h.session != nil {
-			h.session.State.Provider = id
-		}
 		if scope == "user" {
 			h.cfg.DefaultProvider = id
+		} else if h.session != nil {
+			h.session.State.Provider = id
 		}
 	}
 	providerID := strings.TrimSpace(payload.Provider)
-	if providerID == "" && h.session != nil {
+	if providerID == "" && scope != "user" && h.session != nil {
 		providerID = h.session.ResolveProviderID(h.cfg)
 	}
 	if providerID == "" {
 		providerID = strings.TrimSpace(h.cfg.DefaultProvider)
 	}
-	applySessionModelOverride(h.cfg, providerID, payload.Model, payload.ModelDefault, &st)
-	syncProviderModelFromSessionSettings(h.cfg, providerID, &st)
+	if scope == "user" {
+		// Standard Settings stores the chosen global default model verbatim (never cleared by old default).
+		trimmed := strings.TrimSpace(payload.Model)
+		if trimmed != "" {
+			canon := modelref.Expand(trimmed, modelref.Candidates(h.cfg, providerID))
+			if canon == "" {
+				canon = trimmed
+			}
+			st.Model = modelref.Display(canon)
+		} else {
+			st.Model = ""
+		}
+	} else {
+		applySessionModelOverride(h.cfg, providerID, payload.Model, payload.ModelDefault, &st)
+	}
 
 	if payload.TemperatureSet {
 		v := payload.Temperature
@@ -810,10 +1002,10 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 	if err := h.cfg.Save(); err != nil {
 		return err
 	}
-	if err := saveGlobalChatSettings(st); err != nil {
-		return err
+	if scope == "user" {
+		// Global Settings update GlobalChat only; existing sessions keep their own model/provider.
+		return saveGlobalChatSettings(st)
 	}
-
 	if h.session == nil {
 		return nil
 	}
@@ -973,20 +1165,37 @@ func saveGlobalChatSettings(st session.Settings) error {
 	return taijicfg.SaveGlobalChat(chat)
 }
 
+func loadGlobalChatSettings() (session.Settings, bool) {
+	chat, ok := taijicfg.LoadGlobalChat()
+	if !ok {
+		return session.Settings{}, false
+	}
+	raw, err := yaml.Marshal(chat)
+	if err != nil {
+		return session.Settings{}, false
+	}
+	var st session.Settings
+	if err := yaml.Unmarshal(raw, &st); err != nil {
+		return session.Settings{}, false
+	}
+	return st, true
+}
+
 func applyGlobalChatSettings(cfg *taijicfg.Config, sess *session.Session) {
 	if sess == nil {
 		return
 	}
-	chat, ok := taijicfg.LoadGlobalChat()
+	// Never overwrite an existing session that already has messages or its own saved model/provider.
+	if len(sess.State.Messages) > 0 ||
+		strings.TrimSpace(sess.State.Settings.Model) != "" ||
+		strings.TrimSpace(sess.State.Settings.Provider) != "" {
+		return
+	}
+	st, ok := loadGlobalChatSettings()
 	if !ok {
-		return
-	}
-	raw, err := yaml.Marshal(chat)
-	if err != nil {
-		return
-	}
-	var st session.Settings
-	if err := yaml.Unmarshal(raw, &st); err != nil {
+		if cfg != nil && strings.TrimSpace(cfg.Project.Provider) != "" {
+			sess.State.Provider = strings.TrimSpace(cfg.Project.Provider)
+		}
 		return
 	}
 	prev := sess.State.Settings
@@ -1007,20 +1216,57 @@ func applyGlobalChatSettings(cfg *taijicfg.Config, sess *session.Session) {
 	st.AgentGoalObjective = prev.AgentGoalObjective
 	st.AgentGoalStatus = prev.AgentGoalStatus
 	sess.State.Settings = st
-	if id := strings.TrimSpace(st.Provider); id != "" {
-		sess.State.Provider = id
-		if cfg != nil {
-			cfg.DefaultProvider = id
-			syncProviderModelFromSessionSettings(cfg, id, &st)
-		}
-	}
-	if cfg != nil && st.MaxSteps != nil && *st.MaxSteps > 0 {
-		cfg.Agent.MaxSteps = *st.MaxSteps
-	}
+	hasProjectProvider := cfg != nil && strings.TrimSpace(cfg.Project.Provider) != ""
+	hasProjectModel := cfg != nil && strings.TrimSpace(cfg.Project.Model) != ""
 	if cfg != nil {
-		if mode := strings.TrimSpace(st.ChainOfThought); mode != "" {
-			cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+		po := cfg.Project
+		if hasProjectProvider {
+			sess.State.Settings.Provider = ""
+			sess.State.Provider = strings.TrimSpace(po.Provider)
+			// Avoid leaking the global provider's model onto the project's overridden provider.
+			sess.State.Settings.Model = ""
+		} else if id := strings.TrimSpace(st.Provider); id != "" {
+			sess.State.Provider = id
 		}
+		if hasProjectModel {
+			sess.State.Settings.Model = ""
+		}
+		if po.Temperature != nil {
+			sess.State.Settings.Temperature = nil
+		}
+		if po.MaxTokens != nil {
+			sess.State.Settings.MaxTokens = nil
+		}
+		if po.ContextWindow != nil {
+			sess.State.Settings.ContextWindow = nil
+		}
+		if po.MaxSteps != nil && *po.MaxSteps > 0 {
+			sess.State.Settings.MaxSteps = nil
+		}
+		if strings.TrimSpace(po.ChainOfThought) != "" {
+			sess.State.Settings.ChainOfThought = ""
+		}
+		if po.DecisionsEnabled != nil {
+			sess.State.Settings.DecisionsEnabled = nil
+		}
+		if po.MemoryEnabled != nil {
+			sess.State.Settings.MemoryEnabled = nil
+		}
+		if po.CouncilEnabled != nil {
+			sess.State.Settings.CouncilEnabled = *po.CouncilEnabled
+		}
+		if len(po.CouncilActors) > 0 {
+			sess.State.Settings.CouncilActors = append([]string(nil), po.CouncilActors...)
+		}
+		if len(po.MCPPolicy) > 0 {
+			sess.State.Settings.MCPServers = nil
+		}
+		if len(po.SkillsPolicy) > 0 {
+			sess.State.Settings.SkillsAllow = nil
+			sess.State.Settings.SkillsDeny = nil
+		}
+	} else if id := strings.TrimSpace(st.Provider); id != "" {
+		sess.State.Provider = id
 	}
 }
 
@@ -1079,19 +1325,13 @@ func setActiveSessionModel(h *runtimeHandle, model string) error {
 	if previous != display {
 		h.setThinkingLevel("")
 	}
-	syncProviderModelFromSessionSettings(h.cfg, providerID, &h.session.State.Settings)
 	modelDefault := ""
 	if pc, ok := h.cfg.Providers[providerID]; ok {
 		modelDefault = modelref.Display(strings.TrimSpace(pc.Model))
 	}
 	stripUnsupportedModelSettings(h, providerID, display, modelDefault, &h.session.State.Settings)
-	if err := h.cfg.Save(); err != nil {
-		return err
-	}
-	if err := h.session.Save(); err != nil {
-		return err
-	}
-	return persistActiveModelGlobally(providerID, h.session.State.Settings.Model)
+	// Session model selection is strictly session-specific: never mutate global defaults or other chats.
+	return h.session.Save()
 }
 
 func persistActiveModelGlobally(providerID, model string) error {

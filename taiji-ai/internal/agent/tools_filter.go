@@ -23,6 +23,11 @@ func filterProviderTools(reg *tools.Registry, rt session.AgentRuntime) []provide
 		} else if !rt.BuiltinToolAllowed(d.Name) {
 			continue
 		}
+		if t, ok := reg.Get(d.Name); ok && t != nil {
+			if scoped, ok := t.(*repoScopedTool); ok && len(scoped.allowedRepoNames()) == 0 {
+				continue
+			}
+		}
 		out = append(out, d)
 	}
 	return toProviderTools(out)

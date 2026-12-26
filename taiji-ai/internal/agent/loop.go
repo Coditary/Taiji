@@ -157,6 +157,11 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 					globalDenied[trimmed] = true
 				}
 			}
+			for name, eff := range req.Config.Project.BuiltinToolPolicy {
+				if strings.EqualFold(strings.TrimSpace(eff), "deny") {
+					globalDenied[strings.TrimSpace(name)] = true
+				}
+			}
 			for _, toolName := range RepoScopedTools() {
 				effect := ""
 				for _, rule := range req.Config.Permissions {
@@ -228,6 +233,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			return nil, err
 		} else if appendix != "" {
 			systemPrompt += "\n\n" + appendix
+		}
+		if instr, found, err := taijicfg.LoadProjectInstructions(projectWorkspaceRoot(req)); err == nil && found {
+			systemPrompt += "\n\n## Project instructions\n\n" + instr
 		}
 		leanCoding := profileActive && (profile.Toolset == taijicfg.ToolsetCore || profile.DeferNonCoreTools)
 		if !leanCoding {

@@ -27,6 +27,7 @@ type Config struct {
 	Hooks           HooksConfig               `yaml:"hooks"`
 	Permissions     []PermissionRule          `yaml:"permissions,omitempty"`
 	Repos           []ProjectRepo             `yaml:"repos,omitempty"`
+	Project         ProjectOverrides          `yaml:"project,omitempty"`
 	UI              UIConfig                  `yaml:"ui"`
 	STT             STTConfig                 `yaml:"stt"`
 	TTS             TTSConfig                 `yaml:"tts"`
@@ -315,6 +316,7 @@ type fileConfig struct {
 	Permissions      []PermissionRule          `yaml:"permissions,omitempty"`
 	PermissionsSaved bool                      `yaml:"permissions_saved,omitempty"`
 	Repos            []ProjectRepo             `yaml:"repos,omitempty"`
+	Project          ProjectOverrides          `yaml:"project,omitempty"`
 	UI               UIConfig                  `yaml:"ui,omitempty"`
 	STT              STTConfig                 `yaml:"stt,omitempty"`
 	TTS              TTSConfig                 `yaml:"tts,omitempty"`
@@ -352,6 +354,7 @@ func (c *Config) Save() error {
 		Hooks:           c.Hooks,
 		Permissions:     c.Permissions,
 		Repos:           NormalizeRepos(c.Repos),
+		Project:         c.Project.Normalize(),
 		Tools:           c.Tools,
 	}
 	if c.StorageLocal {
