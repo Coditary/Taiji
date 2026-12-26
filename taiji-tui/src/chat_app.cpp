@@ -1262,8 +1262,12 @@ void ChatApp::set_root() {
         focus_input();
         app_.repaint_all();
     });
-    session_context_menu_->set_on_open_changed([this](bool /*open*/) {
+    session_context_menu_->set_on_open_changed([this](bool open) {
+        if (!open && session_nav_ != nullptr) {
+            session_nav_->clear_context_target();
+        }
         app_.set_pointer_hover_tracking(true);
+        app_.repaint_all();
     });
 
     auto workspace_root = std::make_unique<MainPanelVBox>(tuinator::BoxOptions{.gap = 0, .padding = 0});
@@ -8704,39 +8708,91 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
     }
 
     SessionContextMenu* menu = session_context_menu_;
-
     const std::string settings_label = ui_tr("common", "app.settings_title");
     const std::string settings_text = settings_label.empty() ? "Settings" : settings_label;
     const std::string project = project_root;
+
+    std::string target_title;
+    std::optional<tuinator::Rect> target_rect;
+    if (session_nav_ != nullptr) {
+        target_title = session_nav_->target_title(project_root, session_id);
+        target_rect = session_nav_->row_screen_rect(project_root, session_id);
+    }
+    if (target_title.empty()) {
+        target_title = session_id.empty() ? std::filesystem::path(project_root).filename().string() : session_id;
+    }
+    menu->set_title(target_title);
+
+    auto open_menu = [&]() {
+        if (session_nav_ != nullptr) {
+            session_nav_->set_context_target(project_root, session_id);
+        }
+        if (target_rect.has_value()) {
+            menu->show_near(*target_rect, position);
+        } else {
+            menu->show(position);
+        }
+        app_.repaint_all();
+    };
+
     if (session_id.empty()) {
         const std::string open_label = ui_shell("folder_menu.open");
         const std::string new_label = ui_shell("folder_menu.new_chat");
         const std::string delete_label = ui_shell("folder_menu.delete");
         const bool is_project = session_nav_ != nullptr && session_nav_->is_project(project);
         std::vector<SessionContextMenu::Item> items;
-        items.push_back(SessionContextMenu::Item{open_label.empty() ? "Open folder" : open_label,
-                                                 [this, project]() { open_workspace_folder(project); }});
-        items.push_back(SessionContextMenu::Item{new_label.empty() ? "New chat" : new_label,
-                                                 [this, project]() { create_new_session(project); }});
+        items.push_back(SessionContextMenu::Item{
+            open_label.empty() ? "Open folder" : open_label,
+            [this, project]() { open_workspace_folder(project); },
+            kNfFolderOpen,
+            'o',
+            false,
+            false,
+        });
+        items.push_back(SessionContextMenu::Item{
+            new_label.empty() ? "New chat" : new_label,
+            [this, project]() { create_new_session(project); },
+            kNfAdd,
+            'n',
+            false,
+            false,
+        });
         if (is_project) {
             const std::string add_repo_label = ui_shell("folder_menu.add_repo");
-            items.push_back(SessionContextMenu::Item{add_repo_label.empty() ? "Add Repo" : add_repo_label,
-                                                     [this, project]() { prompt_add_project_repo(project); }});
-            items.push_back(SessionContextMenu::Item{"Add Source",
-                                                     [this, project]() { open_settings_sources_add(project); }});
+            items.push_back(SessionContextMenu::Item{
+                add_repo_label.empty() ? "Add Repo" : add_repo_label,
+                [this, project]() { prompt_add_project_repo(project); },
+                kNfGit,
+                'r',
+                false,
+                false,
+            });
+            items.push_back(SessionContextMenu::Item{
+                "Add Source",
+                [this, project]() { open_settings_sources_add(project); },
+                kNfFilePlus,
+                'a',
+                false,
+                false,
+            });
         }
-        items.push_back(SessionContextMenu::Item{settings_text,
-                                                 [this, project]() {
-                                                     open_workspace_folder(project);
-                                                     open_settings_surface(SettingsModal::Surface::Project);
-                                                 }});
+        items.push_back(SessionContextMenu::Item{
+            settings_text,
+            [this, project]() {
+                open_workspace_folder(project);
+                open_settings_surface(SettingsModal::Surface::Project);
+            },
+            kNfSettings,
+            's',
+            false,
+            false,
+        });
         const std::string delete_text = delete_label.empty() ? "Remove" : delete_label;
         items.push_back(SessionContextMenu::make_confirm_delete_item(
             menu, position, delete_text, [this, project]() { delete_project(project); },
             [this]() { app_.repaint_all(); }));
         menu->set_items(std::move(items));
-        menu->show(position);
-        app_.repaint_all();
+        open_menu();
         return;
     }
 
@@ -8744,17 +8800,30 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
     const std::string delete_text =
         ui_shell("session_menu.delete").empty() ? "Delete" : ui_shell("session_menu.delete");
     menu->set_items({
-        SessionContextMenu::Item{ui_shell("session_menu.open").empty() ? "Open" : ui_shell("session_menu.open"), [this, project, id]() { switch_to_session(project, id); }},
-        SessionContextMenu::Item{settings_text, [this, project, id]() {
-                                     switch_to_session(project, id);
-                                     open_settings_surface(SettingsModal::Surface::Chat);
-                                 }},
+        SessionContextMenu::Item{
+            ui_shell("session_menu.open").empty() ? "Open" : ui_shell("session_menu.open"),
+            [this, project, id]() { switch_to_session(project, id); },
+            kNfChat,
+            'o',
+            false,
+            false,
+        },
+        SessionContextMenu::Item{
+            settings_text,
+            [this, project, id]() {
+                switch_to_session(project, id);
+                open_settings_surface(SettingsModal::Surface::Chat);
+            },
+            kNfSettings,
+            's',
+            false,
+            false,
+        },
         SessionContextMenu::make_confirm_delete_item(
             menu, position, delete_text, [this, project, id]() { delete_session(project, id); },
             [this]() { app_.repaint_all(); }),
     });
-    menu->show(position);
-    app_.repaint_all();
+    open_menu();
 }
 
 void ChatApp::delete_project(const std::string& project_root) {

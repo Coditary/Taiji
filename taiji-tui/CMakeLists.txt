@@ -212,6 +212,7 @@ set(TAIJI_TUI_SOURCES
     src/session_sidebar.cpp
     src/left_anchored_split.cpp
     src/right_anchored_split.cpp
+    src/context_menu.cpp
     src/session_context_menu.cpp
     src/mcp_sidebar.cpp
     src/turn_metrics_note.cpp

@@ -530,6 +530,57 @@ bool SessionSidebar::is_project(const std::string& project_root) const {
     return false;
 }
 
+void SessionSidebar::set_context_target(const std::string& project_root, const std::string& session_id) {
+    context_target_active_ = !project_root.empty();
+    context_target_project_ = project_root;
+    context_target_session_ = session_id;
+    mark_dirty();
+}
+
+void SessionSidebar::clear_context_target() {
+    if (!context_target_active_) {
+        return;
+    }
+    context_target_active_ = false;
+    context_target_project_.clear();
+    context_target_session_.clear();
+    mark_dirty();
+}
+
+std::optional<tuinator::Rect> SessionSidebar::row_screen_rect(const std::string& project_root,
+                                                              const std::string& session_id) const {
+    const int content_height = std::max(0, bounds_.height - 2);
+    const int visible_rows = std::min(content_height, static_cast<int>(rows_.size()) - scroll_offset_);
+    for (int y = 0; y < visible_rows; ++y) {
+        const int row_index = scroll_offset_ + y;
+        if (row_index < 0 || row_index >= static_cast<int>(rows_.size())) {
+            break;
+        }
+        const Row& row = rows_[static_cast<std::size_t>(row_index)];
+        const bool match = session_id.empty()
+                               ? (row.kind == Row::Kind::ProjectHeader && row.project_root == project_root)
+                               : (row.kind == Row::Kind::Session && row.project_root == project_root &&
+                                  row.session_id == session_id);
+        if (match) {
+            return tuinator::Rect{bounds_.x, bounds_.y + y + 1, bounds_.width, 1};
+        }
+    }
+    return std::nullopt;
+}
+
+std::string SessionSidebar::target_title(const std::string& project_root, const std::string& session_id) const {
+    for (const Row& row : rows_) {
+        const bool match = session_id.empty()
+                               ? (row.kind == Row::Kind::ProjectHeader && row.project_root == project_root)
+                               : (row.kind == Row::Kind::Session && row.project_root == project_root &&
+                                  row.session_id == session_id);
+        if (match && !row.label.empty()) {
+            return row.label;
+        }
+    }
+    return {};
+}
+
 bool SessionSidebar::is_section_collapsed(const std::string& section_key) const {
     return collapsed_sections_.find(section_key) != collapsed_sections_.end();
 }
@@ -1074,6 +1125,13 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             }
         }
 
+        const bool is_context_target =
+            context_target_active_ &&
+            (context_target_session_.empty()
+                 ? (row.kind == Row::Kind::ProjectHeader && row.project_root == context_target_project_)
+                 : (row.kind == Row::Kind::Session && row.project_root == context_target_project_ &&
+                    row.session_id == context_target_session_));
+
         tuinator::Style row_fill = ui_sidebar_panel_style();
         tuinator::Style style = live_label_style();
         style.background_rgb = ui_sidebar_bg();
@@ -1084,18 +1142,25 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
         } else if (row.kind == Row::Kind::ProjectHeader) {
             style.bold = true;
             style.foreground_rgb = ui_section_heading();
-            style.background_rgb = ui_sidebar_bg();
+            style.background_rgb = is_context_target ? ui_badge_bg() : ui_sidebar_bg();
+            if (is_context_target) {
+                row_fill.background_rgb = ui_badge_bg();
+            }
         } else if (row.active) {
             style = live_label_style();
             style.bold = true;
             style.foreground_rgb = active_session_fg();
-            const tuinator::Rgb active_bg = row_index == hovered_row_ ? ui_badge_bg() : active_row_bg();
+            const tuinator::Rgb active_bg =
+                (row_index == hovered_row_ || is_context_target) ? ui_badge_bg() : active_row_bg();
             style.background_rgb = active_bg;
             row_fill.background_rgb = active_bg;
-        } else if (row_index == hovered_row_) {
+        } else if (row_index == hovered_row_ || is_context_target) {
             style.foreground_rgb = ui_text();
             style.background_rgb = ui_badge_bg();
             row_fill.background_rgb = ui_badge_bg();
+            if (is_context_target) {
+                style.bold = true;
+            }
         } else if (row.kind == Row::Kind::Session) {
             style.foreground_rgb = inactive_session_fg();
         }
@@ -1190,11 +1255,23 @@ void SessionSidebar::paint(tuinator::PaintContext& ctx) const {
             }
             ctx.canvas.draw_text({pad + kSessionIndentCols, paint_y}, text, draw_style);
         } else if (row.kind == Row::Kind::Session) {
+            if (is_context_target) {
+                tuinator::Style bar = draw_style;
+                bar.foreground_rgb = ui_session_active_bar();
+                bar.bold = true;
+                ctx.canvas.draw_text({0, paint_y}, "▎", bar);
+            }
             if (!left_draw.empty()) {
                 ctx.canvas.draw_text({pad, paint_y}, left_draw, left_draw_style);
             }
             ctx.canvas.draw_text({pad + kSessionIndentCols, paint_y}, text, draw_style);
         } else if (row.kind == Row::Kind::ProjectHeader) {
+            if (is_context_target) {
+                tuinator::Style bar = draw_style;
+                bar.foreground_rgb = ui_session_active_bar();
+                bar.bold = true;
+                ctx.canvas.draw_text({0, paint_y}, "▎", bar);
+            }
             int cursor_x = pad;
             const bool collapsed = is_project_collapsed(row.project_root);
             if (row_index == hovered_row_) {

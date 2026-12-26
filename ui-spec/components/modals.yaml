@@ -46,7 +46,22 @@ composer_image_modal:
 session_context_menu:
   test_id: session.context-menu
   trigger: right_click_sidebar_item
+  elevation:
+    surface: elevated_sidebar_bg
+    drop_shadow: false
+    border: none
+    left_accent_bar: selected_row_only
+  title_in_header_row: true
+  positioning: below_target_row_overhang_divider
+  keeps_target_row_highlighted: true
+  selection_indicator: active_bar_and_brighter_row_highlight
+  padding_cells: 1
+  icons: true
+  right_aligned_shortcuts: true
+  destructive_separator: true
+  destructive_style: red_fg_and_tinted_hover_bg
   actions:
-    session: ["Open", "Delete"]
-    project: ["Open folder", "New chat", "Remove"]
+    session: ["Open (o)", "Settings (s)", "---", "Delete (d)"]
+    folder: ["Open folder (o)", "New chat (n)", "Settings (s)", "---", "Remove (d)"]
+    project: ["Open folder (o)", "New chat (n)", "Add Repo (r)", "Add Source (a)", "Settings (s)", "---", "Remove (d)"]
   close_keys: ["Escape", "click_outside"]

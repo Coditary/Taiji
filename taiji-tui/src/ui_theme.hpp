@@ -49,6 +49,10 @@ inline constexpr const char kNfFolder[] = u8"󰉋";
 inline constexpr const char kNfFolderOpen[] = u8"\U000F0770";
 inline constexpr const char kNfProject[] = u8"\U000F03D7";
 inline constexpr const char kNfPencil[] = u8"󰏫";
+inline constexpr const char kNfTrash[] = u8"\U000F01B4";
+inline constexpr const char kNfChat[] = u8"\U000F0361";
+inline constexpr const char kNfFilePlus[] = u8"\U000F0752";
+inline constexpr const char kNfClose[] = u8"\U000F0156";
 inline constexpr const char kNfChevronRight[] = u8"󰅂";
 inline constexpr const char kNfChevronDown[] = u8"󰅁";
 

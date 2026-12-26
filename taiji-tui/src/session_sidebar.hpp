@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -64,6 +65,11 @@ class SessionSidebar : public tuinator::Widget {
     void set_draft_title(const std::string& title);
     void expand_project(const std::string& project_root);
     bool is_project(const std::string& project_root) const;
+    void set_context_target(const std::string& project_root, const std::string& session_id);
+    void clear_context_target();
+    std::optional<tuinator::Rect> row_screen_rect(const std::string& project_root,
+                                                  const std::string& session_id) const;
+    std::string target_title(const std::string& project_root, const std::string& session_id) const;
     const std::vector<ProjectGroup>& folders() const { return folders_; }
     void set_width_hint(int cols);
     void set_session_generating(const std::string& session_id, bool generating);
@@ -152,6 +158,9 @@ class SessionSidebar : public tuinator::Widget {
     int width_hint_ = 26;
     int scroll_offset_ = 0;
     int hovered_row_ = -1;
+    bool context_target_active_ = false;
+    std::string context_target_project_;
+    std::string context_target_session_;
     bool settings_hover_ = false;
     bool drag_has_candidate_ = false;
     bool drag_active_ = false;

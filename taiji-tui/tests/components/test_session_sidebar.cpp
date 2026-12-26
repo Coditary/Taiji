@@ -5,6 +5,7 @@
 #include <tuinator/testing/app_driver.hpp>
 #include <tuinator/testing/widget_query.hpp>
 
+#include "context_menu.hpp"
 #include "left_anchored_split.hpp"
 #include "scenes/scenes.hpp"
 #include "session_context_menu.hpp"
@@ -884,5 +885,299 @@ TAIJI_TUI_TEST(session_context_menu_confirms_project_delete) {
     press(tuinator::Key::Down);
     press(tuinator::Key::Enter);
     TAIJI_TUI_CHECK(deleted == 1);
+    TAIJI_TUI_CHECK(!menu->is_open());
+}
+
+TAIJI_TUI_TEST(session_context_menu_elevation_title_padding_and_icons) {
+    for (const char* theme_id : {"dark", "nord"}) {
+        auto menu_ptr = std::make_unique<SessionContextMenu>(tuinator::dark_theme());
+        SessionContextMenu* menu = menu_ptr.get();
+        tuinator::testing::AppDriver driver({60, 20}, std::move(menu_ptr));
+        ui_apply_stylesheet(driver.app(), theme_id);
+        ui_apply_corners_pref("rounded");
+
+        int opened = 0;
+        int created = 0;
+        int removed = 0;
+        menu->set_title("Leodoras");
+        menu->set_items({
+            SessionContextMenu::Item{"Open folder", [&]() { ++opened; }, kNfFolderOpen, 'o', false, false},
+            SessionContextMenu::Item{"New chat", [&]() { ++created; }, kNfAdd, 'n', false, false},
+            SessionContextMenu::Item{"Remove", [&]() { ++removed; }, kNfTrash, 'd', true, true},
+        });
+        menu->show({2, 2});
+        driver.present();
+
+        const std::string snap = driver.snapshot_text();
+        // Borderless: no box-drawing corners/sides/tees, header title + left accent bar + icons.
+        TAIJI_TUI_CHECK(snap.find("Leodoras") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("╭") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("╮") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("╰") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("╯") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("│") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("├") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("> Open folder") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find(kNfFolderOpen) != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find(kNfAdd) != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find(kNfTrash) != std::string::npos);
+
+        const auto& cells = driver.backend().cells();
+        const int top_y = 2;
+        const int left_x = 2;
+        int right_x = left_x;
+        for (int x = left_x + 1; x < 60; ++x) {
+            if (!cells[static_cast<std::size_t>(top_y)][static_cast<std::size_t>(x)].style.background_rgb.has_value()) {
+                right_x = x - 1;
+                break;
+            }
+        }
+        TAIJI_TUI_CHECK(right_x > left_x + 10);
+
+        // Left accent bar '▎' appears ONLY on the selected item row, NOT on header or unselected rows.
+        const auto header_bar_cell = cells[static_cast<std::size_t>(top_y)][static_cast<std::size_t>(left_x)];
+        TAIJI_TUI_CHECK(header_bar_cell.glyph != "▎");
+        const auto selected_bar_cell = cells[static_cast<std::size_t>(top_y + 1)][static_cast<std::size_t>(left_x)];
+        TAIJI_TUI_CHECK(selected_bar_cell.glyph == "▎");
+        TAIJI_TUI_CHECK(selected_bar_cell.style.foreground_rgb == ui_session_active_bar());
+        const auto unselected_bar_cell = cells[static_cast<std::size_t>(top_y + 2)][static_cast<std::size_t>(left_x)];
+        TAIJI_TUI_CHECK(unselected_bar_cell.glyph != "▎");
+
+        // Elevated surface background is distinct from and lighter than sidebar_bg on dark themes.
+        const auto sidebar_bg = ui_sidebar_bg();
+        const auto unselected_bg_opt =
+            cells[static_cast<std::size_t>(top_y + 2)][static_cast<std::size_t>(left_x + 2)].style.background_rgb;
+        const auto selected_bg_opt =
+            cells[static_cast<std::size_t>(top_y + 1)][static_cast<std::size_t>(left_x + 2)].style.background_rgb;
+        TAIJI_TUI_CHECK(unselected_bg_opt.has_value());
+        TAIJI_TUI_CHECK(selected_bg_opt.has_value());
+        const auto surface_bg = *unselected_bg_opt;
+        const auto selected_bg = *selected_bg_opt;
+        TAIJI_TUI_CHECK(!(surface_bg == sidebar_bg));
+        TAIJI_TUI_CHECK(surface_bg.r + surface_bg.g + surface_bg.b > sidebar_bg.r + sidebar_bg.g + sidebar_bg.b);
+
+        // Selected row highlight is slightly brighter than the menu surface (matching sidebar hover).
+        TAIJI_TUI_CHECK(!(selected_bg == surface_bg));
+        TAIJI_TUI_CHECK(selected_bg.r + selected_bg.g + selected_bg.b > surface_bg.r + surface_bg.g + surface_bg.b);
+        TAIJI_TUI_CHECK(selected_bar_cell.style.background_rgb == selected_bg);
+
+        // Header row uses a slightly darker strip than the menu interior.
+        const auto header_bg = cells[static_cast<std::size_t>(top_y)][static_cast<std::size_t>(left_x + 2)].style.background_rgb;
+        TAIJI_TUI_CHECK(header_bg.has_value());
+        TAIJI_TUI_CHECK(header_bg->r + header_bg->g + header_bg->b < surface_bg.r + surface_bg.g + surface_bg.b);
+
+        // Rightmost cell on the selected row matches the full-row highlight (matching sidebar rows).
+        TAIJI_TUI_CHECK(
+            cells[static_cast<std::size_t>(top_y + 1)][static_cast<std::size_t>(right_x)].style.background_rgb ==
+            selected_bg);
+
+        // Pressing right-aligned single-key shortcut triggers the action immediately.
+        tuinator::KeyPress n_key;
+        n_key.character = 'n';
+        menu->handle_event(n_key);
+        TAIJI_TUI_CHECK(created == 1);
+        TAIJI_TUI_CHECK(!menu->is_open());
+
+        // Long target name truncates cleanly inside header row.
+        menu->set_title("A Very Long Project Or Chat Name That Must Truncate");
+        menu->show({2, 2});
+        driver.present();
+        const std::string long_snap = driver.snapshot_text();
+        TAIJI_TUI_CHECK(long_snap.find("…") != std::string::npos);
+        TAIJI_TUI_CHECK(long_snap.find("Must Truncate") == std::string::npos);
+    }
+}
+
+TAIJI_TUI_TEST(session_context_menu_destructive_divider_and_styling) {
+    for (const char* theme_id : {"dark", "nord"}) {
+        auto menu_ptr = std::make_unique<SessionContextMenu>(tuinator::dark_theme());
+        SessionContextMenu* menu = menu_ptr.get();
+        tuinator::testing::AppDriver driver({60, 20}, std::move(menu_ptr));
+        ui_apply_stylesheet(driver.app(), theme_id);
+        ui_apply_corners_pref("rounded");
+
+        int removed = 0;
+        menu->set_title("ABC");
+        menu->set_items({
+            SessionContextMenu::Item{"Open", []() {}, kNfChat, 'o', false, false},
+            SessionContextMenu::Item{"Settings", []() {}, kNfSettings, 's', false, false},
+            SessionContextMenu::Item{"Remove", [&]() { ++removed; }, kNfTrash, 'd', true, true},
+        });
+        menu->show({2, 2});
+        driver.present();
+
+        const auto& cells = driver.backend().cells();
+        // Divider row sits at y = 2 (header) + 1 (Open) + 1 (Settings) + 1 (divider) = 5.
+        // No accent bar on divider; col 4 starts '─'.
+        TAIJI_TUI_CHECK(cells[5][2].glyph != "▎");
+        TAIJI_TUI_CHECK(cells[5][4].glyph == "─");
+        // Find Remove row text cell at y = 6.
+        int remove_x = -1;
+        for (int x = 2; x < 40; ++x) {
+            if (cells[6][static_cast<std::size_t>(x)].glyph == "R") {
+                remove_x = x;
+                break;
+            }
+        }
+        TAIJI_TUI_CHECK(remove_x > 2);
+        const auto idle_remove = cells[6][static_cast<std::size_t>(remove_x)];
+        const auto surface_bg = *cells[6][3].style.background_rgb;
+        TAIJI_TUI_CHECK(idle_remove.style.foreground_rgb == ui_danger());
+        TAIJI_TUI_CHECK(cells[6][2].glyph != "▎");
+
+        // Clicking separator does not close or fire anything.
+        tuinator::MouseEvent sep_click;
+        sep_click.action = tuinator::MouseAction::Click;
+        sep_click.button = tuinator::MouseButton::Left;
+        sep_click.position = {5, 5};
+        menu->handle_event(sep_click);
+        TAIJI_TUI_CHECK(menu->is_open());
+        TAIJI_TUI_CHECK(removed == 0);
+
+        // Moving Down skips separator and highlights Remove with red fg + red-tinted bg.
+        tuinator::KeyPress down;
+        down.key = tuinator::Key::Down;
+        menu->handle_event(down);
+        menu->handle_event(down);
+        driver.present();
+
+        const auto active_remove = cells[6][static_cast<std::size_t>(remove_x)];
+        TAIJI_TUI_CHECK(active_remove.style.foreground_rgb == ui_danger());
+        TAIJI_TUI_CHECK(active_remove.style.background_rgb.has_value());
+        const auto hover_bg = *active_remove.style.background_rgb;
+        TAIJI_TUI_CHECK(!(hover_bg == surface_bg));
+        TAIJI_TUI_CHECK(hover_bg.r > surface_bg.r);
+        TAIJI_TUI_CHECK(cells[6][2].glyph == "▎");
+        TAIJI_TUI_CHECK(cells[6][2].style.foreground_rgb == ui_danger());
+        TAIJI_TUI_CHECK(cells[3][2].glyph != "▎");
+
+        // Bottom padding row (y = 7) stays untouched at surface_bg with no accent bar.
+        const auto bottom_pad = cells[7][4];
+        TAIJI_TUI_CHECK(bottom_pad.style.background_rgb == surface_bg);
+        TAIJI_TUI_CHECK(cells[7][2].glyph != "▎");
+
+        // Shortcut 'd' activates Remove immediately.
+        tuinator::KeyPress d_key;
+        d_key.character = 'd';
+        menu->handle_event(d_key);
+        TAIJI_TUI_CHECK(removed == 1);
+        TAIJI_TUI_CHECK(!menu->is_open());
+    }
+}
+
+TAIJI_TUI_TEST(session_context_menu_show_near_positions_below_and_keeps_sidebar_highlighted) {
+    auto sidebar_ptr = taiji::ui::test_scenes::make_session_sidebar();
+    SessionSidebar* sidebar = sidebar_ptr.get();
+    tuinator::testing::AppDriver sidebar_driver({28, 16}, std::move(sidebar_ptr));
+    ui_apply_stylesheet(sidebar_driver.app(), "dark");
+    sidebar_driver.present();
+
+    const auto rect = sidebar->row_screen_rect("/home/demo/proj", "");
+    TAIJI_TUI_CHECK(rect.has_value());
+    TAIJI_TUI_CHECK(rect->height == 1);
+
+    const auto before_bg =
+        sidebar_driver.backend().cells()[static_cast<std::size_t>(rect->y)][4].style.background_rgb;
+    sidebar->set_context_target("/home/demo/proj", "");
+    sidebar_driver.present();
+    const auto active_bg =
+        sidebar_driver.backend().cells()[static_cast<std::size_t>(rect->y)][4].style.background_rgb;
+    TAIJI_TUI_CHECK(active_bg.has_value());
+    TAIJI_TUI_CHECK(!(active_bg == before_bg));
+    TAIJI_TUI_CHECK(!(*active_bg == ui_sidebar_bg()));
+
+    sidebar->clear_context_target();
+    sidebar_driver.present();
+    const auto cleared_bg =
+        sidebar_driver.backend().cells()[static_cast<std::size_t>(rect->y)][4].style.background_rgb;
+    TAIJI_TUI_CHECK(cleared_bg == before_bg);
+
+    // show_near spawns below the clicked row and overhangs the sidebar divider.
+    auto menu_ptr = std::make_unique<SessionContextMenu>(tuinator::dark_theme());
+    SessionContextMenu* menu = menu_ptr.get();
+    tuinator::testing::AppDriver menu_driver({80, 24}, std::move(menu_ptr));
+    ui_apply_stylesheet(menu_driver.app(), "dark");
+    menu->set_title("proj");
+    menu->set_items({
+        SessionContextMenu::Item{"Open folder", []() {}, kNfFolderOpen, 'o', false, false},
+        SessionContextMenu::Item{"Remove", []() {}, kNfTrash, 'd', true, true},
+    });
+    menu->show_near(*rect, {6, rect->y});
+    menu_driver.present();
+
+    const auto& cells = menu_driver.backend().cells();
+    const int expected_y = rect->y + 1;
+    int top_left_x = -1;
+    for (int x = 0; x < 80; ++x) {
+        if (cells[static_cast<std::size_t>(expected_y)][static_cast<std::size_t>(x)].style.background_rgb.has_value()) {
+            top_left_x = x;
+            break;
+        }
+    }
+    TAIJI_TUI_CHECK(top_left_x >= rect->x + rect->width - 3);
+}
+
+TAIJI_TUI_TEST(reusable_context_menu_supports_custom_options_and_disabled_items) {
+    auto menu_ptr = std::make_unique<ContextMenu>(tuinator::dark_theme());
+    ContextMenu* menu = menu_ptr.get();
+    tuinator::testing::AppDriver driver({80, 24}, std::move(menu_ptr));
+    ui_apply_stylesheet(driver.app(), "dark");
+
+    ContextMenu::Options opts;
+    opts.min_width = 28;
+    opts.left_pad_cols = 2;
+    opts.right_pad_cols = 2;
+    opts.show_icons = false;
+    opts.show_shortcuts = false;
+    opts.bottom_padding_row = false;
+    opts.active_accent_bar = false;
+    opts.overhang_target_row = false;
+    opts.surface_bg = tuinator::Rgb{30, 34, 42};
+    opts.header_bg = tuinator::Rgb{20, 22, 28};
+    opts.selected_bg = tuinator::Rgb{50, 56, 70};
+    opts.accent_bar_fg = tuinator::Rgb{255, 160, 64};
+    menu->set_options(opts);
+    menu->set_title("Custom");
+
+    int first_calls = 0;
+    int disabled_calls = 0;
+    int third_calls = 0;
+    menu->set_items({
+        ContextMenu::Item{"First", [&]() { ++first_calls; }, kNfChat, 'f'},
+        ContextMenu::Item{"Disabled", [&]() { ++disabled_calls; }, kNfSettings, 'x', false, false, false},
+        ContextMenu::Item{"Third", [&]() { ++third_calls; }, kNfTrash, 't', true, true, true},
+    });
+    menu->show_near({4, 5, 24, 1}, {8, 5});
+    driver.present();
+
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("Custom") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find(kNfChat) == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find(kNfTrash) == std::string::npos);
+
+    const auto& cells = driver.backend().cells();
+    // overhang_target_row=false anchors flush to target_row.x (4) one row below (6).
+    TAIJI_TUI_CHECK(cells[6][4].style.background_rgb == opts.header_bg);
+    // active_accent_bar=false removes '▎' even on the selected row (y=7).
+    TAIJI_TUI_CHECK(cells[7][4].glyph != "▎");
+    TAIJI_TUI_CHECK(cells[7][4].style.background_rgb == opts.selected_bg);
+    // bottom_padding_row=false means row after Third (6 header + 1 First + 1 Disabled + 1 sep + 1 Third = 10; next row 11 is empty).
+    TAIJI_TUI_CHECK(!cells[11][4].style.background_rgb.has_value());
+
+    // Disabled shortcut does nothing and Down skips Disabled straight to Third.
+    tuinator::KeyPress x_key;
+    x_key.character = 'x';
+    menu->handle_event(x_key);
+    TAIJI_TUI_CHECK(disabled_calls == 0);
+    TAIJI_TUI_CHECK(menu->is_open());
+
+    tuinator::KeyPress down;
+    down.key = tuinator::Key::Down;
+    menu->handle_event(down);
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    menu->handle_event(enter);
+    TAIJI_TUI_CHECK(disabled_calls == 0);
+    TAIJI_TUI_CHECK(third_calls == 1);
     TAIJI_TUI_CHECK(!menu->is_open());
 }
