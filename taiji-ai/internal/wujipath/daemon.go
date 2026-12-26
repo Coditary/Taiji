@@ -102,6 +102,11 @@ func ResolveCoreBinary(root string) (string, error) {
 	if bin, ok := findExecutableInDirs("wuji-core", executableSearchDirs()); ok {
 		return bin, nil
 	}
+	for _, candidate := range discoverInstalledCoreBinaries() {
+		if ok, _ := executableFile(candidate); ok {
+			return candidate, nil
+		}
+	}
 	return "", fmt.Errorf("wuji-core not found in PATH (install wuji-core or set WUJI_CORE_BIN)")
 }
 
@@ -114,7 +119,6 @@ func coreBinaryCandidates(root string) []string {
 		wuji = resolveExecutablePath(wuji)
 		out = append(out, filepath.Join(filepath.Dir(wuji), "wuji-core"))
 	}
-	out = append(out, discoverInstalledCoreBinaries()...)
 	return out
 }
 
