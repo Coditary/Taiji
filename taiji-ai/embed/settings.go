@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/coditary/taiji/internal/agent"
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/modelref"
 	"github.com/coditary/taiji/internal/packs"
@@ -24,6 +25,17 @@ type mcpToolPayload struct {
 	RegisteredName string `json:"registered_name"`
 	Namespace      string `json:"namespace"`
 	Description    string `json:"description"`
+}
+
+type repoPayload struct {
+	Name        string            `json:"name"`
+	Path        string            `json:"path"`
+	Description string            `json:"description,omitempty"`
+	Preset      string            `json:"preset,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	IsGit       bool              `json:"is_git"`
+	Exists      bool              `json:"exists"`
+	Tools       map[string]string `json:"tools,omitempty"`
 }
 
 type settingsPayload struct {
@@ -109,9 +121,11 @@ type settingsPayload struct {
 	MemoryEnabled    bool `json:"memory_enabled"`
 
 	// Project scope (read/write when scope=project)
-	ProjectDefaultProvider string `json:"project_default_provider,omitempty"`
-	ProjectMaxSteps        int    `json:"project_max_steps,omitempty"`
-	ProjectChainOfThought  string `json:"project_chain_of_thought,omitempty"`
+	ProjectDefaultProvider string        `json:"project_default_provider,omitempty"`
+	ProjectMaxSteps        int           `json:"project_max_steps,omitempty"`
+	ProjectChainOfThought  string        `json:"project_chain_of_thought,omitempty"`
+	Repos                  []repoPayload `json:"repos,omitempty"`
+	RepoToolsAvailable     []string      `json:"repo_tools_available,omitempty"`
 
 	Templates       []session.TemplateSummary `json:"templates"`
 	ApplyTemplateID string                    `json:"apply_template_id,omitempty"`
@@ -199,6 +213,26 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 	}
 	sort.Strings(providerIDs)
 	out.ProviderOptions = providerIDs
+	out.RepoToolsAvailable = agent.RepoScopedTools()
+	for _, r := range taijicfg.NormalizeRepos(h.cfg.Repos) {
+		var toolsCopy map[string]string
+		if len(r.Tools) > 0 {
+			toolsCopy = make(map[string]string, len(r.Tools))
+			for k, v := range r.Tools {
+				toolsCopy[k] = v
+			}
+		}
+		out.Repos = append(out.Repos, repoPayload{
+			Name:        r.Name,
+			Path:        r.Path,
+			Description: r.Description,
+			Preset:      r.Preset,
+			Enabled:     r.IsEnabled(),
+			IsGit:       r.IsGitRepo(),
+			Exists:      r.PathExists(),
+			Tools:       toolsCopy,
+		})
+	}
 	for _, rule := range h.cfg.Permissions {
 		out.PermActions = append(out.PermActions, rule.Action)
 		out.PermResources = append(out.PermResources, rule.Resource)
@@ -612,6 +646,21 @@ func applySettingsPayload(h *runtimeHandle, payload settingsPayload) error {
 		}
 		if mode := strings.TrimSpace(payload.ProjectChainOfThought); mode != "" {
 			h.cfg.Agent.ChainOfThought = taijicfg.ChainOfThoughtMode(mode)
+		}
+		if payload.Repos != nil {
+			next := make([]taijicfg.ProjectRepo, 0, len(payload.Repos))
+			for _, r := range payload.Repos {
+				enabled := r.Enabled
+				next = append(next, taijicfg.ProjectRepo{
+					Name:        r.Name,
+					Path:        r.Path,
+					Description: r.Description,
+					Preset:      r.Preset,
+					Enabled:     &enabled,
+					Tools:       r.Tools,
+				})
+			}
+			h.cfg.Repos = taijicfg.NormalizeRepos(next)
 		}
 		applyAppearancePrefs(h.cfg, payload)
 		applySTTSettings(h.cfg, payload)

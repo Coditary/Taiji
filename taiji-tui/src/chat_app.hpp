@@ -76,6 +76,12 @@ class ChatApp {
     void set_agent_transcript_for_test(std::string id, std::string text);
     void set_agent_transcript_view_for_test(std::string id, std::string view_json);
     void set_agent_sidebar_for_test(std::string id, std::string json);
+    void apply_repos_sidebar_from_settings_json_for_test(const std::string& settings_json) {
+        apply_repos_sidebar_from_settings_json(settings_json);
+    }
+    void apply_tools_sidebar_data_for_test(const std::vector<std::string>& available_tools) {
+        apply_tools_sidebar_data(available_tools, {});
+    }
     void select_sidebar_agent_for_test(int index);
     void open_agent_view_for_test(const std::string& id);
     void close_agent_view_for_test();
@@ -252,6 +258,7 @@ class ChatApp {
     void apply_agent_sidebar_snapshot(const std::string& id, const std::string& json);
     void apply_tools_sidebar_data(const std::vector<std::string>& available_tools,
                                   const std::unordered_map<std::string, int>& counts);
+    void apply_repos_sidebar_from_settings_json(const std::string& settings_json);
     bool is_root_agent_id(const std::string& id) const;
     bool is_viewing_subagent() const { return !viewed_agent_id_.empty(); }
     bool agent_can_accept_user_input(const std::string& id) const;
@@ -288,6 +295,8 @@ class ChatApp {
     void stash_new_session_composer_draft();
     void apply_composer_after_session_nav(const std::string& project_root);
     void prompt_add_workspace_folder();
+    void prompt_add_project_repo(const std::string& project_root);
+    std::optional<std::string> pick_repo_directory();
     void prompt_create_project();
     void create_standalone_project(const std::string& name);
     void open_workspace_folder(const std::string& path);
@@ -309,6 +318,13 @@ class ChatApp {
     void open_thinking_picker();
     void refresh_mcp_sidebar();
     void refresh_tools_sidebar();
+    void refresh_repos_sidebar();
+    void rebuild_repos_sidebar_view();
+    bool is_tool_allowed_by_repos(const std::string& tool_name) const;
+    void toggle_sidebar_repo(int index);
+    void cycle_sidebar_repo_preset(int index, int delta);
+    void toggle_sidebar_repo_expand(int index);
+    void persist_sidebar_repos();
     void cycle_tool_permission(int index, int delta);
     void refresh_skills_sidebar();
     void refresh_decisions_sidebar();
@@ -431,6 +447,12 @@ class ChatApp {
     GraphPanel* graph_panel_ = nullptr;
     McpServerList* mcp_list_ = nullptr;
     SidebarCapabilitiesSection* capabilities_section_ = nullptr;
+    SidebarSectionList* repos_section_ = nullptr;
+    std::vector<SettingsModal::Draft::RepoEntry> sidebar_repos_;
+    std::vector<std::string> sidebar_repo_deny_tools_;
+    std::vector<SettingsModal::Draft::PermissionRule> sidebar_repo_perm_rules_;
+    std::vector<std::string> last_available_tools_;
+    std::string expanded_sidebar_repo_;
     SidebarSectionList* tools_section_ = nullptr;
     SidebarSectionList* skills_section_ = nullptr;
     SidebarSectionList* decisions_section_ = nullptr;

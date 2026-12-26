@@ -64,7 +64,7 @@ func (Verify) Run(ctx context.Context, args map[string]any) (string, error) {
 	}
 
 	rawPath, _ := args["path"].(string)
-	targetDir, err := resolveVerifyDir(rawPath)
+	targetDir, err := resolveVerifyDir(ctx, rawPath)
 	if err != nil {
 		return "", err
 	}
@@ -100,10 +100,10 @@ func (Verify) Run(ctx context.Context, args map[string]any) (string, error) {
 	}
 }
 
-func resolveVerifyDir(rawPath string) (string, error) {
+func resolveVerifyDir(ctx context.Context, rawPath string) (string, error) {
 	p := strings.TrimSpace(rawPath)
 	if p == "" {
-		if root := workspaceProjectRoot(); root != "" {
+		if root := workspaceProjectRootCtx(ctx); root != "" {
 			return root, nil
 		}
 		return os.Getwd()

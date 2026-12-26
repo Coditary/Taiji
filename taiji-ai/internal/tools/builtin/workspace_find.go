@@ -43,7 +43,7 @@ func (WorkspaceFind) Run(ctx context.Context, args map[string]any) (string, erro
 	}
 	root := strings.TrimSpace(stringArg(args, "path"))
 	if root == "" {
-		root = workspaceProjectRoot()
+		root = workspaceProjectRootCtx(ctx)
 		if root == "" || root == "." {
 			if home, err := os.UserHomeDir(); err == nil {
 				root = home

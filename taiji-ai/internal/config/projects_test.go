@@ -35,6 +35,37 @@ func TestRegisterProjectPreservesLocalFolderFlag(t *testing.T) {
 	}
 }
 
+func TestRegisterProjectPreservesProjectFlag(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	proj := filepath.Join(t.TempDir(), "notebooks", "test-proj")
+	if err := RegisterProjectNamed(proj, "Test", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Opening project settings (via taiji_workspace_open) calls RegisterProject(..., true).
+	// It must NOT downgrade an existing Project into a Folder.
+	if err := RegisterProject(proj, true); err != nil {
+		t.Fatal(err)
+	}
+
+	projects, err := VisibleProjects(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || cleanProjectRoot(projects[0].Root) != cleanProjectRoot(proj) {
+		t.Fatalf("projects = %#v, want project %q to stay in PROJECTS", projects, proj)
+	}
+	folders, err := VisibleFolders(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folders) != 0 {
+		t.Fatalf("folders = %#v, want empty (project must not move to FOLDERS)", folders)
+	}
+}
+
 func TestVisibleFoldersIncludesRegisteredFolderWithoutSessions(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

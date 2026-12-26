@@ -76,6 +76,15 @@ inline int run_all() {
             ++skipped;
             continue;
         }
+        if (const char* filter = std::getenv("TAIJI_TUI_TEST_FILTER");
+            filter != nullptr && filter[0] != '\0') {
+            const std::string name = test.name != nullptr ? test.name : "";
+            const std::string file = test.file != nullptr ? test.file : "";
+            if (name.find(filter) == std::string::npos && file.find(filter) == std::string::npos) {
+                ++skipped;
+                continue;
+            }
+        }
         std::cout << "[....] " << test.name << ' ';
         failures().clear();
         test.run();

@@ -1116,6 +1116,22 @@ void ChatApp::set_root() {
     image_preview_modal_ = shell->image_modal();
     new_project_modal_ = shell->new_project_modal();
     settings_modal_->set_handle(taiji_handle_);
+    settings_modal_->set_repo_dir_picker([this]() { return pick_repo_directory(); });
+    settings_modal_->set_workspace_folders_provider([this]() {
+        std::vector<SettingsModal::FolderOption> out;
+        if (session_nav_ != nullptr) {
+            for (const auto& g : session_nav_->folders()) {
+                if (g.root.empty()) {
+                    continue;
+                }
+                SettingsModal::FolderOption opt;
+                opt.name = g.name;
+                opt.path = g.root;
+                out.push_back(std::move(opt));
+            }
+        }
+        return out;
+    });
     settings_modal_->set_on_preview_baseline([this](const SettingsModal::Draft& draft) {
         preview_layout_baseline_ = draft;
     });
@@ -1182,6 +1198,8 @@ void ChatApp::set_root() {
             refresh_context_sidebar();
             refresh_session_sidebar();
             refresh_session_nav();
+            refresh_repos_sidebar();
+            refresh_tools_sidebar();
             refresh_mcp_sidebar();
             refresh_skills_sidebar();
             refresh_decisions_sidebar();
@@ -1636,6 +1654,17 @@ void ChatApp::set_root() {
 
     sidebar_body->add_child(std::make_unique<SidebarDivider>(theme_));
 
+    auto repos = std::make_unique<SidebarSectionList>(theme_);
+    repos->set_test_id(taiji::ui::test_id::kSidebarRepos);
+    repos->set_hide_item_glyph(true);
+    repos->set_max_visible_rows(8);
+    repos->set_default_collapsed(false);
+    repos->set_hide_when_empty(true);
+    repos->set_on_item_toggle([this](int index) { toggle_sidebar_repo(index); });
+    repos->set_on_item_cycle([this](int index, int delta) { cycle_sidebar_repo_preset(index, delta); });
+    repos->set_on_item_activate([this](int index) { toggle_sidebar_repo_expand(index); });
+    repos_section_ = repos.get();
+
     auto tools = std::make_unique<SidebarSectionList>(theme_);
     tools->set_test_id(taiji::ui::test_id::kSidebarTools);
     tools->set_hide_item_glyph(true);
@@ -1674,6 +1703,7 @@ void ChatApp::set_root() {
     auto capabilities = std::make_unique<SidebarCapabilitiesSection>(theme_);
     capabilities->set_test_id(taiji::ui::test_id::kSidebarCapabilities);
     capabilities_section_ = capabilities.get();
+    capabilities->add_subsection(std::move(repos));
     capabilities->add_subsection(std::move(tools));
     capabilities->add_subsection(std::move(mcp_list));
     capabilities->add_subsection(std::move(lsp));
@@ -1697,6 +1727,7 @@ void ChatApp::set_root() {
     actor_state_row_->set_collapse_when_empty(true);
 
     apply_sidebar_section_labels();
+    refresh_repos_sidebar();
     refresh_tools_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
@@ -1760,6 +1791,9 @@ void ChatApp::set_root() {
         return out;
     };
     session_nav->set_open_search_handler([this]() { open_search_modal(); });
+    session_nav->set_add_repo_handler([this](const std::string& project_root) {
+        prompt_add_project_repo(project_root);
+    });
     session_nav->set_reorder_sections_handler([this, encode_json_string_array](const std::vector<std::string>& sections) {
         if (taiji_handle_ == 0) {
             return;
@@ -1876,6 +1910,8 @@ void ChatApp::apply_bootstrap_handle(uint64_t handle, const std::string& error) 
     refresh_input_model_info();
     refresh_context_sidebar();
     refresh_session_sidebar();
+    refresh_repos_sidebar();
+    refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
@@ -1917,6 +1953,8 @@ void ChatApp::apply_runtime_ready() {
     footer_text_ = ui_footer_shortcuts_for_state(vim_modal_enabled_, input_mode_);
     focus_input();
     refresh_context_sidebar();
+    refresh_repos_sidebar();
+    refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
@@ -3756,6 +3794,11 @@ void ChatApp::apply_sidebar_section_labels() {
         capabilities_section_->set_count_pattern(
             text("sidebar.capabilities_section_count", "CAPABILITIES ({count})"));
     }
+    if (repos_section_ != nullptr) {
+        repos_section_->set_title(text("sidebar.repos_section", "Repos"));
+        repos_section_->set_count_pattern(text("sidebar.repos_section_count", "Repos ({count})"));
+        repos_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
     if (tools_section_ != nullptr) {
         tools_section_->set_title(text("sidebar.tools_section", "Tools"));
         tools_section_->set_count_pattern(text("sidebar.tools_section_count", "Tools ({count})"));
@@ -3790,6 +3833,9 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
                                        const std::unordered_map<std::string, int>& counts) {
     if (tools_section_ == nullptr) {
         return;
+    }
+    if (!available_tools.empty()) {
+        last_available_tools_ = available_tools;
     }
     std::string default_policy = "ASK";
     std::vector<std::pair<std::string, std::string>> perm_rules;
@@ -3872,7 +3918,7 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
     if (!available_tools.empty()) {
         entries.reserve(available_tools.size());
         for (const std::string& name : available_tools) {
-            if (name.empty() || name == "turn_route") {
+            if (name.empty() || name == "turn_route" || !is_tool_allowed_by_repos(name)) {
                 continue;
             }
             const auto it = counts.find(name);
@@ -3880,7 +3926,7 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
         }
     } else {
         for (const auto& [name, count] : counts) {
-            if (name.empty() || name == "turn_route") {
+            if (name.empty() || name == "turn_route" || !is_tool_allowed_by_repos(name)) {
                 continue;
             }
             entries.emplace_back(name, count);
@@ -3912,6 +3958,342 @@ void ChatApp::apply_tools_sidebar_data(const std::vector<std::string>& available
         capabilities_section_->mark_dirty();
         capabilities_section_->mark_layout_dirty();
     }
+}
+
+namespace {
+
+std::string sidebar_abbreviate_home(const std::string& path) {
+    const char* home_env = std::getenv("HOME");
+    if (home_env == nullptr || *home_env == '\0') {
+        return path;
+    }
+    const std::string home(home_env);
+    if (path == home) {
+        return "~";
+    }
+    if (path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+        (path[home.size()] == '/' || path[home.size()] == '\\')) {
+        return "~" + path.substr(home.size());
+    }
+    return path;
+}
+
+std::string sidebar_repo_preset_badge(const std::string& preset) {
+    if (preset == "read_only") {
+        return "RO";
+    }
+    if (preset == "full") {
+        return "SH";
+    }
+    return "RW";
+}
+
+std::string sidebar_repo_preset_badge_kind(const std::string& preset) {
+    if (preset == "read_only") {
+        return "ro";
+    }
+    if (preset == "full") {
+        return "sh";
+    }
+    return "rw";
+}
+
+bool is_repo_read_tool_name(const std::string& tool) {
+    static const char* kRead[] = {
+        "list_dir", "glob_search", "workspace_find", "grep", "read_file",
+        "go_symbol_intel", "symbol_lookup", "file_outline", "git_inspect", "read_lints",
+    };
+    for (const char* name : kRead) {
+        if (tool == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_repo_edit_tool_name(const std::string& tool) {
+    static const char* kEdit[] = {
+        "write_file", "edit_file", "batch_edit", "manage_file", "delete_file", "edit_notebook",
+    };
+    for (const char* name : kEdit) {
+        if (tool == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_repo_shell_tool_name(const std::string& tool) {
+    static const char* kShell[] = {"shell", "bg_process", "run_tests", "verify"};
+    for (const char* name : kShell) {
+        if (tool == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool repo_allows_tool_by_preset(const SettingsModal::Draft::RepoEntry& repo, const std::string& tool_name) {
+    if (!repo.enabled || !repo.exists) {
+        return false;
+    }
+    auto it = repo.tools.find(tool_name);
+    if (it != repo.tools.end() && !it->second.empty()) {
+        return it->second != "deny";
+    }
+    auto star = repo.tools.find("*");
+    if (star != repo.tools.end() && !star->second.empty()) {
+        return star->second != "deny";
+    }
+    if (repo.preset == "full") {
+        return true;
+    }
+    if (repo.preset == "read_only") {
+        return is_repo_read_tool_name(tool_name);
+    }
+    return is_repo_read_tool_name(tool_name) || is_repo_edit_tool_name(tool_name);
+}
+
+} // namespace
+
+bool ChatApp::is_tool_allowed_by_repos(const std::string& tool_name) const {
+    if (sidebar_repos_.empty()) {
+        return true;
+    }
+    if (!is_repo_read_tool_name(tool_name) && !is_repo_edit_tool_name(tool_name) &&
+        !is_repo_shell_tool_name(tool_name)) {
+        return true;
+    }
+    for (const auto& repo : sidebar_repos_) {
+        if (repo_allows_tool_by_preset(repo, tool_name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ChatApp::rebuild_repos_sidebar_view() {
+    if (repos_section_ == nullptr) {
+        return;
+    }
+    auto tool_denied = [&](const std::string& tool_name) -> bool {
+        if (std::find(sidebar_repo_deny_tools_.begin(), sidebar_repo_deny_tools_.end(), tool_name) !=
+            sidebar_repo_deny_tools_.end()) {
+            return true;
+        }
+        std::string effect;
+        for (const auto& rule : sidebar_repo_perm_rules_) {
+            const bool res_match = rule.resource.empty() || rule.resource == "*";
+            if (res_match && (rule.action == "*" || rule.action == tool_name) && !rule.effect.empty()) {
+                effect = rule.effect;
+            }
+        }
+        return effect == "deny";
+    };
+    auto preset_blocked_by_tools = [&](const std::string& preset) -> bool {
+        if (preset == "read_only") {
+            return tool_denied("read_file");
+        }
+        const bool edit_blocked = tool_denied("write_file") || tool_denied("edit_file") ||
+                                  tool_denied("batch_edit") || tool_denied("manage_file");
+        if (preset == "full") {
+            const bool shell_blocked = tool_denied("shell") || tool_denied("run_tests") ||
+                                       tool_denied("verify") || tool_denied("bg_process");
+            return edit_blocked || shell_blocked;
+        }
+        return edit_blocked;
+    };
+
+    std::vector<SidebarListItem> items;
+    items.reserve(sidebar_repos_.size());
+    int enabled_count = 0;
+    bool any_enabled_warn_or_missing = false;
+    for (const auto& repo : sidebar_repos_) {
+        SidebarListItem item;
+        item.id = repo.name;
+        item.label = repo.name;
+        item.dimmed = !repo.enabled;
+        item.expanded = (!expanded_sidebar_repo_.empty() && expanded_sidebar_repo_ == repo.name);
+        if (!repo.path.empty()) {
+            item.sub_text = sidebar_abbreviate_home(repo.path);
+            if (!repo.description.empty()) {
+                item.sub_text += "\n" + repo.description;
+            }
+        } else if (!repo.description.empty()) {
+            item.sub_text = repo.description;
+        }
+
+        if (!repo.enabled) {
+            item.badge_text = repo.exists ? sidebar_repo_preset_badge(repo.preset) : "!";
+            item.badge_kind = repo.exists ? "dim" : "deny";
+            item.status_text = "○";
+            item.status_kind = repo.exists ? "idle" : "deny";
+        } else {
+            ++enabled_count;
+            if (!repo.exists) {
+                item.badge_text = "!";
+                item.badge_kind = "deny";
+                item.status_text = "●";
+                item.status_kind = "deny";
+                any_enabled_warn_or_missing = true;
+            } else if (preset_blocked_by_tools(repo.preset)) {
+                item.badge_text = sidebar_repo_preset_badge(repo.preset);
+                item.badge_kind = "warn";
+                item.status_text = "◐";
+                item.status_kind = "warn";
+                any_enabled_warn_or_missing = true;
+            } else {
+                item.badge_text = sidebar_repo_preset_badge(repo.preset);
+                item.badge_kind = sidebar_repo_preset_badge_kind(repo.preset);
+                item.status_text = "●";
+                item.status_kind = "ok";
+            }
+        }
+        items.push_back(std::move(item));
+    }
+
+    const int total = static_cast<int>(sidebar_repos_.size());
+    const std::string base_title =
+        ui_shell("sidebar.repos_section").empty() ? std::string("Repos") : ui_shell("sidebar.repos_section");
+    if (total > 0) {
+        repos_section_->set_heading_override(
+            base_title + " (" + std::to_string(enabled_count) + "/" + std::to_string(total) + ")");
+        if (enabled_count == 0) {
+            repos_section_->set_header_badge("○", "idle");
+        } else if (enabled_count == total && !any_enabled_warn_or_missing) {
+            repos_section_->set_header_badge("●", "ok");
+        } else {
+            repos_section_->set_header_badge("◐", "warn");
+        }
+    } else {
+        repos_section_->set_heading_override("");
+        repos_section_->set_header_badge("", "");
+    }
+    repos_section_->set_active_count_override(enabled_count);
+    repos_section_->set_rich_items(std::move(items));
+    if (!last_available_tools_.empty()) {
+        apply_tools_sidebar_data(last_available_tools_, session_tool_counts_);
+    }
+    if (capabilities_section_ != nullptr) {
+        capabilities_section_->mark_dirty();
+        capabilities_section_->mark_layout_dirty();
+    }
+}
+
+void ChatApp::apply_repos_sidebar_from_settings_json(const std::string& settings_json) {
+    if (repos_section_ == nullptr) {
+        return;
+    }
+    SettingsModal::Draft draft;
+    settings_parse_draft(settings_json, draft);
+    sidebar_repos_ = std::move(draft.repos);
+    sidebar_repo_deny_tools_ = std::move(draft.builtin_tools_deny);
+    sidebar_repo_perm_rules_ = std::move(draft.permissions);
+    if (!expanded_sidebar_repo_.empty()) {
+        const bool still_exists = std::any_of(sidebar_repos_.begin(), sidebar_repos_.end(),
+                                              [&](const auto& r) { return r.name == expanded_sidebar_repo_; });
+        if (!still_exists) {
+            expanded_sidebar_repo_.clear();
+        }
+    }
+    rebuild_repos_sidebar_view();
+}
+
+void ChatApp::persist_sidebar_repos() {
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    char scope_buf[] = "project";
+    char* raw = taiji_settings_get_local(taiji_handle_, scope_buf);
+    if (raw == nullptr) {
+        return;
+    }
+    const std::string settings_json(raw);
+    std::free(raw);
+    SettingsModal::Draft draft;
+    settings_parse_draft(settings_json, draft);
+    draft.scope = "project";
+    draft.repos = sidebar_repos_;
+    const std::string payload = SettingsModal::build_apply_json_for_draft(draft, false);
+    std::vector<char> buf(payload.begin(), payload.end());
+    buf.push_back('\0');
+    taiji_settings_apply(taiji_handle_, buf.data());
+}
+
+void ChatApp::toggle_sidebar_repo(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_repos_.size())) {
+        return;
+    }
+    auto& repo = sidebar_repos_[static_cast<std::size_t>(index)];
+    repo.enabled = !repo.enabled;
+    persist_sidebar_repos();
+    rebuild_repos_sidebar_view();
+    if (repos_section_ != nullptr) {
+        repos_section_->set_selected_index(index);
+    }
+    set_footer_status(repo.name + (repo.enabled ? " → On" : " → Off"));
+    app_.repaint_all();
+}
+
+void ChatApp::cycle_sidebar_repo_preset(int index, int delta) {
+    if (index < 0 || index >= static_cast<int>(sidebar_repos_.size())) {
+        return;
+    }
+    static const char* kOrder[] = {"read_only", "read_edit", "full"};
+    auto& repo = sidebar_repos_[static_cast<std::size_t>(index)];
+    int cur = 1;
+    if (repo.preset == "read_only") {
+        cur = 0;
+    } else if (repo.preset == "full") {
+        cur = 2;
+    }
+    const int next = (cur + (delta >= 0 ? 1 : 2)) % 3;
+    repo.preset = kOrder[next];
+    persist_sidebar_repos();
+    rebuild_repos_sidebar_view();
+    if (repos_section_ != nullptr) {
+        repos_section_->set_selected_index(index);
+    }
+    set_footer_status(repo.name + " → " + sidebar_repo_preset_badge(repo.preset));
+    app_.repaint_all();
+}
+
+void ChatApp::toggle_sidebar_repo_expand(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_repos_.size())) {
+        return;
+    }
+    const std::string& name = sidebar_repos_[static_cast<std::size_t>(index)].name;
+    if (expanded_sidebar_repo_ == name) {
+        expanded_sidebar_repo_.clear();
+    } else {
+        expanded_sidebar_repo_ = name;
+    }
+    rebuild_repos_sidebar_view();
+    if (repos_section_ != nullptr) {
+        repos_section_->set_selected_index(index);
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::refresh_repos_sidebar() {
+    if (repos_section_ == nullptr) {
+        return;
+    }
+    if (taiji_handle_ == 0) {
+        sidebar_repos_.clear();
+        rebuild_repos_sidebar_view();
+        return;
+    }
+    char scope_buf[] = "project";
+    char* raw = taiji_settings_get_local(taiji_handle_, scope_buf);
+    if (raw == nullptr) {
+        sidebar_repos_.clear();
+        rebuild_repos_sidebar_view();
+        return;
+    }
+    const std::string settings_json(raw);
+    std::free(raw);
+    apply_repos_sidebar_from_settings_json(settings_json);
 }
 
 void ChatApp::refresh_tools_sidebar() {
@@ -5223,6 +5605,7 @@ void ChatApp::branch_turn(std::size_t turn_index) {
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
+    refresh_repos_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_status_footer();
@@ -6247,6 +6630,7 @@ void ChatApp::refresh_all_agent_sidebar_panels() {
         }
     }
     refresh_context_sidebar();
+    refresh_repos_sidebar();
     refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
@@ -7537,6 +7921,7 @@ void ChatApp::reload_turns_from_backend() {
             clear_turn_view(idx);
         }
     }
+    refresh_repos_sidebar();
     refresh_tools_sidebar();
     request_chat_layout_refresh();
     sync_empty_state();
@@ -7667,6 +8052,8 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
+    refresh_repos_sidebar();
+    refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
@@ -7693,19 +8080,25 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
         const std::string open_label = ui_shell("folder_menu.open");
         const std::string new_label = ui_shell("folder_menu.new_chat");
         const std::string delete_label = ui_shell("folder_menu.delete");
-        menu->set_items({
-            SessionContextMenu::Item{open_label.empty() ? "Open folder" : open_label,
-                                     [this, project]() { open_workspace_folder(project); }},
-            SessionContextMenu::Item{new_label.empty() ? "New chat" : new_label,
-                                     [this, project]() { create_new_session(project); }},
-            SessionContextMenu::Item{settings_text,
-                                     [this, project]() {
-                                         open_workspace_folder(project);
-                                         open_settings_surface(SettingsModal::Surface::Project);
-                                     }},
-            SessionContextMenu::Item{delete_label.empty() ? "Remove" : delete_label,
-                                     [this, project]() { delete_project(project); }},
-        });
+        const bool is_project = session_nav_ != nullptr && session_nav_->is_project(project);
+        std::vector<SessionContextMenu::Item> items;
+        items.push_back(SessionContextMenu::Item{open_label.empty() ? "Open folder" : open_label,
+                                                 [this, project]() { open_workspace_folder(project); }});
+        items.push_back(SessionContextMenu::Item{new_label.empty() ? "New chat" : new_label,
+                                                 [this, project]() { create_new_session(project); }});
+        if (is_project) {
+            const std::string add_repo_label = ui_shell("folder_menu.add_repo");
+            items.push_back(SessionContextMenu::Item{add_repo_label.empty() ? "Add Repo" : add_repo_label,
+                                                     [this, project]() { prompt_add_project_repo(project); }});
+        }
+        items.push_back(SessionContextMenu::Item{settings_text,
+                                                 [this, project]() {
+                                                     open_workspace_folder(project);
+                                                     open_settings_surface(SettingsModal::Surface::Project);
+                                                 }});
+        items.push_back(SessionContextMenu::Item{delete_label.empty() ? "Remove" : delete_label,
+                                                 [this, project]() { delete_project(project); }});
+        menu->set_items(std::move(items));
         menu->show(position);
         app_.repaint_all();
         return;
@@ -7965,6 +8358,44 @@ void ChatApp::prompt_add_workspace_folder() {
     open_workspace_folder(*path);
 }
 
+std::optional<std::string> ChatApp::pick_repo_directory() {
+    return pick_directory_dialog();
+}
+
+void ChatApp::prompt_add_project_repo(const std::string& project_root) {
+    if (taiji_handle_ == 0 || project_root.empty()) {
+        return;
+    }
+    const std::optional<std::string> path = pick_directory_dialog();
+    if (!path.has_value() || path->empty()) {
+        return;
+    }
+    char* error = nullptr;
+    const int ok = taiji_project_add_repo(
+        taiji_handle_,
+        const_cast<char*>(project_root.c_str()),
+        const_cast<char*>(path->c_str()),
+        const_cast<char*>(""),
+        &error);
+    if (ok == 0) {
+        if (error != nullptr) {
+            set_footer_status(std::string("Could not add repository: ") + format_ui_error_inline(error));
+            std::free(error);
+        }
+        return;
+    }
+    if (error != nullptr) {
+        std::free(error);
+    }
+    std::string label = *path;
+    const std::size_t slash = label.find_last_of("/\\");
+    if (slash != std::string::npos && slash + 1 < label.size()) {
+        label = label.substr(slash + 1);
+    }
+    set_footer_status("Added repository: " + label);
+    refresh_repos_sidebar();
+}
+
 void ChatApp::open_workspace_folder(const std::string& path) {
     if (taiji_handle_ == 0 || path.empty()) {
         return;
@@ -8015,6 +8446,8 @@ void ChatApp::open_workspace_folder(const std::string& path) {
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
+    refresh_repos_sidebar();
+    refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();
@@ -8128,6 +8561,8 @@ void ChatApp::create_new_session(const std::string& project_root) {
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
+    refresh_repos_sidebar();
+    refresh_tools_sidebar();
     refresh_mcp_sidebar();
     refresh_skills_sidebar();
     refresh_decisions_sidebar();

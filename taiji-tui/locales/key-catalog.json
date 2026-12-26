@@ -24,7 +24,7 @@
     "vi",
     "tr"
   ],
-  "key_count": 529,
+  "key_count": 536,
   "keys_by_module": {
     "common": [
       "actor_picker.filter_placeholder",
@@ -75,6 +75,8 @@
       "categories.general",
       "categories.general_short",
       "categories.model",
+      "categories.repositories",
+      "categories.repositories_short",
       "categories.shortcuts",
       "categories.shortcuts_short",
       "categories.tools",
@@ -101,6 +103,7 @@
       "empty.packs_none",
       "empty.pending_none",
       "empty.permissions_none",
+      "empty.repositories_none",
       "empty.skills_none",
       "empty.web_accounts_none",
       "manage_user_dialog.confirm_delete_hint",
@@ -361,6 +364,7 @@
       "sections.pending_requests",
       "sections.permissions",
       "sections.prompt",
+      "sections.repositories",
       "sections.skills",
       "sections.speech_to_text",
       "sections.theme",
@@ -411,6 +415,7 @@
       "empty.quick_index_codebase",
       "empty.uncommitted_many",
       "empty.uncommitted_one",
+      "folder_menu.add_repo",
       "folder_menu.delete",
       "folder_menu.new_chat",
       "folder_menu.open",
@@ -446,6 +451,8 @@
       "sidebar.no_sessions",
       "sidebar.projects",
       "sidebar.projects_menu_hint",
+      "sidebar.repos_section",
+      "sidebar.repos_section_count",
       "sidebar.search",
       "sidebar.skills",
       "sidebar.skills_section",
@@ -797,6 +804,16 @@
     },
     {
       "module": "settings",
+      "key": "categories.repositories",
+      "en": "Repos"
+    },
+    {
+      "module": "settings",
+      "key": "categories.repositories_short",
+      "en": "Repos"
+    },
+    {
+      "module": "settings",
       "key": "categories.shortcuts",
       "en": "Keyboard Shortcuts"
     },
@@ -924,6 +941,11 @@
       "module": "settings",
       "key": "empty.permissions_none",
       "en": "(no extra rules)"
+    },
+    {
+      "module": "settings",
+      "key": "empty.repositories_none",
+      "en": "(no repos added yet)"
     },
     {
       "module": "settings",
@@ -2227,6 +2249,11 @@
     },
     {
       "module": "settings",
+      "key": "sections.repositories",
+      "en": "Repos"
+    },
+    {
+      "module": "settings",
       "key": "sections.skills",
       "en": "Skills"
     },
@@ -2467,6 +2494,11 @@
     },
     {
       "module": "shell",
+      "key": "folder_menu.add_repo",
+      "en": "Add Repo"
+    },
+    {
+      "module": "shell",
       "key": "folder_menu.delete",
       "en": "Remove"
     },
@@ -2639,6 +2671,16 @@
       "module": "shell",
       "key": "sidebar.projects_menu_hint",
       "en": "R-Click: menu"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.repos_section",
+      "en": "Repos"
+    },
+    {
+      "module": "shell",
+      "key": "sidebar.repos_section_count",
+      "en": "Repos ({count})"
     },
     {
       "module": "shell",

@@ -334,6 +334,34 @@ categories:
             tier: narrow_only
             web_status: planned
 
+  - id: repositories
+    label: "Repos"
+    owner_surface: project
+    override_surfaces: []
+    sections:
+      - id: repositories
+        title: "Repos"
+        fields:
+          - id: repo_entry
+            label: "<repo_alias> [git]"
+            control: repo_list_item
+            owner_surface: project
+            override_surfaces: []
+            tier: admin_only
+            web_status: planned
+            fields:
+              - { id: repo_name, label: "Alias", control: text }
+              - { id: repo_path, label: "Path", control: text }
+              - { id: repo_description, label: "Description", control: text }
+              - { id: repo_enabled, label: "Enabled", control: toggle }
+              - id: repo_preset
+                label: "Permissions"
+                control: select
+                values: ["read_only", "read_edit", "full"]
+                labels: { "read_only": "Read-Only", "read_edit": "Read+Edit", "full": "Full/Shell" }
+              - { id: repo_remove, label: "Remove", control: action }
+          - { id: repo_add, label: "Add Repo", control: action, owner_surface: project, override_surfaces: [], tier: admin_only, web_status: planned }
+
   - id: audio
     label: "Audio & Speech"
     sections:

@@ -147,6 +147,35 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 	}
 	toolReg := dynamic.ExtendRegistry(req.Tools, req.Session, req.WorkDir)
+	var projectRepos []taijicfg.ProjectRepo
+	if req.Config != nil {
+		projectRepos = taijicfg.NormalizeRepos(req.Config.Repos)
+		if len(projectRepos) > 0 {
+			globalDenied := map[string]bool{}
+			for _, name := range agentRT.BuiltinToolsDeny {
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					globalDenied[trimmed] = true
+				}
+			}
+			for _, toolName := range RepoScopedTools() {
+				effect := ""
+				for _, rule := range req.Config.Permissions {
+					res := strings.TrimSpace(rule.Resource)
+					if res != "" && res != "*" {
+						continue
+					}
+					act := strings.TrimSpace(rule.Action)
+					if act == "*" || act == toolName {
+						effect = strings.ToLower(strings.TrimSpace(rule.Effect))
+					}
+				}
+				if effect == "deny" {
+					globalDenied[toolName] = true
+				}
+			}
+			toolReg = wrapRegistryForReposWithDenied(toolReg, projectRepos, globalDenied)
+		}
+	}
 	allToolDefs := filterProviderTools(toolReg, agentRT)
 	toolDefs := allToolDefs
 	var deferredTools []deferredToolEntry
@@ -191,6 +220,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 		if shouldUseThoughtChain(req.Goal, cotMode) {
 			systemPrompt += "\n\n" + chainOnePerMessageAppendix()
+		}
+		if appendix := taijicfg.FormatReposSystemPrompt(projectRepos); appendix != "" {
+			systemPrompt += "\n\n" + appendix
 		}
 		if appendix, err := loadAgentsAppendix(projectWorkspaceRoot(req)); err != nil {
 			return nil, err

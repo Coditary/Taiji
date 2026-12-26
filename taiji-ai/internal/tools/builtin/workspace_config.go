@@ -1,11 +1,36 @@
 package builtin
 
 import (
+	"context"
+	"strings"
 	"sync"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/rag"
 )
+
+type workspaceRootCtxKey struct{}
+
+// WithWorkspaceProjectRoot overrides the workspace root for a single tool invocation.
+func WithWorkspaceProjectRoot(ctx context.Context, root string) context.Context {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, workspaceRootCtxKey{}, root)
+}
+
+func workspaceProjectRootCtx(ctx context.Context) string {
+	if ctx != nil {
+		if root, ok := ctx.Value(workspaceRootCtxKey{}).(string); ok && strings.TrimSpace(root) != "" {
+			return root
+		}
+	}
+	return workspaceProjectRoot()
+}
 
 var workspaceCfg struct {
 	mu           sync.RWMutex

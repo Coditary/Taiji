@@ -71,6 +71,9 @@ func (RunTests) Run(ctx context.Context, args map[string]any) (string, error) {
 		goArgs = append(goArgs, "-race")
 	}
 	cmd := exec.CommandContext(runCtx, "go", goArgs...)
+	if root := workspaceProjectRootCtx(ctx); root != "" && root != "." {
+		cmd.Dir = root
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

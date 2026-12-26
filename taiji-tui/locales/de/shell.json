@@ -10,6 +10,8 @@
     "agent_laya": "Agent & LAYA",
     "capabilities_section": "FÄHIGKEITEN",
     "capabilities_section_count": "FÄHIGKEITEN ({count})",
+    "repos_section": "Repos",
+    "repos_section_count": "Repos ({count})",
     "tools_section": "Tools",
     "tools_section_count": "Tools ({count})",
     "skills": "Fertigkeiten",
@@ -61,6 +63,7 @@
   "folder_menu": {
     "open": "Ordner öffnen",
     "new_chat": "Neuer Chat",
+    "add_repo": "Repo hinzufügen",
     "delete": "Entfernen"
   },
   "footer": {

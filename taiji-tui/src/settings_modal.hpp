@@ -5,7 +5,10 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 class SettingsModal : public tuinator::Widget {
@@ -22,6 +25,7 @@ class SettingsModal : public tuinator::Widget {
         Model,
         AgentBehaviour,
         ToolsSkills,
+        Repositories,
         Audio,
         Appearance,
         Shortcuts,
@@ -114,6 +118,18 @@ class SettingsModal : public tuinator::Widget {
             std::string effect = "ask";
         };
         std::vector<PermissionRule> permissions;
+        struct RepoEntry {
+            std::string name;
+            std::string path;
+            std::string description;
+            std::string preset = "read_edit"; // "read_only" | "read_edit" | "full"
+            bool enabled = true;
+            bool is_git = false;
+            bool exists = true;
+            std::map<std::string, std::string> tools; // optional legacy overrides
+        };
+        std::vector<RepoEntry> repos;
+        std::vector<std::string> repo_tools_available;
         bool decisions_enabled = true;
         bool memory_enabled = true;
         std::string project_default_provider;
@@ -206,6 +222,16 @@ class SettingsModal : public tuinator::Widget {
     /// Live preview while editing (e.g. chat width) before Ctrl+S applies.
     void set_on_preview(std::function<void(const Draft&)> callback);
     void set_on_preview_baseline(std::function<void(const Draft&)> callback);
+    void set_repo_dir_picker(std::function<std::optional<std::string>()> picker) {
+        repo_dir_picker_ = std::move(picker);
+    }
+    struct FolderOption {
+        std::string name;
+        std::string path;
+    };
+    void set_workspace_folders_provider(std::function<std::vector<FolderOption>()> provider) {
+        workspace_folders_provider_ = std::move(provider);
+    }
     /// Theme swaps do not change row sizes. Width, locale, and message chrome do.
     static bool preview_needs_chat_layout(const Draft& applied, const Draft& next);
     void open();
@@ -232,6 +258,8 @@ class SettingsModal : public tuinator::Widget {
     void select_look_setting_for_test(const std::string& enum_key);
     const Draft& draft_for_test() const { return draft_; }
     void set_draft_for_test(const Draft& draft) { draft_ = draft; rebuild_rows(); }
+    std::string build_settings_json_for_test() const { return build_apply_json(); }
+    static std::string build_apply_json_for_draft(const Draft& draft, bool chat_only = false);
     void persist_chat_ui_theme(const std::string& theme_id);
     void sync_pointer_from_screen(tuinator::Point root_point);
     /// Periodically refreshes live state (e.g. pending web profile requests) while open.
@@ -314,6 +342,8 @@ class SettingsModal : public tuinator::Widget {
         int pack_index = -1;
         int permission_index = -1;
         int web_user_index = -1;
+        int repo_index = -1;
+        std::string repo_tool_name;
     };
 
     void reload_from_backend();
@@ -393,11 +423,14 @@ class SettingsModal : public tuinator::Widget {
     std::string model_display_text(const std::string& model) const;
     std::string current_model_id() const;
     void toggle_scope();
-    enum class FuzzyPickerMode { Model, Provider, Theme, EnumOption };
+    enum class FuzzyPickerMode { Model, Provider, Theme, EnumOption, RepoAdd };
 
     void open_model_fuzzy();
     void open_provider_fuzzy(bool project_scope);
     void open_enum_fuzzy(int row);
+    void open_repo_add_fuzzy();
+    void rebuild_repo_add_entries();
+    bool complete_repo_add_path_tab();
     bool enum_option_index_and_count(const Row& row, int& out_index, int& out_count) const;
     bool numeric_at_min(const Row& row) const;
     bool numeric_at_max(const Row& row) const;
@@ -434,7 +467,7 @@ class SettingsModal : public tuinator::Widget {
     bool hit_content_row_for_hint(tuinator::Point local, int& row) const;
     bool content_row_click_on_value(tuinator::Point local) const;
     bool hit_footer(tuinator::Point local, bool& apply) const;
-    void json_escape_append(std::string& out, const std::string& value) const;
+    static void json_escape_append(std::string& out, const std::string& value);
     void note_dirty();
     bool is_dirty() const;
     void capture_saved_snapshot();
@@ -445,6 +478,11 @@ class SettingsModal : public tuinator::Widget {
     std::function<void(bool applied)> on_closed_;
     std::function<void(const Draft&)> on_preview_;
     std::function<void(const Draft&)> on_preview_baseline_;
+    std::function<std::optional<std::string>()> repo_dir_picker_;
+    std::function<std::vector<FolderOption>()> workspace_folders_provider_;
+    int expanded_repo_ = -1;
+    int confirm_remove_repo_ = -1;
+    bool confirm_discard_ = false;
     bool open_ = false;
     Surface surface_ = Surface::Personal;
     Category category_ = Category::General;

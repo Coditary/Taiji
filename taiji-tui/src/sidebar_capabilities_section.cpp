@@ -21,6 +21,18 @@ tuinator::Style row_fill_style() {
 
 constexpr int kIndentCols = 2;
 
+bool is_child_visible(const tuinator::Widget* child) {
+    if (child == nullptr) {
+        return false;
+    }
+    if (const auto* list = dynamic_cast<const SidebarSectionList*>(child)) {
+        if (list->hidden_when_empty() && list->items().empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 SidebarCapabilitiesSection::SidebarCapabilitiesSection(tuinator::Theme theme) : theme_(std::move(theme)) {}
@@ -63,7 +75,7 @@ int SidebarCapabilitiesSection::total_count() const {
     int total = 0;
     for (const auto& child : children_) {
         if (const auto* list = dynamic_cast<const SidebarSectionList*>(child.get())) {
-            total += static_cast<int>(list->items().size());
+            total += list->active_count();
         } else if (const auto* mcp = dynamic_cast<const McpServerList*>(child.get())) {
             total += mcp->count();
         }
@@ -85,6 +97,9 @@ tuinator::Size SidebarCapabilitiesSection::preferred_size() const {
     }
     int height = 1;
     for (const auto& child : children_) {
+        if (!is_child_visible(child.get())) {
+            continue;
+        }
         height += std::max(1, child->preferred_size().height);
     }
     return {12, height};
@@ -102,6 +117,10 @@ void SidebarCapabilitiesSection::layout(tuinator::Rect bounds) {
     const int child_x = bounds.x + std::min(kIndentCols, std::max(0, bounds.width));
     const int child_w = std::max(0, bounds.width - (child_x - bounds.x));
     for (const auto& child : children_) {
+        if (!is_child_visible(child.get())) {
+            child->layout({child_x, y, 0, 0});
+            continue;
+        }
         const int h = std::max(1, child->preferred_size().height);
         child->layout({child_x, y, child_w, h});
         y += h;
@@ -144,6 +163,9 @@ void SidebarCapabilitiesSection::paint(tuinator::PaintContext& ctx) const {
         return;
     }
     for (const auto& child : children_) {
+        if (!is_child_visible(child.get())) {
+            continue;
+        }
         const tuinator::Rect cb = child->bounds();
         if (cb.width <= 0 || cb.height <= 0) {
             continue;
@@ -162,6 +184,9 @@ tuinator::Widget* SidebarCapabilitiesSection::hit_test(tuinator::Point point) {
     }
     if (!collapsed_) {
         for (const auto& child : children_) {
+            if (!is_child_visible(child.get())) {
+                continue;
+            }
             if (tuinator::Widget* hit = child->hit_test(point)) {
                 return hit;
             }
@@ -175,6 +200,9 @@ tuinator::Widget* SidebarCapabilitiesSection::hit_test_focusable(tuinator::Point
         return nullptr;
     }
     for (const auto& child : children_) {
+        if (!is_child_visible(child.get())) {
+            continue;
+        }
         if (tuinator::Widget* hit = child->hit_test_focusable(point)) {
             return hit;
         }
@@ -187,6 +215,9 @@ void SidebarCapabilitiesSection::collect_focusable(std::vector<tuinator::Widget*
         return;
     }
     for (const auto& child : children_) {
+        if (!is_child_visible(child.get())) {
+            continue;
+        }
         child->collect_focusable(out);
     }
 }

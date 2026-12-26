@@ -41,6 +41,7 @@ inline constexpr const char* kContextPanel = "context.panel";
 inline constexpr const char* kContextBreakdown = "context.breakdown";
 inline constexpr const char* kSidebarActorState = "sidebar.actor-state";
 inline constexpr const char* kSidebarCapabilities = "sidebar.capabilities";
+inline constexpr const char* kSidebarRepos = "sidebar.repos";
 inline constexpr const char* kSidebarTools = "sidebar.tools";
 inline constexpr const char* kSidebarMcp = "sidebar.mcp";
 inline constexpr const char* kSidebarSkills = "sidebar.skills";

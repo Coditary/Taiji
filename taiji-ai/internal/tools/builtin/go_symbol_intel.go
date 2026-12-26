@@ -46,14 +46,14 @@ func (GoSymbolIntel) Parameters() map[string]any {
 	}
 }
 
-func (GoSymbolIntel) Run(_ context.Context, args map[string]any) (string, error) {
+func (GoSymbolIntel) Run(ctx context.Context, args map[string]any) (string, error) {
 	action := strings.ToLower(strings.TrimSpace(stringArg(args, "action")))
 	dir := strings.TrimSpace(stringArg(args, "dir"))
 	if dir == "" {
 		dir = strings.TrimSpace(stringArg(args, "pkg"))
 	}
 	if dir == "" {
-		dir = workspaceProjectRoot()
+		dir = workspaceProjectRootCtx(ctx)
 	}
 	symbol := strings.TrimSpace(stringArg(args, "symbol"))
 

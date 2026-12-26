@@ -11,7 +11,9 @@
 #include <libtaiji.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <vector>
 #include <cmath>
 #include <iomanip>
@@ -22,6 +24,136 @@ namespace {
 std::string settings_section_label(const char* key, const std::string& fallback) {
     const std::string translated = ui_tr("settings", std::string("sections.") + key);
     return translated.empty() ? fallback : translated;
+}
+
+std::string lower_ascii(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
+}
+
+std::string repo_preset_label(const std::string& raw) {
+    if (raw == "read_only") {
+        return "Read-Only";
+    }
+    if (raw == "full") {
+        return "Full/Shell";
+    }
+    return "Read+Edit";
+}
+
+std::string repo_preset_short_badge(const std::string& raw) {
+    if (raw == "read_only") {
+        return "RO";
+    }
+    if (raw == "full") {
+        return "SH";
+    }
+    return "RW";
+}
+
+std::string abbreviate_home_path(const std::string& path) {
+    const char* home_env = std::getenv("HOME");
+    if (home_env == nullptr || *home_env == '\0') {
+        return path;
+    }
+    const std::string home(home_env);
+    if (path == home) {
+        return "~";
+    }
+    if (path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+        (path[home.size()] == '/' || path[home.size()] == '\\')) {
+        return "~" + path.substr(home.size());
+    }
+    return path;
+}
+
+std::string middle_ellipsize(const std::string& text, int max_cols) {
+    if (max_cols <= 0 || text.empty()) {
+        return {};
+    }
+    if (tuinator::text_display_width(text) <= max_cols) {
+        return text;
+    }
+    if (max_cols <= 3) {
+        return "…";
+    }
+    const std::size_t slash = text.find_last_of("/\\");
+    if (slash != std::string::npos && slash + 1 < text.size()) {
+        const std::string tail = text.substr(slash); // includes leading '/'
+        const int tail_w = tuinator::text_display_width(tail);
+        if (tail_w + 2 < max_cols) {
+            const int head_budget = max_cols - tail_w - 1;
+            const std::size_t head_bytes = tuinator::text_byte_length_for_width(text, head_budget);
+            return text.substr(0, head_bytes) + "…" + tail;
+        }
+    }
+    const int head_cols = std::max(1, (max_cols - 1) / 2);
+    const int tail_cols = std::max(1, max_cols - 1 - head_cols);
+    const std::size_t head_bytes = tuinator::text_byte_length_for_width(text, head_cols);
+    std::size_t start = text.size();
+    int w = 0;
+    while (start > head_bytes && w < tail_cols) {
+        --start;
+        while (start > head_bytes && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) {
+            --start;
+        }
+        ++w;
+    }
+    return text.substr(0, head_bytes) + "…" + text.substr(start);
+}
+
+void refresh_repo_fs_flags(SettingsModal::Draft::RepoEntry& repo) {
+    if (repo.path.empty()) {
+        repo.exists = false;
+        repo.is_git = false;
+        return;
+    }
+    std::error_code ec;
+    const std::filesystem::path p(repo.path);
+    repo.exists = std::filesystem::exists(p, ec) && !ec && std::filesystem::is_directory(p, ec) && !ec;
+    if (repo.exists) {
+        std::error_code git_ec;
+        repo.is_git = std::filesystem::exists(p / ".git", git_ec) && !git_ec;
+    } else {
+        repo.is_git = false;
+    }
+}
+
+std::string unique_repo_alias(const std::vector<SettingsModal::Draft::RepoEntry>& repos, const std::string& raw,
+                              int self_index) {
+    std::string base = raw;
+    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.front()))) {
+        base.erase(base.begin());
+    }
+    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.back()))) {
+        base.pop_back();
+    }
+    if (base.empty()) {
+        base = "repo";
+    }
+    auto taken = [&](const std::string& candidate) {
+        const std::string low = lower_ascii(candidate);
+        for (int i = 0; i < static_cast<int>(repos.size()); ++i) {
+            if (i == self_index) {
+                continue;
+            }
+            if (lower_ascii(repos[static_cast<std::size_t>(i)].name) == low) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!taken(base)) {
+        return base;
+    }
+    for (int n = 2;; ++n) {
+        const std::string cand = base + "-" + std::to_string(n);
+        if (!taken(cand)) {
+            return cand;
+        }
+    }
 }
 
 int permission_rule_index(const std::string& key) {
@@ -71,6 +203,58 @@ std::string tool_star_effect(const SettingsModal::Draft& draft, const std::strin
         }
     }
     return effect;
+}
+
+bool repo_tool_globally_denied(const SettingsModal::Draft& draft, const std::string& tool) {
+    if (std::find(draft.builtin_tools_deny.begin(), draft.builtin_tools_deny.end(), tool) !=
+        draft.builtin_tools_deny.end()) {
+        return true;
+    }
+    return tool_star_effect(draft, tool) == "deny";
+}
+
+std::vector<std::string> blocked_tools_for_repo_preset(const SettingsModal::Draft& draft,
+                                                       const std::string& preset) {
+    std::vector<std::string> blocked;
+    auto check = [&](const char* tool) {
+        if (repo_tool_globally_denied(draft, tool)) {
+            blocked.emplace_back(tool);
+        }
+    };
+    if (preset == "read_only") {
+        check("read_file");
+        return blocked;
+    }
+    check("write_file");
+    check("edit_file");
+    check("batch_edit");
+    check("manage_file");
+    if (preset == "full") {
+        check("shell");
+        check("run_tests");
+        check("verify");
+        check("bg_process");
+    }
+    return blocked;
+}
+
+std::string repo_preset_display_label(const SettingsModal::Draft& draft, const std::string& preset) {
+    std::string label = repo_preset_label(preset);
+    if (!blocked_tools_for_repo_preset(draft, preset).empty()) {
+        label += " (blocked by Tools)";
+    }
+    return label;
+}
+
+std::string join_tool_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += names[i];
+    }
+    return out;
 }
 
 std::string tool_extra_rules(const SettingsModal::Draft& draft, const std::string& tool) {
@@ -445,6 +629,9 @@ void SettingsModal::open_surface(Surface surface) {
     recording_keybind_ = false;
     recording_keybind_target_.clear();
     inline_error_.clear();
+    expanded_repo_ = -1;
+    confirm_remove_repo_ = -1;
+    confirm_discard_ = false;
     surface_ = surface;
     switch (surface_) {
         case Surface::Personal:
@@ -533,9 +720,10 @@ void SettingsModal::set_surface(Surface surface) {
 bool SettingsModal::category_visible_on_surface(Category cat) const {
     switch (surface_) {
         case Surface::Personal:
-            return true;
+            return cat != Category::Repositories;
         case Surface::Project:
-            return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills;
+            return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills ||
+                   cat == Category::Repositories;
         case Surface::Chat:
             return cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
                    cat == Category::ToolsSkills;
@@ -571,6 +759,8 @@ void SettingsModal::close(bool applied) {
     qr_overlay_open_ = false;
     recording_keybind_ = false;
     inline_error_.clear();
+    confirm_remove_repo_ = -1;
+    confirm_discard_ = false;
     close_create_user_overlay();
     close_manage_user_overlay();
     editing_text_ = false;
@@ -599,6 +789,8 @@ void SettingsModal::set_category(Category cat) {
     editing_text_ = false;
     recording_keybind_ = false;
     inline_error_.clear();
+    confirm_remove_repo_ = -1;
+    confirm_discard_ = false;
     if (cat == Category::WebUsers) {
         reload_web_admin_state();
     }
@@ -621,6 +813,9 @@ std::string SettingsModal::category_title(Category cat, bool short_nav) const {
         case Category::ToolsSkills:
             return short_nav ? ui_tr("settings", "categories.tools_short")
                              : ui_tr("settings", "categories.tools");
+        case Category::Repositories:
+            return short_nav ? ui_tr("settings", "categories.repositories_short")
+                             : ui_tr("settings", "categories.repositories");
         case Category::Audio:
             return short_nav ? ui_tr("settings", "categories.audio_short")
                              : ui_tr("settings", "categories.audio");
@@ -645,7 +840,8 @@ std::string SettingsModal::category_subtitle() const {
 void SettingsModal::localize_settings_row(Row& row) {
     if (!row.enum_key.empty() && row.enum_key != "web_pending_user" && row.enum_key != "web_account_user" &&
         row.enum_key != "web_pending_tree" && row.enum_key != "web_accounts_tree" &&
-        row.enum_key != "web_pending_empty" && row.enum_key != "web_accounts_empty") {
+        row.enum_key != "web_pending_empty" && row.enum_key != "web_accounts_empty" &&
+        row.repo_index < 0 && row.enum_key != "repo_add" && row.enum_key != "repo_empty") {
         row.label = ui_settings_row_label(row.enum_key, row.label);
     }
 }
@@ -835,7 +1031,7 @@ void SettingsModal::move_selected_row(int delta) {
 std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
     std::vector<Row> rows;
 
-    if (!chat_only_ && draft_.scope == "project") {
+    if (!chat_only_ && draft_.scope == "project" && category_ != Category::Repositories) {
         Row provider;
         provider.label = "Default Provider";
         provider.kind = Row::Kind::ProviderCycle;
@@ -1134,6 +1330,93 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 hint.enum_key = "none";
                 rows.push_back(hint);
             }
+            break;
+        }
+        case Category::Repositories: {
+            if (draft_.repos.empty()) {
+                Row hint;
+                hint.label = settings_empty_label("repositories_none", "(no repos added yet)");
+                hint.kind = Row::Kind::Text;
+                hint.enum_key = "none";
+                rows.push_back(hint);
+            }
+
+            for (std::size_t i = 0; i < draft_.repos.size(); ++i) {
+                const auto& repo = draft_.repos[i];
+                const int idx = static_cast<int>(i);
+                const bool expanded = (expanded_repo_ == idx);
+
+                Row header;
+                header.kind = Row::Kind::Action;
+                header.enum_key = "repo_toggle";
+                header.label = (expanded ? std::string("▾ ") : std::string("▸ ")) +
+                               (repo.enabled ? std::string("● ") : std::string("○ ")) +
+                               (repo.name.empty() ? ("repo-" + std::to_string(i + 1)) : repo.name);
+                header.repo_index = idx;
+                rows.push_back(header);
+
+                if (!expanded) {
+                    continue;
+                }
+
+                Row name_row;
+                name_row.label = "  Alias";
+                name_row.kind = Row::Kind::Text;
+                name_row.enum_key = "repo_name";
+                name_row.repo_index = idx;
+                rows.push_back(name_row);
+
+                Row path_row;
+                path_row.label = repo.exists ? "  Path" : "  Path [missing]";
+                path_row.kind = Row::Kind::Text;
+                path_row.enum_key = "repo_path";
+                path_row.repo_index = idx;
+                rows.push_back(path_row);
+
+                Row desc_row;
+                desc_row.label = "  Description";
+                desc_row.kind = Row::Kind::Text;
+                desc_row.enum_key = "repo_description";
+                desc_row.repo_index = idx;
+                rows.push_back(desc_row);
+
+                Row enabled_row;
+                enabled_row.label = "  Enabled";
+                enabled_row.kind = Row::Kind::BoolToggle;
+                enabled_row.enum_key = "repo_enabled";
+                enabled_row.repo_index = idx;
+                rows.push_back(enabled_row);
+
+                Row preset_row;
+                preset_row.label = "  Permissions";
+                preset_row.kind = Row::Kind::EnumCycle;
+                preset_row.enum_key = "repo_preset";
+                preset_row.enum_values = {"read_only", "read_edit", "full"};
+                preset_row.repo_index = idx;
+                rows.push_back(preset_row);
+
+                Row remove_row;
+                remove_row.label = "  ";
+                remove_row.kind = Row::Kind::Action;
+                remove_row.enum_key = "repo_remove";
+                remove_row.repo_index = idx;
+                rows.push_back(remove_row);
+
+                Row gap;
+                gap.kind = Row::Kind::Gap;
+                rows.push_back(gap);
+            }
+
+            if (!draft_.repos.empty()) {
+                Row add_gap;
+                add_gap.kind = Row::Kind::Gap;
+                rows.push_back(add_gap);
+            }
+            Row add_row;
+            add_row.label = "Add Repo";
+            add_row.kind = Row::Kind::Action;
+            add_row.enum_key = "repo_add";
+            rows.push_back(add_row);
             break;
         }
         case Category::Audio: {
@@ -1847,6 +2130,10 @@ bool SettingsModal::row_bool_toggle_on(const Row& row) const {
     if (row.kind == Row::Kind::BuiltinToolToggle) {
         return !builtin_tool_denied(row.builtin_tool_name);
     }
+    if (row.enum_key == "repo_enabled" && row.repo_index >= 0 &&
+        row.repo_index < static_cast<int>(draft_.repos.size())) {
+        return draft_.repos[static_cast<std::size_t>(row.repo_index)].enabled;
+    }
     if (row.enum_key == "decisions_enabled") {
         return draft_.decisions_enabled;
     }
@@ -1939,8 +2226,26 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             return label.empty() ? "Chat" : label;
         }
         case Row::Kind::Text:
-            if (editing_text_ && text_edit_target_ == row.enum_key) {
+            if (editing_text_ &&
+                ((row.repo_index >= 0 && text_edit_target_ == (row.enum_key + ":" + std::to_string(row.repo_index))) ||
+                 text_edit_target_ == row.enum_key)) {
                 return text_edit_buffer_ + "█";
+            }
+            if ((row.enum_key == "repo_name" || row.enum_key == "repo_path" || row.enum_key == "repo_description") &&
+                row.repo_index >= 0 && row.repo_index < static_cast<int>(draft_.repos.size())) {
+                const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+                const std::string& val = row.enum_key == "repo_name"
+                                             ? repo.name
+                                             : (row.enum_key == "repo_path" ? repo.path : repo.description);
+                if (val.empty()) {
+                    return settings_value_label("empty", "(empty)");
+                }
+                if (row.enum_key == "repo_path") {
+                    const PanelRect p = panel_rect();
+                    const int vw = std::max(12, content_right_x(p) - (nav_width() + 2 + key_col_width()) - 2);
+                    return middle_ellipsize(abbreviate_home_path(val), vw);
+                }
+                return val;
             }
             if (row.enum_key == "session_name") {
                 return draft_.session_name.empty() ? settings_value_label("empty", "(empty)") : draft_.session_name;
@@ -2127,6 +2432,18 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             }
             return format_float(draft_.temperature);
         case Row::Kind::EnumCycle:
+            if (row.enum_key == "repo_preset" && row.repo_index >= 0 &&
+                row.repo_index < static_cast<int>(draft_.repos.size())) {
+                return repo_preset_display_label(draft_,
+                                                 draft_.repos[static_cast<std::size_t>(row.repo_index)].preset);
+            }
+            if (row.enum_key == "repo_tool_effect" && row.repo_index >= 0 &&
+                row.repo_index < static_cast<int>(draft_.repos.size())) {
+                const auto& tools = draft_.repos[static_cast<std::size_t>(row.repo_index)].tools;
+                const auto it = tools.find(row.repo_tool_name);
+                const std::string val = it == tools.end() ? "" : it->second;
+                return val.empty() ? "inherit" : val;
+            }
             if (row.enum_key == "chain_of_thought") {
                 return settings_cot_label(draft_.chain_of_thought);
             }
@@ -2376,11 +2693,40 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             return settings_presentation_label(draft_.presentation);
         }
         case Row::Kind::Action: {
-            if (row.enum_key == "web_show_qr") {
+                    if (row.enum_key == "web_show_qr") {
                 return web_admin_.running ? "Open QR" : "Start & Open QR";
             }
             if (row.enum_key == "web_revoke_paired") {
                 return "Revoke (" + std::to_string(web_admin_.paired_devices_count) + ")";
+            }
+            if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
+                row.repo_index < static_cast<int>(draft_.repos.size())) {
+                const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+                std::string summary = repo.exists ? repo_preset_short_badge(repo.preset) : "!";
+                if (repo.is_git) {
+                    summary += " · [git]";
+                }
+                if (!repo.path.empty()) {
+                    const PanelRect p = panel_rect();
+                    const int vw = std::max(12, content_right_x(p) - (nav_width() + 2 + key_col_width()) - 2);
+                    const int remaining = vw - tuinator::text_display_width(summary) - 6;
+                    if (remaining >= 10) {
+                        summary += " · " + middle_ellipsize(abbreviate_home_path(repo.path), remaining);
+                    }
+                }
+                return summary;
+            }
+            if (row.enum_key == "repo_tools_toggle") {
+                return "";
+            }
+            if (row.enum_key == "repo_remove") {
+                if (confirm_remove_repo_ == row.repo_index) {
+                    return "Confirm Remove (y/n)";
+                }
+                return "Remove Repo";
+            }
+            if (row.enum_key == "repo_add") {
+                return "+ Add";
             }
             if (row.enum_key == "web_create_user") {
                 return "+ Add";
@@ -2567,6 +2913,59 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
     if (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0) {
         return "No paired admin devices to revoke.";
     }
+    if (confirm_discard_) {
+        return "Discard unsaved changes? [y] Discard  [n] Keep editing";
+    }
+    if (confirm_remove_repo_ >= 0 && confirm_remove_repo_ < static_cast<int>(draft_.repos.size())) {
+        return "Remove repo '" + draft_.repos[static_cast<std::size_t>(confirm_remove_repo_)].name +
+               "'? Confirm (y/n)";
+    }
+    if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
+        row.repo_index < static_cast<int>(draft_.repos.size())) {
+        const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+        if (repo.enabled) {
+            const auto blocked = blocked_tools_for_repo_preset(draft_, repo.preset);
+            if (!blocked.empty()) {
+                return "Blocked by Tools: " + join_tool_names(blocked) +
+                       (repo.path.empty() ? std::string{} : (" · " + repo.path));
+            }
+        }
+        if (!repo.path.empty()) {
+            return repo.path;
+        }
+        return "Enter/Space expands or collapses this repo. 'd'/Delete removes it.";
+    }
+    if (row.enum_key == "repo_name") {
+        return "Enter edits the unique repo alias used by the agent (duplicates get -2, -3).";
+    }
+    if (row.enum_key == "repo_path" && row.repo_index >= 0 &&
+        row.repo_index < static_cast<int>(draft_.repos.size())) {
+        const std::string& p = draft_.repos[static_cast<std::size_t>(row.repo_index)].path;
+        return p.empty() ? "Enter edits the directory path." : p;
+    }
+    if (row.enum_key == "repo_description") {
+        return "Optional 1-line description included in the agent's repo manifest.";
+    }
+    if (row.enum_key == "repo_enabled") {
+        return "Space/Enter enables or disables this repo for agent tools.";
+    }
+    if (row.enum_key == "repo_preset") {
+        if (row.repo_index >= 0 && row.repo_index < static_cast<int>(draft_.repos.size())) {
+            const auto blocked =
+                blocked_tools_for_repo_preset(draft_, draft_.repos[static_cast<std::size_t>(row.repo_index)].preset);
+            if (!blocked.empty()) {
+                return "Blocked by Tools: " + join_tool_names(blocked) +
+                       ". Re-enable them in Project Settings -> Tools.";
+            }
+        }
+        return "Left/Right or Enter cycles Read-Only, Read+Edit, and Full/Shell.";
+    }
+    if (row.enum_key == "repo_remove") {
+        return "Enter/Space or Delete/d removes this repo from the project.";
+    }
+    if (row.enum_key == "repo_add") {
+        return "Enter/Space or 'a' adds a repo (opens folder picker).";
+    }
     if (row.enum_key == "web_show_qr") {
         return web_admin_.running ? "Display the LAN login QR code."
                                   : "Start the local LAN server and display a login QR code.";
@@ -2708,6 +3107,35 @@ void SettingsModal::commit_text_edit() {
     text_edit_target_.clear();
     text_edit_buffer_.clear();
 
+    if (target.rfind("repo_name:", 0) == 0 || target.rfind("repo_path:", 0) == 0 ||
+        target.rfind("repo_description:", 0) == 0) {
+        const bool is_name = target.rfind("repo_name:", 0) == 0;
+        const bool is_path = target.rfind("repo_path:", 0) == 0;
+        const std::size_t colon = target.find(':');
+        if (colon != std::string::npos) {
+            try {
+                const int idx = std::stoi(target.substr(colon + 1));
+                if (idx >= 0 && idx < static_cast<int>(draft_.repos.size())) {
+                    auto& repo = draft_.repos[static_cast<std::size_t>(idx)];
+                    if (is_name) {
+                        repo.name = unique_repo_alias(draft_.repos, buf, idx);
+                    } else if (is_path) {
+                        repo.path = buf;
+                        refresh_repo_fs_flags(repo);
+                    } else {
+                        std::string one_line = buf;
+                        std::replace(one_line.begin(), one_line.end(), '\n', ' ');
+                        std::replace(one_line.begin(), one_line.end(), '\r', ' ');
+                        repo.description = one_line;
+                    }
+                    rebuild_rows();
+                    note_dirty();
+                }
+            } catch (...) {
+            }
+        }
+        return;
+    }
     if (target == "session_name") {
         draft_.session_name = buf;
         note_dirty();
@@ -3098,6 +3526,15 @@ void SettingsModal::activate_row(int row, int direction) {
                 break;
             }
             editing_text_ = true;
+            if ((r.enum_key == "repo_name" || r.enum_key == "repo_path" || r.enum_key == "repo_description") &&
+                r.repo_index >= 0 && r.repo_index < static_cast<int>(draft_.repos.size())) {
+                const auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
+                text_edit_target_ = r.enum_key + ":" + std::to_string(r.repo_index);
+                text_edit_buffer_ = r.enum_key == "repo_name"
+                                        ? repo.name
+                                        : (r.enum_key == "repo_path" ? repo.path : repo.description);
+                break;
+            }
             text_edit_target_ = r.enum_key;
             if (text_edit_target_ == "session_name") {
                 text_edit_buffer_ = draft_.session_name;
@@ -3171,6 +3608,44 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             break;
         case Row::Kind::EnumCycle: {
+            if (r.enum_key == "repo_preset" && r.repo_index >= 0 &&
+                r.repo_index < static_cast<int>(draft_.repos.size())) {
+                auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
+                static const char* kPresets[] = {"read_only", "read_edit", "full"};
+                int idx = 1;
+                for (int i = 0; i < 3; ++i) {
+                    if (repo.preset == kPresets[i]) {
+                        idx = i;
+                        break;
+                    }
+                }
+                repo.preset = kPresets[(idx + dir + 3) % 3];
+                rebuild_rows();
+                note_dirty();
+                return;
+            }
+            if (r.enum_key == "repo_tool_effect" && r.repo_index >= 0 &&
+                r.repo_index < static_cast<int>(draft_.repos.size())) {
+                auto& tools = draft_.repos[static_cast<std::size_t>(r.repo_index)].tools;
+                static const char* kEffects[] = {"", "allow", "ask", "deny"};
+                const std::string cur = tools.count(r.repo_tool_name) ? tools[r.repo_tool_name] : "";
+                int idx = 0;
+                for (int i = 0; i < 4; ++i) {
+                    if (cur == kEffects[i]) {
+                        idx = i;
+                        break;
+                    }
+                }
+                const int next = (idx + dir + 4) % 4;
+                if (next == 0) {
+                    tools.erase(r.repo_tool_name);
+                } else {
+                    tools[r.repo_tool_name] = kEffects[next];
+                }
+                rebuild_rows();
+                note_dirty();
+                return;
+            }
             std::string* field = nullptr;
             std::string current;
             if (r.enum_key == "chain_of_thought") {
@@ -3386,6 +3861,14 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             break;
         case Row::Kind::BoolToggle:
+            if (r.enum_key == "repo_enabled" && r.repo_index >= 0 &&
+                r.repo_index < static_cast<int>(draft_.repos.size())) {
+                auto& repo = draft_.repos[static_cast<std::size_t>(r.repo_index)];
+                repo.enabled = !repo.enabled;
+                rebuild_rows();
+                note_dirty();
+                return;
+            }
             if (r.enum_key == "decisions_enabled") {
                 draft_.decisions_enabled = !draft_.decisions_enabled;
             } else if (r.enum_key == "memory_enabled") {
@@ -3522,6 +4005,41 @@ void SettingsModal::activate_row(int row, int direction) {
             break;
         }
         case Row::Kind::Action: {
+            if ((r.enum_key == "repo_toggle" || r.enum_key == "repo_tools_toggle") && r.repo_index >= 0) {
+                confirm_remove_repo_ = -1;
+                if (expanded_repo_ == r.repo_index) {
+                    expanded_repo_ = -1;
+                } else {
+                    expanded_repo_ = r.repo_index;
+                }
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "repo_remove" && r.repo_index >= 0 &&
+                r.repo_index < static_cast<int>(draft_.repos.size())) {
+                if (confirm_remove_repo_ != r.repo_index) {
+                    confirm_remove_repo_ = r.repo_index;
+                    mark_dirty();
+                    return;
+                }
+                const int removed = r.repo_index;
+                confirm_remove_repo_ = -1;
+                draft_.repos.erase(draft_.repos.begin() + removed);
+                if (expanded_repo_ == removed) {
+                    expanded_repo_ = -1;
+                } else if (expanded_repo_ > removed) {
+                    --expanded_repo_;
+                }
+                rebuild_rows();
+                selected_row_ = first_interactive_row();
+                note_dirty();
+                return;
+            }
+            if (r.enum_key == "repo_add") {
+                open_repo_add_fuzzy();
+                return;
+            }
             if (r.enum_key == "web_show_qr") {
                 if (!web_admin_.running) {
                     toggle_web_lan_server();
@@ -3863,7 +4381,36 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
 
     const int label_budget = std::max(1, key_col_width() - (label_x - content_x));
-    if (is_tree_child && (row.label.rfind("  ├─ ", 0) == 0 || row.label.rfind("  └─ ", 0) == 0)) {
+    if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
+        row.repo_index < static_cast<int>(draft_.repos.size())) {
+        const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+        const bool dim_repo = !repo.enabled;
+        tuinator::Style header_style = key_style;
+        if (dim_repo) {
+            header_style.foreground_rgb = pal.text_muted;
+        } else if (!repo.exists) {
+            header_style.foreground_rgb = settings_ui::blend_rgb(pal.text_label, pal.semantic_danger_idle, 0.45f);
+        }
+        const std::string chev = (expanded_repo_ == row.repo_index) ? "▾ " : "▸ ";
+        clipped.draw_text({label_x, y}, chev, header_style);
+        int cx = label_x + tuinator::text_display_width(chev);
+        tuinator::Style dot_style = header_style;
+        const char* dot = "● ";
+        if (!repo.exists) {
+            dot_style.foreground_rgb = pal.semantic_danger_idle;
+            dot = repo.enabled ? "● " : "○ ";
+        } else if (!repo.enabled) {
+            dot_style.foreground_rgb = pal.semantic_off;
+            dot = "○ ";
+        } else {
+            dot_style.foreground_rgb = pal.semantic_on;
+            dot = "● ";
+        }
+        clipped.draw_text({cx, y}, dot, dot_style);
+        cx += 2;
+        const std::string alias = repo.name.empty() ? ("repo-" + std::to_string(row.repo_index + 1)) : repo.name;
+        clipped.draw_text({cx, y}, clip(alias, std::max(1, key_col_width() - (cx - content_x))), header_style);
+    } else if (is_tree_child && (row.label.rfind("  ├─ ", 0) == 0 || row.label.rfind("  └─ ", 0) == 0)) {
         const std::string conn = row.label.substr(0, 9); // "  ├─ " or "  └─ " (UTF-8: 2+3+3+1=9 bytes)
         const std::string name = row.label.substr(9);
         tuinator::Style conn_style;
@@ -3878,6 +4425,56 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
 
     if (is_accounts_header || row.enum_key == "web_pending_tree" || row.enum_key == "web_pending_empty" ||
         row.enum_key == "web_accounts_empty") {
+        return;
+    }
+
+    if (row.enum_key == "repo_toggle" && row.repo_index >= 0 &&
+        row.repo_index < static_cast<int>(draft_.repos.size())) {
+        const auto& repo = draft_.repos[static_cast<std::size_t>(row.repo_index)];
+        const bool dim_repo = !repo.enabled;
+        const bool blocked = repo.enabled && !blocked_tools_for_repo_preset(draft_, repo.preset).empty();
+        std::string badge_txt = repo.exists ? repo_preset_short_badge(repo.preset) : "!";
+        tuinator::Rgb badge_fg = pal.text_muted;
+        if (!repo.exists) {
+            badge_fg = pal.semantic_danger_idle;
+        } else if (dim_repo) {
+            badge_fg = pal.text_muted;
+        } else if (blocked) {
+            badge_fg = pal.semantic_half;
+        } else if (repo.preset == "read_only") {
+            badge_fg = settings_ui::blend_rgb(ui_git_branch_accent(), ui_secondary_text(), 0.30f);
+        } else if (repo.preset == "full") {
+            badge_fg = settings_ui::blend_rgb(ui_quick_action_git(), ui_danger(), 0.25f);
+        } else {
+            badge_fg = pal.semantic_half;
+        }
+        const std::string chip = (badge_txt.size() == 1) ? ("  " + badge_txt + " ") : (" " + badge_txt + " ");
+        const int chip_w = tuinator::text_display_width(chip);
+        const tuinator::Rgb chip_bg = settings_ui::blend_rgb(row_bg, badge_fg, dim_repo ? 0.08f : 0.14f);
+        tuinator::Style chip_style;
+        chip_style.foreground_rgb = badge_fg;
+        chip_style.background_rgb = chip_bg;
+        if (!dim_repo && (!repo.exists || blocked)) {
+            chip_style.bold = true;
+        }
+        clipped.draw_text({value_x, y}, chip, chip_style);
+
+        int tail_x = value_x + chip_w;
+        tuinator::Style tail_style = value_style;
+        tail_style.foreground_rgb = pal.text_muted;
+        std::string tail;
+        if (repo.is_git) {
+            tail += " · [git]";
+        }
+        if (!repo.path.empty()) {
+            const int remaining = (value_x + value_w) - tail_x - tuinator::text_display_width(tail) - 3;
+            if (remaining >= 10) {
+                tail += " · " + middle_ellipsize(abbreviate_home_path(repo.path), remaining);
+            }
+        }
+        if (!tail.empty() && tail_x < value_x + value_w) {
+            clipped.draw_text({tail_x, y}, clip(tail, value_x + value_w - tail_x), tail_style);
+        }
         return;
     }
 
@@ -3956,8 +4553,9 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
 
     // 3.3 Inline Action Buttons (Iconless Powerline Pills)
     if (row.kind == Row::Kind::Action &&
-        (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user")) {
-        const bool is_danger = (row.enum_key == "web_revoke_paired");
+        (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user" ||
+         row.enum_key == "repo_add" || row.enum_key == "repo_remove")) {
+        const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove");
         const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
         const bool active_fill = selected && pane_focused && !is_disabled;
         tuinator::Rgb pill_bg = pal.bg_chip;
@@ -3970,7 +4568,7 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             pill_fg = pal.accent_on_fill;
         } else if (is_danger) {
             pill_fg = pal.semantic_danger_idle;
-        } else if (row.enum_key == "web_create_user") {
+        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add") {
             pill_fg = pal.accent_primary_tint;
         }
         settings_ui::draw_pill(clipped, value_x, y, value, pill_bg, pill_fg, row_bg, active_fill);
@@ -4017,6 +4615,12 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     // 3.2 Unified Selector (inline row: zero shift on focus, k/N + right-anchored ▾)
     if (row.kind == Row::Kind::EnumCycle || row.kind == Row::Kind::ProviderCycle ||
         row.kind == Row::Kind::PresetCombo || (row.kind == Row::Kind::Text && row.enum_key == "model")) {
+        if (row.enum_key == "repo_preset" && row.repo_index >= 0 &&
+            row.repo_index < static_cast<int>(draft_.repos.size()) &&
+            !blocked_tools_for_repo_preset(draft_, draft_.repos[static_cast<std::size_t>(row.repo_index)].preset)
+                 .empty()) {
+            value_style.foreground_rgb = pal.semantic_half;
+        }
         int cur_idx = 0;
         int total_cnt = 0;
         const bool has_count = enum_option_index_and_count(row, cur_idx, total_cnt);
@@ -4283,7 +4887,7 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
         title_style.foreground_rgb = pal.text_primary;
         title_style.background_rgb = pal.bg_panel;
         title_style.bold = !any_child_overlay_open();
-        const std::string title_label = surface_title();
+        const std::string title_label = surface_title() + (is_dirty() ? " *" : "");
         clipped.draw_text({2, 0}, " " + title_label + " ", title_style);
 
         const int nav_w = nav_width();
@@ -4493,16 +5097,19 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
                          ? "Esc close · Ctrl+P hide preview · Tab pane · ←/→ cycle"
                          : "Esc close · Ctrl+P preview · Tab pane · ←/→ cycle";
         }
+        if (confirm_discard_) {
+            footer = "Discard unsaved changes? [y] Yes  [n] No";
+        }
         tuinator::Style keybind_style;
-        keybind_style.foreground_rgb = pal.text_muted;
+        keybind_style.foreground_rgb = confirm_discard_ ? pal.semantic_danger_idle : pal.text_muted;
         keybind_style.background_rgb = pal.bg_panel;
-        clipped.draw_text({2, footer_row}, clip(footer, panel.w - 20), keybind_style);
+        clipped.draw_text({2, footer_row}, clip(footer, panel.w - 36), keybind_style);
         if (is_dirty()) {
             tuinator::Style apply_style;
             apply_style.foreground_rgb = pal.accent_primary;
             apply_style.background_rgb = pal.bg_panel;
             apply_style.bold = true;
-            const std::string apply_text = "Ctrl+S apply";
+            const std::string apply_text = "Unsaved changes · Ctrl+S apply";
             const int apply_w = tuinator::text_display_width(apply_text);
             clipped.draw_text({std::max(2, panel.w - apply_w - 2), footer_row}, apply_text, apply_style);
         }
@@ -4573,7 +5180,7 @@ bool SettingsModal::hit_footer(tuinator::Point local, bool& apply) const {
     if (local.y != panel.y + footer_y(panel)) {
         return false;
     }
-    if (is_dirty() && local.x >= panel.x + panel.w - 18) {
+    if (is_dirty() && local.x >= panel.x + panel.w - 34) {
         apply = true;
         return true;
     }
@@ -4699,6 +5306,45 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
     }
 
     if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+        if (confirm_discard_) {
+            if (key->character == 'y' || key->character == 'Y') {
+                confirm_discard_ = false;
+                close(false);
+                return true;
+            }
+            if (key->character == 'n' || key->character == 'N' || key->key == tuinator::Key::Escape ||
+                key->key == tuinator::Key::Enter) {
+                confirm_discard_ = false;
+                mark_dirty();
+                return true;
+            }
+            return true;
+        }
+        if (confirm_remove_repo_ >= 0 && !editing_text_) {
+            if (key->character == 'y' || key->character == 'Y' || key->key == tuinator::Key::Enter ||
+                key->character == ' ') {
+                const int removed = confirm_remove_repo_;
+                confirm_remove_repo_ = -1;
+                if (removed >= 0 && removed < static_cast<int>(draft_.repos.size())) {
+                    draft_.repos.erase(draft_.repos.begin() + removed);
+                    if (expanded_repo_ == removed) {
+                        expanded_repo_ = -1;
+                    } else if (expanded_repo_ > removed) {
+                        --expanded_repo_;
+                    }
+                    rebuild_rows();
+                    selected_row_ = first_interactive_row();
+                    note_dirty();
+                }
+                return true;
+            }
+            if (key->character == 'n' || key->character == 'N' || key->key == tuinator::Key::Escape) {
+                confirm_remove_repo_ = -1;
+                mark_dirty();
+                return true;
+            }
+            return true;
+        }
         if (key->key == tuinator::Key::Escape) {
             if (category_ == Category::Appearance && !look_zone_filter_.empty()) {
                 clear_look_zone_filter();
@@ -4714,6 +5360,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 focus_nav_ = true;
                 inline_error_.clear();
                 note_dirty();
+                return true;
+            }
+            if (is_dirty()) {
+                confirm_discard_ = true;
+                mark_dirty();
                 return true;
             }
             close(false);
@@ -4879,6 +5530,26 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     note_dirty();
                 }
                 return true;
+            }
+            // Repos category keyboard shortcuts: 'a' adds repo, 'd'/Delete removes selected repo.
+            if (category_ == Category::Repositories && !key->ctrl && !key->alt) {
+                if (key->character == 'a' || key->character == 'A') {
+                    for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+                        if (rows_[static_cast<std::size_t>(i)].enum_key == "repo_add") {
+                            activate_row(i, 1);
+                            return true;
+                        }
+                    }
+                }
+                if ((key->character == 'd' || key->character == 'D' || key->key == tuinator::Key::Delete) &&
+                    row_is_interactive(selected_row_)) {
+                    const int idx = rows_[static_cast<std::size_t>(selected_row_)].repo_index;
+                    if (idx >= 0 && idx < static_cast<int>(draft_.repos.size())) {
+                        confirm_remove_repo_ = idx;
+                        mark_dirty();
+                        return true;
+                    }
+                }
             }
             // Keybind reset/unbind on Backspace / Delete
             if ((key->key == tuinator::Key::Backspace || key->key == tuinator::Key::Delete) &&
@@ -5150,7 +5821,9 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                             note_dirty();
                         } else if (r.kind == Row::Kind::Action &&
                                    (r.enum_key == "web_pending_tree" || r.enum_key == "web_accounts_tree" ||
-                                    r.enum_key == "web_create_user" || r.enum_key == "web_account_user")) {
+                                    r.enum_key == "web_create_user" || r.enum_key == "web_account_user" ||
+                                    r.enum_key == "repo_toggle" || r.enum_key == "repo_tools_toggle" ||
+                                    r.enum_key == "repo_remove" || r.enum_key == "repo_add")) {
                             activate_row(row, 1);
                         } else {
                             mark_dirty();

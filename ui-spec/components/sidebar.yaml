@@ -74,6 +74,7 @@ vertical_slots:
       interactions:
         click: select_session
         right_click: open_session_context_menu
+        project_right_click_actions: ["open", "new_chat", "add_repo", "settings", "remove"]
 
   - id: footer
     height: 1_line

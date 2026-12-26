@@ -521,6 +521,15 @@ void SessionSidebar::expand_project(const std::string& project_root) {
     mark_dirty();
 }
 
+bool SessionSidebar::is_project(const std::string& project_root) const {
+    for (const ProjectGroup& group : projects_) {
+        if (group.root == project_root) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SessionSidebar::is_section_collapsed(const std::string& section_key) const {
     return collapsed_sections_.find(section_key) != collapsed_sections_.end();
 }
@@ -1586,6 +1595,19 @@ bool SessionSidebar::handle_event(const tuinator::Event& event) {
                 on_open_search_();
             }
             return true;
+        }
+        if (ui_key_plain_char(*key, 'a') && on_add_repo_) {
+            if (hovered_row_ >= 0 && hovered_row_ < static_cast<int>(rows_.size())) {
+                const Row& r = rows_[static_cast<std::size_t>(hovered_row_)];
+                if (r.is_project && !r.project_root.empty()) {
+                    on_add_repo_(r.project_root);
+                    return true;
+                }
+            }
+            if (!current_project_.empty() && is_project(current_project_)) {
+                on_add_repo_(current_project_);
+                return true;
+            }
         }
     }
 

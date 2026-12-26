@@ -106,11 +106,8 @@ func RegisterProjectNamed(root, name string, local bool) error {
 	now := time.Now().UTC()
 	for i, entry := range entries {
 		if cleanProjectRoot(entry.Root) == root {
-			// Keep existing position stable; revisiting a folder/project must not jump it to the top.
-			if local && !entries[i].Local {
-				entries[i].Local = true
-				changed = true
-			}
+			// Keep existing position and kind (Project vs Folder) stable.
+			// Opening a Project's settings via taiji_workspace_open must not downgrade it into FOLDERS.
 			if displayName != "" && entries[i].Name != displayName {
 				entries[i].Name = displayName
 				changed = true

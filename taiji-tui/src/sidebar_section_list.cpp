@@ -135,7 +135,54 @@ tuinator::Rgb badge_color_for_kind(const std::string& kind) {
     if (kind == "running") {
         return ui_git_branch_accent();
     }
+    if (kind == "idle" || kind == "dim") {
+        return ui_status_idle();
+    }
+    if (kind == "ro") {
+        return ui_lerp_rgb(ui_git_branch_accent(), ui_secondary_text(), 0.30);
+    }
+    if (kind == "rw") {
+        return ui_status_warn();
+    }
+    if (kind == "sh") {
+        return ui_lerp_rgb(ui_quick_action_git(), ui_danger(), 0.25);
+    }
     return ui_secondary_text();
+}
+
+std::vector<std::string> split_sub_lines(const SidebarListItem& item) {
+    std::vector<std::string> lines;
+    if (!item.expanded || item.sub_text.empty()) {
+        return lines;
+    }
+    std::size_t pos = 0;
+    while (pos <= item.sub_text.size() && lines.size() < 2) {
+        const std::size_t nl = item.sub_text.find('\n', pos);
+        const std::string line =
+            item.sub_text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        if (!line.empty()) {
+            lines.push_back(line);
+        }
+        if (nl == std::string::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    return lines;
+}
+
+std::string format_fixed_badge(const std::string& badge) {
+    if (badge.empty()) {
+        return {};
+    }
+    const int w = tuinator::text_display_width(badge);
+    if (w == 1) {
+        return "  " + badge + " ";
+    }
+    if (w == 2) {
+        return " " + badge + " ";
+    }
+    return " " + badge + " ";
 }
 
 tuinator::Rgb status_color_for(const SidebarListItem& item) {
@@ -276,11 +323,35 @@ void SidebarSectionList::set_heading_override(std::string text) {
     mark_dirty();
 }
 
+void SidebarSectionList::set_active_count_override(int count) {
+    if (active_count_override_ == count) {
+        return;
+    }
+    active_count_override_ = count;
+    mark_dirty();
+}
+
+int SidebarSectionList::active_count() const {
+    if (active_count_override_ >= 0) {
+        return active_count_override_;
+    }
+    return static_cast<int>(items_.size());
+}
+
 void SidebarSectionList::set_default_collapsed(bool collapsed) {
     if (collapsed_ == collapsed) {
         return;
     }
     collapsed_ = collapsed;
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void SidebarSectionList::set_hide_when_empty(bool hide) {
+    if (hide_when_empty_ == hide) {
+        return;
+    }
+    hide_when_empty_ = hide;
     mark_dirty();
     mark_layout_dirty();
 }
@@ -359,6 +430,14 @@ void SidebarSectionList::set_on_item_cycle(std::function<void(int, int)> callbac
     on_item_cycle_ = std::move(callback);
 }
 
+void SidebarSectionList::set_on_item_toggle(std::function<void(int)> callback) {
+    on_item_toggle_ = std::move(callback);
+}
+
+void SidebarSectionList::set_on_item_activate(std::function<void(int)> callback) {
+    on_item_activate_ = std::move(callback);
+}
+
 std::string SidebarSectionList::heading() const {
     if (!heading_override_.empty()) {
         return heading_override_;
@@ -373,10 +452,18 @@ tuinator::Size SidebarSectionList::preferred_size() const {
     if (items_.empty() || collapsed_) {
         return {12, 1};
     }
-    const int visible = (max_visible_rows_ > 0)
-                            ? std::min(static_cast<int>(items_.size()), max_visible_rows_)
-                            : static_cast<int>(items_.size());
-    return {12, 1 + visible};
+    const int total = static_cast<int>(items_.size());
+    const int visible_items = (max_visible_rows_ > 0) ? std::min(total, max_visible_rows_) : total;
+    int rows = 1 + visible_items;
+    if (use_rich_items_) {
+        const int max_scroll = std::max(0, total - visible_items);
+        const int start_idx = std::clamp(scroll_offset_, 0, max_scroll);
+        const int end_idx = std::min(total, start_idx + visible_items);
+        for (int i = start_idx; i < end_idx && static_cast<std::size_t>(i) < rich_items_.size(); ++i) {
+            rows += static_cast<int>(split_sub_lines(rich_items_[static_cast<std::size_t>(i)]).size());
+        }
+    }
+    return {12, rows};
 }
 
 void SidebarSectionList::layout(tuinator::Rect bounds) {
@@ -511,6 +598,29 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
                 ctx.canvas.draw_text({status_x, y}, item.status_text, status_style);
             }
 
+            int right_content_x = status_x;
+            if (!item.badge_text.empty()) {
+                const std::string chip = format_fixed_badge(item.badge_text);
+                const int chip_w = tuinator::text_display_width(chip);
+                const int chip_x = std::max(pad, status_x - 1 - chip_w);
+                if (chip_x > pad + 1) {
+                    const tuinator::Rgb badge_fg =
+                        badge_color_for_kind(item.badge_kind.empty() ? (item.dimmed ? "dim" : item.status_kind)
+                                                                     : item.badge_kind);
+                    const double tint = item.dimmed ? 0.10 : 0.14;
+                    const tuinator::Rgb chip_bg = ui_lerp_rgb(row_bg, badge_fg, tint);
+                    tuinator::Style chip_style;
+                    chip_style.foreground_rgb = badge_fg;
+                    chip_style.background_rgb = chip_bg;
+                    if (!item.dimmed && (item.badge_kind == "deny" || item.badge_kind == "warn")) {
+                        chip_style.bold = true;
+                    }
+                    chip_style = ui_resolve_panel_text(chip_style, chip_bg);
+                    ctx.canvas.draw_text({chip_x, y}, chip, chip_style);
+                    right_content_x = chip_x;
+                }
+            }
+
             int cursor_x = pad;
             if (!item.tree_prefix.empty()) {
                 tuinator::Style tree_style;
@@ -530,7 +640,7 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
                     glyph_style.foreground_rgb = ui_status_ok();
                 }
                 glyph_style = ui_resolve_panel_text(glyph_style, row_bg);
-                if (cursor_x < status_x) {
+                if (cursor_x < right_content_x) {
                     ctx.canvas.draw_text({cursor_x, y}, glyph, glyph_style);
                     cursor_x += tuinator::text_display_width(glyph) + 1;
                 }
@@ -539,18 +649,46 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
             }
 
             const std::string& display_name = item.label.empty() ? item.id : item.label;
-            const int gap = item.status_text.empty() ? 0 : 1;
-            const int name_max = std::max(0, status_x - gap - cursor_x);
+            const int gap = (right_content_x < item_right) ? 1 : 0;
+            const int name_max = std::max(0, right_content_x - gap - cursor_x);
             const std::string clipped = truncate_to_width(display_name, name_max);
             if (!clipped.empty()) {
                 tuinator::Style row_label = theme_.label;
                 row_label.background_rgb = row_bg;
-                row_label.foreground_rgb = chosen ? active_row_fg() : ui_text();
+                if (item.dimmed) {
+                    row_label.foreground_rgb = ui_status_idle();
+                } else if (item.status_kind == "deny") {
+                    row_label.foreground_rgb = ui_lerp_rgb(ui_text(), ui_danger(), 0.45);
+                } else {
+                    row_label.foreground_rgb = chosen ? active_row_fg() : ui_text();
+                }
                 if (chosen) {
                     row_label.bold = true;
                 }
                 row_label = ui_resolve_panel_text(row_label, row_bg);
                 ctx.canvas.draw_text({cursor_x, y}, clipped, row_label);
+            }
+
+            const std::vector<std::string> sub_lines = split_sub_lines(item);
+            for (const std::string& sub : sub_lines) {
+                if (y + 1 >= bounds_.height) {
+                    break;
+                }
+                ++y;
+                ctx.canvas.fill_rect({0, y, bounds_.width, 1}, ' ', row_fill);
+                if (chosen && (selected_accent_bar_ || is_focused())) {
+                    tuinator::Style bar;
+                    bar.foreground_rgb = ui_session_active_bar();
+                    bar.background_rgb = row_bg;
+                    bar.bold = true;
+                    ctx.canvas.draw_text({0, y}, "▎", bar);
+                }
+                tuinator::Style sub_style;
+                sub_style.foreground_rgb = ui_secondary_text();
+                sub_style.background_rgb = row_bg;
+                sub_style = ui_resolve_panel_text(sub_style, row_bg);
+                const int sub_max = std::max(0, content_right - pad - cursor_x);
+                ctx.canvas.draw_text({cursor_x, y}, truncate_to_width(sub, sub_max), sub_style);
             }
         }
 
@@ -606,6 +744,10 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
             return move_to(total - 1);
         }
         if (key->key == tuinator::Key::Enter) {
+            if (selected_ >= 0 && on_item_activate_) {
+                on_item_activate_(selected_);
+                return true;
+            }
             if (selected_ >= 0 && on_item_cycle_) {
                 on_item_cycle_(selected_, key->shift ? -1 : 1);
                 return true;
@@ -615,6 +757,10 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
                 return true;
             }
             return false;
+        }
+        if (on_item_toggle_ && selected_ >= 0 && ui_key_plain_char(*key, ' ')) {
+            on_item_toggle_(selected_);
+            return true;
         }
         if (on_item_cycle_ && selected_ >= 0) {
             if (key->key == tuinator::Key::Right || ui_key_plain_char(*key, 'l')) {
@@ -666,22 +812,53 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
         }
         return true;
     }
-    const int visible_rows = (max_visible_rows_ > 0)
-                                 ? std::min(static_cast<int>(items_.size()), max_visible_rows_)
-                                 : static_cast<int>(items_.size());
-    if (activation && !collapsed_ && local_y >= 1 && local_y <= visible_rows) {
-        const int index = scroll_offset_ + local_y - 1;
-        if (index >= 0 && index < static_cast<int>(items_.size())) {
+    const int total_items = static_cast<int>(items_.size());
+    const bool scrollable = max_visible_rows_ > 0 && total_items > max_visible_rows_;
+    const int visible_rows = (max_visible_rows_ > 0) ? std::min(total_items, max_visible_rows_) : total_items;
+    const int max_scroll = scrollable ? (total_items - visible_rows) : 0;
+    const int start_idx = std::clamp(scroll_offset_, 0, max_scroll);
+    const int end_idx = std::min(total_items, start_idx + visible_rows);
+    if (activation && !collapsed_ && local_y >= 1) {
+        int cur_y = 1;
+        int hit_index = -1;
+        bool on_header_row = false;
+        for (int idx = start_idx; idx < end_idx; ++idx) {
+            const int sub_count =
+                (use_rich_items_ && static_cast<std::size_t>(idx) < rich_items_.size())
+                    ? static_cast<int>(split_sub_lines(rich_items_[static_cast<std::size_t>(idx)]).size())
+                    : 0;
+            if (local_y == cur_y) {
+                hit_index = idx;
+                on_header_row = true;
+                break;
+            }
+            if (local_y > cur_y && local_y <= cur_y + sub_count) {
+                hit_index = idx;
+                on_header_row = false;
+                break;
+            }
+            cur_y += 1 + sub_count;
+        }
+        if (hit_index >= 0 && hit_index < total_items) {
+            const int content_right = scrollable ? std::max(kUiPadX, bounds_.width - 1) : bounds_.width;
+            const int local_x = mouse->position.x - bounds_.x;
+            const bool clicked_dot =
+                on_header_row && on_item_toggle_ &&
+                local_x >= content_right - kUiPadX - 2 && local_x < content_right;
             const auto now = std::chrono::steady_clock::now();
-            const bool twice = index == last_click_index_ && now - last_click_at_ < std::chrono::milliseconds(600);
-            last_click_index_ = index;
+            const bool twice = hit_index == last_click_index_ && now - last_click_at_ < std::chrono::milliseconds(600);
+            last_click_index_ = hit_index;
             last_click_at_ = now;
-            set_selected_index(index);
+            set_selected_index(hit_index);
             if (on_item_selected_) {
                 on_item_selected_(selected_);
             }
+            if (clicked_dot) {
+                on_item_toggle_(hit_index);
+                return true;
+            }
             if (twice && on_item_double_clicked_) {
-                on_item_double_clicked_(index);
+                on_item_double_clicked_(hit_index);
             }
         }
     }

@@ -45,7 +45,7 @@ func (SymbolLookup) Run(ctx context.Context, args map[string]any) (string, error
 	path := strings.TrimSpace(stringArg(args, "path"))
 	symbol := strings.TrimSpace(stringArg(args, "symbol"))
 	if path == "" {
-		path = workspaceProjectRoot()
+		path = workspaceProjectRootCtx(ctx)
 	}
 
 	switch action {

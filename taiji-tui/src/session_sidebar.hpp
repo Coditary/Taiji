@@ -54,12 +54,17 @@ class SessionSidebar : public tuinator::Widget {
     void set_open_search_handler(std::function<void()> handler) {
         on_open_search_ = std::move(handler);
     }
+    void set_add_repo_handler(NewSessionHandler handler) {
+        on_add_repo_ = std::move(handler);
+    }
 
     void refresh(uint64_t taiji_handle);
     /// Load sidebar rows from the same JSON shape as `taiji_projects_list` (for tests and fixtures).
     void apply_list_json(const std::string& json);
     void set_draft_title(const std::string& title);
     void expand_project(const std::string& project_root);
+    bool is_project(const std::string& project_root) const;
+    const std::vector<ProjectGroup>& folders() const { return folders_; }
     void set_width_hint(int cols);
     void set_session_generating(const std::string& session_id, bool generating);
     void set_session_waiting_permission(const std::string& session_id, bool waiting);
@@ -133,6 +138,7 @@ class SessionSidebar : public tuinator::Widget {
     ReorderGroupsHandler on_reorder_groups_;
     MoveSessionHandler on_move_session_;
     std::function<void()> on_open_search_;
+    NewSessionHandler on_add_repo_;
     std::vector<std::string> section_order_{"chats", "folders", "projects"};
     std::vector<ProjectGroup> folders_;
     std::vector<ProjectGroup> projects_;

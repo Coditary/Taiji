@@ -274,6 +274,81 @@ std::vector<std::string> json_extract_string_array(const std::string& json, cons
     return out;
 }
 
+std::map<std::string, std::string> json_extract_string_map(const std::string& json, const std::string& key) {
+    std::map<std::string, std::string> out;
+    const std::string needle = "\"" + key + "\":";
+    const std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) {
+        return out;
+    }
+    std::size_t i = pos + needle.size();
+    while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+        ++i;
+    }
+    if (i >= json.size() || json[i] != '{') {
+        return out;
+    }
+    ++i;
+    while (i < json.size()) {
+        while (i < json.size() && (std::isspace(static_cast<unsigned char>(json[i])) || json[i] == ',')) {
+            ++i;
+        }
+        if (i >= json.size() || json[i] == '}') {
+            break;
+        }
+        if (json[i] != '"') {
+            break;
+        }
+        ++i;
+        std::string k;
+        while (i < json.size()) {
+            if (json[i] == '"') {
+                ++i;
+                break;
+            }
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                k.push_back(json[i]);
+                k.push_back(json[i + 1]);
+                i += 2;
+                continue;
+            }
+            k.push_back(json[i]);
+            ++i;
+        }
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+            ++i;
+        }
+        if (i >= json.size() || json[i] != ':') {
+            break;
+        }
+        ++i;
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) {
+            ++i;
+        }
+        if (i >= json.size() || json[i] != '"') {
+            break;
+        }
+        ++i;
+        std::string v;
+        while (i < json.size()) {
+            if (json[i] == '"') {
+                ++i;
+                break;
+            }
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                v.push_back(json[i]);
+                v.push_back(json[i + 1]);
+                i += 2;
+                continue;
+            }
+            v.push_back(json[i]);
+            ++i;
+        }
+        out[json_unescape(k)] = json_unescape(v);
+    }
+    return out;
+}
+
 std::string clip(std::string text, int max_cols) {
     if (max_cols <= 0 || text.empty()) {
         return {};
@@ -330,6 +405,25 @@ bool settings_parse_draft(const std::string& json, SettingsModal::Draft& out) {
     out.preset = json_extract_string(json, "preset");
     out.provider = json_extract_string(json, "provider");
     out.provider_options = json_extract_string_array(json, "provider_options");
+    out.repo_tools_available = json_extract_string_array(json, "repo_tools_available");
+    out.repos.clear();
+    for (const std::string& obj : json_extract_object_strings(json, "repos")) {
+        SettingsModal::Draft::RepoEntry entry;
+        entry.name = json_extract_string(obj, "name");
+        entry.path = json_extract_string(obj, "path");
+        entry.description = json_extract_string(obj, "description");
+        entry.preset = json_extract_string(obj, "preset");
+        if (entry.preset.empty()) {
+            entry.preset = "read_edit";
+        }
+        entry.enabled = obj.find("\"enabled\":") == std::string::npos ? true : json_extract_bool(obj, "enabled");
+        entry.is_git = json_extract_bool(obj, "is_git");
+        entry.exists = obj.find("\"exists\":") == std::string::npos ? true : json_extract_bool(obj, "exists");
+        entry.tools = json_extract_string_map(obj, "tools");
+        if (!entry.path.empty() || !entry.name.empty()) {
+            out.repos.push_back(std::move(entry));
+        }
+    }
     out.provider_labels = json_extract_string_array(json, "provider_labels");
     out.provider_models = json_extract_string_array(json, "provider_models");
     out.provider_is_local = json_extract_bool(json, "provider_is_local");
@@ -665,7 +759,7 @@ void SettingsModal::set_on_preview(std::function<void(const Draft&)> callback) {
 void SettingsModal::set_on_preview_baseline(std::function<void(const Draft&)> callback) {
     on_preview_baseline_ = std::move(callback);
 }
-void SettingsModal::json_escape_append(std::string& out, const std::string& value) const {
+void SettingsModal::json_escape_append(std::string& out, const std::string& value) {
     out.push_back('"');
     for (char ch : value) {
         switch (ch) {
@@ -692,6 +786,10 @@ void SettingsModal::json_escape_append(std::string& out, const std::string& valu
 }
 
 std::string SettingsModal::build_apply_json() const {
+    return build_apply_json_for_draft(draft_, chat_only_);
+}
+
+std::string SettingsModal::build_apply_json_for_draft(const Draft& draft_, bool chat_only_) {
     const std::string tool_labels_locale = draft_.ui_locale.empty() ? "en" : draft_.ui_locale;
     std::string body;
     body += '{';
@@ -792,6 +890,41 @@ std::string SettingsModal::build_apply_json() const {
     body += ",\"project_max_steps\":" + std::to_string(draft_.project_max_steps);
     body += ",\"project_chain_of_thought\":";
     json_escape_append(body, draft_.project_chain_of_thought);
+    body += ",\"repos\":[";
+    for (std::size_t i = 0; i < draft_.repos.size(); ++i) {
+        if (i > 0) {
+            body += ",";
+        }
+        const auto& repo = draft_.repos[i];
+        body += "{\"name\":";
+        json_escape_append(body, repo.name);
+        body += ",\"path\":";
+        json_escape_append(body, repo.path);
+        body += ",\"description\":";
+        json_escape_append(body, repo.description);
+        body += ",\"preset\":";
+        json_escape_append(body, repo.preset.empty() ? "read_edit" : repo.preset);
+        body += std::string(",\"enabled\":") + (repo.enabled ? "true" : "false");
+        if (!repo.tools.empty()) {
+            body += ",\"tools\":{";
+            bool first = true;
+            for (const auto& [tool, effect] : repo.tools) {
+                if (effect.empty()) {
+                    continue;
+                }
+                if (!first) {
+                    body += ",";
+                }
+                first = false;
+                json_escape_append(body, tool);
+                body += ":";
+                json_escape_append(body, effect);
+            }
+            body += "}";
+        }
+        body += "}";
+    }
+    body += "]";
     body += ",\"mcp_enabled\":[";
     for (std::size_t i = 0; i < draft_.mcp_enabled.size(); ++i) {
         if (i > 0) {

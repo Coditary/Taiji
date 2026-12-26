@@ -47,34 +47,34 @@ func (GitInspect) Run(ctx context.Context, args map[string]any) (string, error) 
 	action := strings.ToLower(strings.TrimSpace(stringArg(args, "action")))
 	switch action {
 	case "status":
-		return gitInspectStatus()
+		return gitInspectStatus(ctx)
 	case "log":
-		return gitInspectLog(args)
+		return gitInspectLog(ctx, args)
 	case "blame":
-		return gitInspectBlame(args)
+		return gitInspectBlame(ctx, args)
 	case "show":
-		return gitInspectShow(args)
+		return gitInspectShow(ctx, args)
 	default:
 		return "", fmt.Errorf("action must be status, log, blame, or show")
 	}
 }
 
-func gitInspectStatus() (string, error) {
-	root := workspaceProjectRoot()
+func gitInspectStatus(ctx context.Context) (string, error) {
+	root := workspaceProjectRootCtx(ctx)
 	if root == "" {
 		root = "."
 	}
 	if resolveTaijiToolsBinary() != "" {
-		out, err := runTaijiTools(context.Background(), "git-status", "--root", root)
+		out, err := runTaijiTools(ctx, "git-status", "--root", root)
 		if err == nil && strings.TrimSpace(out) != "" {
 			return strings.TrimSpace(out), nil
 		}
 	}
-	branch, err := runGitOutput("rev-parse", "--abbrev-ref", "HEAD")
+	branch, err := runGitOutputCtx(ctx, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("not a git repository or git unavailable: %w", err)
 	}
-	short, err := runGitOutput("status", "-sb")
+	short, err := runGitOutputCtx(ctx, "status", "-sb")
 	if err != nil {
 		return "", err
 	}
@@ -84,7 +84,7 @@ func gitInspectStatus() (string, error) {
 	return "branch: " + strings.TrimSpace(branch) + "\n" + short, nil
 }
 
-func gitInspectLog(args map[string]any) (string, error) {
+func gitInspectLog(ctx context.Context, args map[string]any) (string, error) {
 	limit := intArg(args, "limit")
 	if limit <= 0 {
 		limit = 10
@@ -92,12 +92,12 @@ func gitInspectLog(args map[string]any) (string, error) {
 	if limit > 30 {
 		limit = 30
 	}
-	root := workspaceProjectRoot()
+	root := workspaceProjectRootCtx(ctx)
 	if root == "" {
 		root = "."
 	}
 	if resolveTaijiToolsBinary() != "" {
-		out, err := runTaijiTools(context.Background(), "git-log", "--root", root, "--limit", fmt.Sprintf("%d", limit))
+		out, err := runTaijiTools(ctx, "git-log", "--root", root, "--limit", fmt.Sprintf("%d", limit))
 		if err == nil && strings.TrimSpace(out) != "" {
 			return strings.TrimSpace(out), nil
 		}
@@ -112,7 +112,7 @@ func gitInspectLog(args map[string]any) (string, error) {
 	if path != "" {
 		gitArgs = append(gitArgs, "--", path)
 	}
-	out, err := runGitOutput(gitArgs...)
+	out, err := runGitOutputCtx(ctx, gitArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +122,7 @@ func gitInspectLog(args map[string]any) (string, error) {
 	return out, nil
 }
 
-func gitInspectBlame(args map[string]any) (string, error) {
+func gitInspectBlame(ctx context.Context, args map[string]any) (string, error) {
 	path := stringArg(args, "path")
 	if path == "" {
 		return "", fmt.Errorf("path is required for blame")
@@ -133,10 +133,10 @@ func gitInspectBlame(args map[string]any) (string, error) {
 		return "", fmt.Errorf("start_line and end_line are required for blame")
 	}
 	lineRange := fmt.Sprintf("%d,%d", start, end)
-	return runGitOutput("blame", "-L", lineRange, "--date=short", "-w", path)
+	return runGitOutputCtx(ctx, "blame", "-L", lineRange, "--date=short", "-w", path)
 }
 
-func gitInspectShow(args map[string]any) (string, error) {
+func gitInspectShow(ctx context.Context, args map[string]any) (string, error) {
 	commit := stringArg(args, "commit")
 	if commit == "" {
 		return "", fmt.Errorf("commit is required for show")
@@ -146,7 +146,7 @@ func gitInspectShow(args map[string]any) (string, error) {
 	if path != "" {
 		gitArgs = append(gitArgs, "--", path)
 	}
-	out, err := runGitOutput(gitArgs...)
+	out, err := runGitOutputCtx(ctx, gitArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -157,9 +157,9 @@ func gitInspectShow(args map[string]any) (string, error) {
 	return out, nil
 }
 
-func runGitOutput(args ...string) (string, error) {
+func runGitOutputCtx(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
-	cmd.Dir = workspaceProjectRoot()
+	cmd.Dir = workspaceProjectRootCtx(ctx)
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {

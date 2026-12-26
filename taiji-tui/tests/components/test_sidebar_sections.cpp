@@ -14,10 +14,13 @@
 #include "support/test_harness.hpp"
 #include "ui_locale.hpp"
 #include "ui_test_ids.hpp"
+#include "ui_theme.hpp"
 
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <unistd.h>
 
 #include <libtaiji.h>
 
@@ -624,4 +627,362 @@ TAIJI_TUI_TEST(sidebar_section_order_is_restored_from_its_file) {
     TAIJI_TUI_CHECK(fresh.column->order()[0] == "skills");
     TAIJI_TUI_CHECK(fresh.column->order()[1] == "decisions");
     TAIJI_TUI_CHECK(fresh.column->order()[2] == "todos");
+}
+
+TAIJI_TUI_TEST(capabilities_shows_project_repos_and_permissions) {
+    char* previous_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    char* previous_data = taiji_getenv(const_cast<char*>("XDG_DATA_HOME"));
+    char* previous_home = taiji_getenv(const_cast<char*>("HOME"));
+    char* previous_root = taiji_getenv(const_cast<char*>("TAIJI_ROOT"));
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("taiji-cap-repos-" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    const auto home = dir / "home";
+    std::filesystem::create_directories(home / ".config");
+    std::filesystem::create_directories(home / ".local" / "share");
+    const std::string home_text = home.string();
+    const std::string xdg_text = (home / ".config").string();
+    const std::string data_text = (home / ".local" / "share").string();
+    taiji_setenv(const_cast<char*>("HOME"), const_cast<char*>(home_text.c_str()));
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_text.c_str()));
+    taiji_setenv(const_cast<char*>("XDG_DATA_HOME"), const_cast<char*>(data_text.c_str()));
+    taiji_setenv(const_cast<char*>("TAIJI_ROOT"), nullptr);
+    setenv("TAIJI_LOCAL", "1", 1);
+    setenv("TAIJI_START_PROJECT", dir.c_str(), 1);
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", (dir / "sidebar-order.txt").c_str(), 1);
+    struct RestoreEnv {
+        char* xdg;
+        char* data;
+        char* home;
+        char* root;
+        std::filesystem::path dir;
+        std::filesystem::path cwd;
+        ~RestoreEnv() {
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                         xdg != nullptr && xdg[0] != '\0' ? xdg : nullptr);
+            taiji_setenv(const_cast<char*>("XDG_DATA_HOME"),
+                         data != nullptr && data[0] != '\0' ? data : nullptr);
+            taiji_setenv(const_cast<char*>("HOME"),
+                         home != nullptr && home[0] != '\0' ? home : nullptr);
+            taiji_setenv(const_cast<char*>("TAIJI_ROOT"),
+                         root != nullptr && root[0] != '\0' ? root : nullptr);
+            std::free(xdg);
+            std::free(data);
+            std::free(home);
+            std::free(root);
+            unsetenv("TAIJI_LOCAL");
+            unsetenv("TAIJI_START_PROJECT");
+            unsetenv("TAIJI_SIDEBAR_ORDER_PATH");
+            std::error_code e;
+            std::filesystem::current_path(cwd, e);
+            std::filesystem::remove_all(dir, e);
+        }
+    } restore{previous_xdg, previous_data, previous_home, previous_root, dir, std::filesystem::current_path()};
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 48}));
+    ChatApp chat(app);
+    chat.set_root();
+    ui_set_locale("en");
+    chat.refresh_shell_strings_for_test();
+    app.present();
+
+    SidebarSectionList* repos = section(app, taiji::ui::test_id::kSidebarRepos);
+    tuinator::Widget* caps = tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarCapabilities);
+    TAIJI_TUI_CHECK(repos != nullptr);
+    TAIJI_TUI_CHECK(caps != nullptr);
+    if (!repos || !caps) {
+        return;
+    }
+
+    // Without repos, the Repos subsection stays hidden.
+    TAIJI_TUI_CHECK(repos->items().empty());
+
+    // Populate a project with Read+Edit (blocked by Tools), Read-Only, Full/Shell, Disabled, and Missing repos.
+    const std::string settings_json = R"({
+        "repos": [
+            {"name": "backend", "path": "/tmp/backend", "description": "Core API", "preset": "read_edit", "enabled": true, "exists": true},
+            {"name": "docs", "path": "/tmp/docs", "preset": "read_only", "enabled": true, "exists": true},
+            {"name": "ops", "path": "/tmp/ops", "preset": "full", "enabled": true, "exists": true},
+            {"name": "lynx", "path": "/tmp/lynx", "preset": "read_edit", "enabled": false, "exists": true},
+            {"name": "broken-repo", "path": "/tmp/missing", "preset": "read_edit", "enabled": true, "exists": false}
+        ],
+        "builtin_tools_deny": ["write_file"]
+    })";
+    chat.apply_repos_sidebar_from_settings_json_for_test(settings_json);
+
+    // Expand CAPABILITIES.
+    tuinator::MouseEvent press;
+    press.position = {caps->bounds().x + 2, caps->bounds().y};
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.left_pressed = true;
+    app.dispatch_event(press);
+    tuinator::MouseEvent release = press;
+    release.action = tuinator::MouseAction::Release;
+    release.left_pressed = false;
+    app.dispatch_event(release);
+    app.present();
+
+    // Repos is expanded by default so opening CAPABILITIES immediately shows repos & permissions.
+    TAIJI_TUI_CHECK(!repos->collapsed());
+
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string snap = memory.snapshot();
+    TAIJI_TUI_CHECK(repos->items().size() == 5);
+    TAIJI_TUI_CHECK(repos->active_count() == 4);
+    TAIJI_TUI_CHECK(repos->heading() == "Repos (4/5)");
+    TAIJI_TUI_CHECK(snap.find("Repos (4/5)") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("backend") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("docs") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("ops") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("lynx") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("broken-repo") != std::string::npos);
+    // Compact fixed-width badges instead of verbose Read-Only / Read+Edit / Full/Shell labels.
+    TAIJI_TUI_CHECK(snap.find("Read-Only") == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Read+Edit") == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("RO") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("RW") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("SH") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("!") != std::string::npos);
+    // backend (read_edit) and ops (full) are both blocked while write_file is denied in Tools -> warn status kind.
+    TAIJI_TUI_CHECK(repos->rich_items()[0].status_kind == "warn");
+    TAIJI_TUI_CHECK(repos->rich_items()[0].badge_text == "RW");
+    TAIJI_TUI_CHECK(repos->rich_items()[1].badge_text == "RO");
+    TAIJI_TUI_CHECK(repos->rich_items()[1].status_kind == "ok");
+    TAIJI_TUI_CHECK(repos->rich_items()[2].badge_text == "SH");
+    TAIJI_TUI_CHECK(repos->rich_items()[2].status_kind == "warn");
+    // Disabled repo is dimmed with hollow ○ idle dot (not warning yellow).
+    TAIJI_TUI_CHECK(repos->rich_items()[3].dimmed);
+    TAIJI_TUI_CHECK(repos->rich_items()[3].status_text == "○");
+    TAIJI_TUI_CHECK(repos->rich_items()[3].status_kind == "idle");
+    // Missing repo shows red ! badge and red ● dot.
+    TAIJI_TUI_CHECK(repos->rich_items()[4].badge_text == "!");
+    TAIJI_TUI_CHECK(repos->rich_items()[4].badge_kind == "deny");
+    TAIJI_TUI_CHECK(repos->rich_items()[4].status_text == "●");
+    TAIJI_TUI_CHECK(repos->rich_items()[4].status_kind == "deny");
+    // Rollup header dot is partial/warn (◐) because one is off and one is missing/warn.
+    TAIJI_TUI_CHECK(repos->header_badge() == "◐");
+    TAIJI_TUI_CHECK(repos->header_badge_kind() == "warn");
+
+    // Verify no leading bullet dot on repo rows and check theme-aware painted colors on dark + nord.
+    auto check_theme_colors = [&](const char* theme_id) {
+        ui_apply_stylesheet(app, theme_id);
+        app.present();
+        const auto& cells = memory.cells();
+        const tuinator::Rgb expected_ok = ui_status_ok();
+        const tuinator::Rgb expected_warn = ui_status_warn();
+        const tuinator::Rgb expected_idle = ui_status_idle();
+        const tuinator::Rgb expected_danger = ui_danger();
+        bool found_header_warn = false;
+        bool found_disabled_idle_dot = false;
+        bool found_disabled_dim_label = false;
+        bool found_missing_red_bang = false;
+        bool found_ok_dot = false;
+        for (int y = 0; y < static_cast<int>(cells.size()); ++y) {
+            std::string line;
+            for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+                line += cell.glyph;
+            }
+            if (line.find("Repos (4/5)") != std::string::npos) {
+                for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+                    if (cell.glyph == "◐" && cell.style.foreground_rgb.has_value()) {
+                        const auto& fg = *cell.style.foreground_rgb;
+                        if (fg.r == expected_warn.r && fg.g == expected_warn.g && fg.b == expected_warn.b) {
+                            found_header_warn = true;
+                        }
+                    }
+                }
+            }
+            if (line.find("docs") != std::string::npos) {
+                // No leading bullet dot before "docs".
+                const std::size_t docs_pos = line.find("docs");
+                const std::string before = line.substr(0, docs_pos);
+                TAIJI_TUI_CHECK(before.find("●") == std::string::npos);
+                for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+                    if (cell.glyph == "●" && cell.style.foreground_rgb.has_value()) {
+                        const auto& fg = *cell.style.foreground_rgb;
+                        if (fg.r == expected_ok.r && fg.g == expected_ok.g && fg.b == expected_ok.b) {
+                            found_ok_dot = true;
+                        }
+                    }
+                }
+            }
+            if (line.find("lynx") != std::string::npos) {
+                for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+                    if (cell.glyph == "○" && cell.style.foreground_rgb.has_value()) {
+                        const auto& fg = *cell.style.foreground_rgb;
+                        if (fg.r == expected_idle.r && fg.g == expected_idle.g && fg.b == expected_idle.b) {
+                            found_disabled_idle_dot = true;
+                        }
+                    }
+                    if (cell.glyph == "l" && cell.style.foreground_rgb.has_value()) {
+                        const auto& fg = *cell.style.foreground_rgb;
+                        if (fg.r == expected_idle.r && fg.g == expected_idle.g && fg.b == expected_idle.b) {
+                            found_disabled_dim_label = true;
+                        }
+                    }
+                }
+            }
+            if (line.find("broken-repo") != std::string::npos) {
+                for (const auto& cell : cells[static_cast<std::size_t>(y)]) {
+                    if (cell.glyph == "!" && cell.style.foreground_rgb.has_value()) {
+                        const auto& fg = *cell.style.foreground_rgb;
+                        if (fg.r == expected_danger.r && fg.g == expected_danger.g && fg.b == expected_danger.b) {
+                            found_missing_red_bang = true;
+                        }
+                    }
+                }
+            }
+        }
+        TAIJI_TUI_CHECK(found_header_warn);
+        TAIJI_TUI_CHECK(found_ok_dot);
+        TAIJI_TUI_CHECK(found_disabled_idle_dot);
+        TAIJI_TUI_CHECK(found_disabled_dim_label);
+        TAIJI_TUI_CHECK(found_missing_red_bang);
+    };
+    check_theme_colors("dark");
+    check_theme_colors("nord");
+    ui_apply_stylesheet(app, "dark");
+
+    // All enabled & valid -> Repos (3/3) with green ● rollup dot and RO/RW/SH badges all ok.
+    chat.apply_repos_sidebar_from_settings_json_for_test(R"({
+        "repos": [
+            {"name": "api", "path": "/tmp/api", "preset": "read_edit", "enabled": true, "exists": true},
+            {"name": "web", "path": "/tmp/web", "preset": "read_only", "enabled": true, "exists": true},
+            {"name": "cli", "path": "/tmp/cli", "preset": "full", "enabled": true, "exists": true}
+        ]
+    })");
+    TAIJI_TUI_CHECK(repos->heading() == "Repos (3/3)");
+    TAIJI_TUI_CHECK(repos->active_count() == 3);
+    TAIJI_TUI_CHECK(repos->header_badge() == "●");
+    TAIJI_TUI_CHECK(repos->header_badge_kind() == "ok");
+    TAIJI_TUI_CHECK(repos->rich_items()[2].badge_text == "SH");
+    TAIJI_TUI_CHECK(repos->rich_items()[2].status_kind == "ok");
+
+    // 0 enabled -> Repos (0/2) with dim gray ○ rollup dot.
+    chat.apply_repos_sidebar_from_settings_json_for_test(R"({
+        "repos": [
+            {"name": "api", "path": "/tmp/api", "preset": "read_edit", "enabled": false, "exists": true},
+            {"name": "web", "path": "/tmp/web", "preset": "read_only", "enabled": false, "exists": true}
+        ]
+    })");
+    TAIJI_TUI_CHECK(repos->heading() == "Repos (0/2)");
+    TAIJI_TUI_CHECK(repos->active_count() == 0);
+    TAIJI_TUI_CHECK(repos->header_badge() == "○");
+    TAIJI_TUI_CHECK(repos->header_badge_kind() == "idle");
+}
+
+TAIJI_TUI_TEST(sidebar_repos_quick_interactions_and_tool_pruning) {
+    auto previous_xdg = std::getenv("XDG_CONFIG_HOME") ? strdup(std::getenv("XDG_CONFIG_HOME")) : nullptr;
+    auto previous_data = std::getenv("XDG_DATA_HOME") ? strdup(std::getenv("XDG_DATA_HOME")) : nullptr;
+    auto previous_home = std::getenv("HOME") ? strdup(std::getenv("HOME")) : nullptr;
+    auto previous_root = std::getenv("TAIJI_ROOT") ? strdup(std::getenv("TAIJI_ROOT")) : nullptr;
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("taiji-repos-interact-" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "config");
+    std::filesystem::create_directories(dir / "data");
+    std::filesystem::create_directories(dir / "home");
+    std::filesystem::create_directories(dir / "project");
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>((dir / "config").c_str()));
+    taiji_setenv(const_cast<char*>("XDG_DATA_HOME"), const_cast<char*>((dir / "data").c_str()));
+    taiji_setenv(const_cast<char*>("HOME"), const_cast<char*>((dir / "home").c_str()));
+    taiji_setenv(const_cast<char*>("TAIJI_ROOT"), const_cast<char*>((dir / "project").c_str()));
+    setenv("TAIJI_LOCAL", "1", 1);
+    setenv("TAIJI_START_PROJECT", (dir / "project").c_str(), 1);
+    setenv("TAIJI_SIDEBAR_ORDER_PATH", (dir / "config" / "sidebar_order.json").c_str(), 1);
+    struct RestoreEnv {
+        char* xdg;
+        char* data;
+        char* home;
+        char* root;
+        std::filesystem::path dir;
+        std::filesystem::path cwd;
+        ~RestoreEnv() {
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), xdg && xdg[0] ? xdg : nullptr);
+            taiji_setenv(const_cast<char*>("XDG_DATA_HOME"), data && data[0] ? data : nullptr);
+            taiji_setenv(const_cast<char*>("HOME"), home && home[0] ? home : nullptr);
+            taiji_setenv(const_cast<char*>("TAIJI_ROOT"), root && root[0] ? root : nullptr);
+            std::free(xdg);
+            std::free(data);
+            std::free(home);
+            std::free(root);
+            unsetenv("TAIJI_LOCAL");
+            unsetenv("TAIJI_START_PROJECT");
+            unsetenv("TAIJI_SIDEBAR_ORDER_PATH");
+            std::error_code e;
+            std::filesystem::current_path(cwd, e);
+            std::filesystem::remove_all(dir, e);
+        }
+    } restore{previous_xdg, previous_data, previous_home, previous_root, dir, std::filesystem::current_path()};
+
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 48}));
+    ChatApp chat(app);
+    chat.set_root();
+    ui_set_locale("en");
+    chat.refresh_shell_strings_for_test();
+
+    SidebarSectionList* repos = section(app, taiji::ui::test_id::kSidebarRepos);
+    SidebarSectionList* tools = section(app, taiji::ui::test_id::kSidebarTools);
+    tuinator::Widget* caps = tuinator::testing::find_by_selector(*app.root(), taiji::ui::test_id::kSidebarCapabilities);
+    TAIJI_TUI_CHECK(repos != nullptr && tools != nullptr && caps != nullptr);
+    if (!repos || !tools || !caps) {
+        return;
+    }
+
+    // Seed available tools and one Full/Shell repo.
+    chat.apply_tools_sidebar_data_for_test({"read_file", "write_file", "edit_file", "shell", "run_tests", "memory_recall"});
+    chat.apply_repos_sidebar_from_settings_json_for_test(R"({
+        "repos": [
+            {"name": "app", "path": "/tmp/app", "description": "Main desktop app", "preset": "full", "enabled": true, "exists": true}
+        ]
+    })");
+    // Full/Shell keeps read, edit, shell, and non-repo tools.
+    TAIJI_TUI_CHECK(tools->items().size() == 6);
+    TAIJI_TUI_CHECK(repos->heading() == "Repos (1/1)");
+
+    // Expand CAPABILITIES and focus repos.
+    app.present();
+    tuinator::MouseEvent click;
+    click.position = {caps->bounds().x + 2, caps->bounds().y};
+    click.button = tuinator::MouseButton::Left;
+    click.action = tuinator::MouseAction::Click;
+    app.dispatch_event(click);
+    app.present();
+    repos->set_selected_index(0);
+    app.focus_widget(repos);
+
+    // Enter expands the muted 1-2 line sub-block with path + description.
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    TAIJI_TUI_CHECK(repos->handle_event(enter));
+    app.present();
+    auto& memory = dynamic_cast<tuinator::MemoryTerminalBackend&>(app.backend());
+    const std::string expanded_snap = memory.snapshot();
+    TAIJI_TUI_CHECK(expanded_snap.find("/tmp/app") != std::string::npos);
+    TAIJI_TUI_CHECK(expanded_snap.find("Main desktop app") != std::string::npos);
+
+    // Left cycles Full (SH) -> Read+Edit (RW), pruning shell & run_tests from active Tools list!
+    tuinator::KeyPress left;
+    left.key = tuinator::Key::Left;
+    TAIJI_TUI_CHECK(repos->handle_event(left));
+    TAIJI_TUI_CHECK(repos->rich_items()[0].badge_text == "RW");
+    TAIJI_TUI_CHECK(tools->items().size() == 4); // read_file, write_file, edit_file, memory_recall
+
+    // Left again cycles RW -> RO, pruning write_file & edit_file as well!
+    TAIJI_TUI_CHECK(repos->handle_event(left));
+    TAIJI_TUI_CHECK(repos->rich_items()[0].badge_text == "RO");
+    TAIJI_TUI_CHECK(tools->items().size() == 2); // read_file, memory_recall
+
+    // Space toggles repo Off -> Repos (0/1), dim ○ dot, prunes read_file too (only non-repo memory_recall remains).
+    tuinator::KeyPress space;
+    space.character = ' ';
+    TAIJI_TUI_CHECK(repos->handle_event(space));
+    TAIJI_TUI_CHECK(repos->heading() == "Repos (0/1)");
+    TAIJI_TUI_CHECK(repos->rich_items()[0].dimmed);
+    TAIJI_TUI_CHECK(repos->rich_items()[0].status_text == "○");
+    TAIJI_TUI_CHECK(tools->items().size() == 1); // memory_recall only
+    TAIJI_TUI_CHECK(repos->active_count() == 0);
 }

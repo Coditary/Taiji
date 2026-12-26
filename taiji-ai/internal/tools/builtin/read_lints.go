@@ -36,7 +36,7 @@ func (ReadLints) Parameters() map[string]any {
 func (ReadLints) Run(ctx context.Context, args map[string]any) (string, error) {
 	paths := stringSliceArg(args["paths"])
 	if len(paths) == 0 {
-		root := workspaceProjectRoot()
+		root := workspaceProjectRootCtx(ctx)
 		if root == "" {
 			root = "."
 		}

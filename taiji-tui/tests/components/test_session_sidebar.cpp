@@ -795,3 +795,37 @@ TAIJI_TUI_TEST(session_sidebar_waiting_permission_overrides_generating_spinner) 
         TAIJI_TUI_CHECK(!still_warn);
     }
 }
+
+TAIJI_TUI_TEST(session_sidebar_distinguishes_projects_from_folders) {
+    const char* json = R"json({
+  "current_project": "/home/demo/proj",
+  "current_session": "",
+  "folders": [{
+    "root": "/home/demo/folder",
+    "name": "MyFolder",
+    "sessions": []
+  }],
+  "projects": [{
+    "root": "/home/demo/proj",
+    "name": "TestProj",
+    "sessions": []
+  }],
+  "chats": []
+})json";
+    SessionSidebar sidebar(
+        tuinator::dark_theme(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        nullptr);
+    sidebar.apply_list_json(json);
+    TAIJI_TUI_CHECK(sidebar.is_project("/home/demo/proj"));
+    TAIJI_TUI_CHECK(!sidebar.is_project("/home/demo/folder"));
+    TAIJI_TUI_CHECK(!sidebar.is_project("/home/demo/unknown"));
+
+    std::string added_for_project;
+    sidebar.set_add_repo_handler([&](const std::string& root) { added_for_project = root; });
+    tuinator::KeyPress key;
+    key.character = 'a';
+    TAIJI_TUI_CHECK(sidebar.handle_event(key));
+    TAIJI_TUI_CHECK(added_for_project == "/home/demo/proj");
+}

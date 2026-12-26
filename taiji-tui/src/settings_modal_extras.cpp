@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 
 SettingsModal::FuzzyOverlayLayout SettingsModal::fuzzy_overlay_layout(const PanelRect& panel) const {
     FuzzyOverlayLayout layout;
@@ -103,6 +104,36 @@ void SettingsModal::sync_fuzzy_list_scroll(int max_visible_rows) {
 }
 
 void SettingsModal::rebuild_fuzzy_filter() {
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
+        rebuild_repo_add_entries();
+        fuzzy_filtered_.clear();
+        const std::string q = fuzzy_query_;
+        const bool is_path = !q.empty() && (q[0] == '/' || q[0] == '~' || q[0] == '.');
+        if (is_path) {
+            fuzzy_filtered_.reserve(fuzzy_entries_.size());
+            for (int i = 0; i < static_cast<int>(fuzzy_entries_.size()); ++i) {
+                fuzzy_filtered_.push_back(i);
+            }
+        } else {
+            std::vector<std::string> lines;
+            std::vector<std::string> meta;
+            std::vector<std::string> providers;
+            lines.reserve(fuzzy_entries_.size());
+            meta.reserve(fuzzy_entries_.size());
+            providers.reserve(fuzzy_entries_.size());
+            for (const FuzzyEntry& e : fuzzy_entries_) {
+                lines.push_back(e.line);
+                meta.push_back(e.meta);
+                providers.push_back(e.provider_id);
+            }
+            fuzzy_filtered_ = skim_fuzzy_filter_indices(fuzzy_query_, lines, meta, providers);
+        }
+        if (fuzzy_cursor_ >= static_cast<int>(fuzzy_filtered_.size())) {
+            fuzzy_cursor_ = std::max(0, static_cast<int>(fuzzy_filtered_.size()) - 1);
+        }
+        sync_fuzzy_list_scroll(10);
+        return;
+    }
     fuzzy_filtered_.clear();
     std::vector<std::string> lines;
     std::vector<std::string> meta;
@@ -575,6 +606,78 @@ void SettingsModal::apply_fuzzy_pick(const FuzzyEntry& pick) {
         }
         return;
     }
+    if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
+        std::string path;
+        std::string preferred_name;
+        if (pick.provider_id == "__browse__") {
+            if (!repo_dir_picker_) {
+                return;
+            }
+            const std::optional<std::string> picked = repo_dir_picker_();
+            if (!picked.has_value() || picked->empty()) {
+                return;
+            }
+            path = *picked;
+        } else {
+            path = pick.model;
+            if (pick.provider_id == "__folder__") {
+                const std::size_t sep = pick.line.find("  ·  ");
+                preferred_name = (sep == std::string::npos) ? pick.line : pick.line.substr(0, sep);
+            }
+        }
+        if (path.empty()) {
+            return;
+        }
+        // Strip trailing slash (except root "/").
+        while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) {
+            path.pop_back();
+        }
+        std::string base = preferred_name;
+        if (base.empty()) {
+            base = path;
+            const std::size_t slash = base.find_last_of("/\\");
+            if (slash != std::string::npos && slash + 1 < base.size()) {
+                base = base.substr(slash + 1);
+            }
+        }
+        if (base.empty()) {
+            base = "repo";
+        }
+        std::string alias = base;
+        auto alias_taken = [&](const std::string& cand) {
+            for (const auto& r : draft_.repos) {
+                if (r.name == cand) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (alias_taken(alias)) {
+            for (int n = 2;; ++n) {
+                const std::string cand = base + "-" + std::to_string(n);
+                if (!alias_taken(cand)) {
+                    alias = cand;
+                    break;
+                }
+            }
+        }
+        Draft::RepoEntry entry;
+        entry.name = std::move(alias);
+        entry.path = std::move(path);
+        entry.preset = "read_edit";
+        entry.enabled = true;
+        std::error_code ec;
+        const std::filesystem::path fs_path(entry.path);
+        entry.exists = std::filesystem::exists(fs_path, ec) && !ec && std::filesystem::is_directory(fs_path, ec) && !ec;
+        if (entry.exists) {
+            std::error_code git_ec;
+            entry.is_git = std::filesystem::exists(fs_path / ".git", git_ec) && !git_ec;
+        }
+        draft_.repos.push_back(std::move(entry));
+        rebuild_rows();
+        note_dirty();
+        return;
+    }
     if (fuzzy_picker_mode_ == FuzzyPickerMode::Theme) {
         if (!pick.model.empty()) {
             draft_.ui_theme = pick.model;
@@ -935,6 +1038,202 @@ void SettingsModal::revert_look_fuzzy_selection() {
     look_popup_has_revert_ = false;
 }
 
+namespace {
+
+std::string repo_expand_home(const std::string& raw) {
+    if (raw.empty() || raw[0] != '~') {
+        return raw;
+    }
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') {
+        return raw;
+    }
+    if (raw.size() == 1) {
+        return std::string(home);
+    }
+    if (raw[1] == '/' || raw[1] == '\\') {
+        return std::string(home) + raw.substr(1);
+    }
+    return raw;
+}
+
+std::string repo_abbreviate_home(const std::string& path) {
+    const char* home_env = std::getenv("HOME");
+    if (home_env == nullptr || *home_env == '\0') {
+        return path;
+    }
+    const std::string home(home_env);
+    if (path == home) {
+        return "~";
+    }
+    if (path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+        (path[home.size()] == '/' || path[home.size()] == '\\')) {
+        return "~" + path.substr(home.size());
+    }
+    return path;
+}
+
+std::vector<std::string> list_matching_subdirs(const std::string& raw_query) {
+    std::vector<std::string> matches;
+    const std::string expanded = repo_expand_home(raw_query);
+    if (expanded.empty()) {
+        return matches;
+    }
+    std::filesystem::path dir;
+    std::string prefix;
+    if (expanded.back() == '/' || expanded.back() == '\\') {
+        dir = std::filesystem::path(expanded);
+        prefix.clear();
+    } else {
+        const std::filesystem::path p(expanded);
+        dir = p.parent_path();
+        if (dir.empty()) {
+            dir = ".";
+        }
+        prefix = p.filename().string();
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec) || ec) {
+        return matches;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) {
+            break;
+        }
+        std::error_code dec;
+        if (!entry.is_directory(dec) || dec) {
+            continue;
+        }
+        const std::string name = entry.path().filename().string();
+        if (name.empty()) {
+            continue;
+        }
+        if (name[0] == '.' && (prefix.empty() || prefix[0] != '.')) {
+            continue;
+        }
+        if (prefix.empty() || name.rfind(prefix, 0) == 0) {
+            matches.push_back(entry.path().string());
+        }
+    }
+    std::sort(matches.begin(), matches.end());
+    return matches;
+}
+
+} // namespace
+
+void SettingsModal::rebuild_repo_add_entries() {
+    fuzzy_entries_.clear();
+    const bool is_path_query =
+        !fuzzy_query_.empty() && (fuzzy_query_[0] == '/' || fuzzy_query_[0] == '~' || fuzzy_query_[0] == '.');
+    auto already_added = [&](const std::string& p) {
+        for (const auto& r : draft_.repos) {
+            if (r.path == p) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (is_path_query) {
+        const std::vector<std::string> dirs = list_matching_subdirs(fuzzy_query_);
+        for (const std::string& d : dirs) {
+            FuzzyEntry e;
+            e.model = d;
+            e.provider_id = "__dir__";
+            std::filesystem::path p(d);
+            e.line = p.filename().string() + "  ·  " + repo_abbreviate_home(d);
+            e.meta = d;
+            e.is_active = already_added(d);
+            fuzzy_entries_.push_back(std::move(e));
+        }
+        return;
+    }
+
+    if (workspace_folders_provider_) {
+        for (const FolderOption& folder : workspace_folders_provider_()) {
+            if (folder.path.empty()) {
+                continue;
+            }
+            FuzzyEntry e;
+            e.model = folder.path;
+            e.provider_id = "__folder__";
+            const std::string label = folder.name.empty() ? std::filesystem::path(folder.path).filename().string()
+                                                          : folder.name;
+            e.line = label + "  ·  " + repo_abbreviate_home(folder.path);
+            e.meta = label + " " + folder.path + " folders";
+            e.is_active = already_added(folder.path);
+            fuzzy_entries_.push_back(std::move(e));
+        }
+    }
+
+    if (repo_dir_picker_) {
+        FuzzyEntry browse;
+        browse.model = "";
+        browse.provider_id = "__browse__";
+        browse.line = "Browse system folder picker…";
+        browse.meta = "browse system folder dialog picker";
+        fuzzy_entries_.push_back(std::move(browse));
+    }
+}
+
+bool SettingsModal::complete_repo_add_path_tab() {
+    const std::string seed = fuzzy_query_.empty() ? "~/" : fuzzy_query_;
+    const bool use_tilde = !seed.empty() && seed[0] == '~';
+    const std::vector<std::string> matches = list_matching_subdirs(seed);
+    if (matches.empty()) {
+        // Fallback: if a directory entry is highlighted, fill its path.
+        if (!fuzzy_filtered_.empty() && fuzzy_cursor_ >= 0 &&
+            fuzzy_cursor_ < static_cast<int>(fuzzy_filtered_.size())) {
+            const FuzzyEntry& cur = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[fuzzy_cursor_])];
+            if (!cur.model.empty()) {
+                fuzzy_query_ = use_tilde ? repo_abbreviate_home(cur.model) : cur.model;
+                if (fuzzy_query_.back() != '/') {
+                    fuzzy_query_.push_back('/');
+                }
+                rebuild_fuzzy_filter();
+                fuzzy_cursor_ = 0;
+                fuzzy_list_scroll_ = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string completed;
+    if (matches.size() == 1) {
+        completed = matches[0] + "/";
+    } else {
+        completed = matches[0];
+        for (std::size_t i = 1; i < matches.size(); ++i) {
+            std::size_t n = 0;
+            while (n < completed.size() && n < matches[i].size() && completed[n] == matches[i][n]) {
+                ++n;
+            }
+            completed.resize(n);
+        }
+    }
+    fuzzy_query_ = use_tilde ? repo_abbreviate_home(completed) : completed;
+    rebuild_fuzzy_filter();
+    fuzzy_cursor_ = 0;
+    fuzzy_list_scroll_ = 0;
+    return true;
+}
+
+void SettingsModal::open_repo_add_fuzzy() {
+    fuzzy_picker_mode_ = FuzzyPickerMode::RepoAdd;
+    fuzzy_target_row_ = -1;
+    fuzzy_target_enum_key_ = "repo_add";
+    fuzzy_title_ = "Add Repo";
+    look_popup_has_revert_ = false;
+    fuzzy_query_.clear();
+    fuzzy_cursor_ = 0;
+    fuzzy_list_scroll_ = 0;
+    fuzzy_show_filter_ = true;
+    rebuild_fuzzy_filter();
+    fuzzy_open_ = true;
+    mark_dirty();
+}
+
 void SettingsModal::open_enum_fuzzy(int row) {
     if (row < 0 || row >= static_cast<int>(rows_.size())) {
         return;
@@ -1267,6 +1566,8 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
         title_text = " Select Color Theme ";
     } else if (fuzzy_picker_mode_ == FuzzyPickerMode::Model) {
         title_text = " Select Model · " + provider_display_label() + " ";
+    } else if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
+        title_text = " Add Repo ";
     }
     if (tuinator::text_display_width(title_text) > w - 12) {
         title_text = title_text.substr(0, static_cast<std::size_t>(std::max(1, w - 12)));
@@ -1380,9 +1681,11 @@ void SettingsModal::paint_fuzzy_overlay(tuinator::Canvas& clipped, const PanelRe
     hint.foreground_rgb = pal.text_muted;
     hint.background_rgb = pal.bg_panel;
     const std::string footer_hint =
-        is_look_studio_three_col()
-            ? " ↑/↓ live preview · Enter apply · Esc cancel "
-            : " Type to filter · ↑/↓ move · Enter select · Esc cancel ";
+        (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd)
+            ? " Tab: complete dir · Enter: add repo · Esc: cancel "
+            : (is_look_studio_three_col()
+                   ? " ↑/↓ live preview · Enter apply · Esc cancel "
+                   : " Type to filter · ↑/↓ move · Enter select · Esc cancel ");
     const int hint_max = std::max(4, w - 4);
     clipped.draw_text({x + 2, y + h - 1},
                       tuinator::text_display_width(footer_hint) > hint_max
@@ -1458,11 +1761,32 @@ bool SettingsModal::handle_fuzzy_event(const tuinator::Event& event) {
             mark_dirty();
             return true;
         }
+        if (key->key == tuinator::Key::Tab && fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd) {
+            if (complete_repo_add_path_tab()) {
+                mark_dirty();
+            }
+            return true;
+        }
         if (key->key == tuinator::Key::Enter) {
             if (!fuzzy_filtered_.empty() && fuzzy_cursor_ < static_cast<int>(fuzzy_filtered_.size())) {
                 const FuzzyEntry& pick = fuzzy_entries_[static_cast<std::size_t>(fuzzy_filtered_[fuzzy_cursor_])];
                 apply_fuzzy_pick(pick);
                 note_dirty();
+            } else if (fuzzy_picker_mode_ == FuzzyPickerMode::RepoAdd && !fuzzy_query_.empty()) {
+                std::string raw = fuzzy_query_;
+                if (raw[0] == '~') {
+                    if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+                        raw = std::string(home) + raw.substr(1);
+                    }
+                }
+                std::error_code ec;
+                if (std::filesystem::is_directory(raw, ec) && !ec) {
+                    FuzzyEntry direct;
+                    direct.model = raw;
+                    direct.provider_id = "__dir__";
+                    apply_fuzzy_pick(direct);
+                    note_dirty();
+                }
             }
             look_popup_has_revert_ = false;
             fuzzy_open_ = false;
@@ -1770,6 +2094,8 @@ void SettingsModal::select_category_for_test(Category cat) {
     if (!category_visible_on_surface(cat)) {
         if (cat == Category::WebUsers) {
             surface_ = Surface::Admin;
+        } else if (cat == Category::Repositories) {
+            surface_ = Surface::Project;
         } else if (cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
                    cat == Category::ToolsSkills) {
             surface_ = Surface::Chat;

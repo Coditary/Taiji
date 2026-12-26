@@ -1748,6 +1748,80 @@ func taiji_project_create(handle C.uint64_t, projectName *C.char, errorOut **C.c
 	return 1
 }
 
+//export taiji_project_add_repo
+func taiji_project_add_repo(handle C.uint64_t, projectRoot *C.char, repoPath *C.char, repoName *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	if err := addRepoToProject(h, C.GoString(projectRoot), C.GoString(repoPath), C.GoString(repoName)); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	return 1
+}
+
+func addRepoToProject(h *runtimeHandle, projectRoot, repoPath, repoName string) error {
+	projectRoot = strings.TrimSpace(projectRoot)
+	if projectRoot == "" && h != nil && h.cfg != nil {
+		projectRoot = strings.TrimSpace(h.cfg.Root)
+	}
+	if projectRoot == "" {
+		return fmt.Errorf("project root is required")
+	}
+	repoPath = strings.TrimSpace(repoPath)
+	if repoPath == "" {
+		return fmt.Errorf("repository path is required")
+	}
+	absRepo, err := filepath.Abs(filepath.Clean(repoPath))
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(absRepo)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("repository path is not a directory: %s", absRepo)
+	}
+	absProj, err := filepath.Abs(filepath.Clean(projectRoot))
+	if err != nil {
+		absProj = filepath.Clean(projectRoot)
+	}
+	name := strings.TrimSpace(repoName)
+	if name == "" {
+		name = taijicfg.DefaultRepoName(absRepo)
+	}
+
+	var cfg *taijicfg.Config
+	if h != nil && h.cfg != nil {
+		if hAbs, err := filepath.Abs(filepath.Clean(h.cfg.Root)); err == nil && hAbs == absProj {
+			cfg = h.cfg
+		}
+	}
+	if cfg == nil {
+		loaded, err := taijicfg.LoadAt(absProj, taijicfg.LoadOptions{})
+		if err != nil {
+			return err
+		}
+		cfg = loaded
+	}
+	for _, existing := range cfg.Repos {
+		if existingAbs, err := filepath.Abs(filepath.Clean(existing.Path)); err == nil && existingAbs == absRepo {
+			return nil
+		}
+	}
+	cfg.Repos = taijicfg.NormalizeRepos(append(cfg.Repos, taijicfg.ProjectRepo{
+		Name: name,
+		Path: absRepo,
+	}))
+	return cfg.Save()
+}
+
 //export taiji_workspace_open
 func taiji_workspace_open(handle C.uint64_t, folderPath *C.char, errorOut **C.char) C.int {
 	handlesMu.Lock()
