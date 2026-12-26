@@ -22,6 +22,19 @@ func AdminChatsRoot() string {
 	return filepath.Clean(filepath.Join(dir, "user-workspaces", "admin"))
 }
 
+// IsStandaloneChatsRoot reports whether root refers to the standalone user-chats workspace
+// (either the virtual alias or any on-disk user workspace directory).
+func IsStandaloneChatsRoot(root string) bool {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" {
+		return false
+	}
+	if trimmed == UserWorkspaceAlias {
+		return true
+	}
+	return isUserWorkspacePath(trimmed)
+}
+
 func isUserWorkspacePath(root string) bool {
 	base := strings.TrimSpace(GlobalStateDir())
 	if base == "" {

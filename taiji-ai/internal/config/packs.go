@@ -116,6 +116,28 @@ func ProjectPacksDir(root string) string {
 	return filepath.Join(RuntimeDir(root), packsSubdir)
 }
 
+// RepoPacksDirs returns existing .taiji/packs directories from enabled project repos (read-only tier).
+func RepoPacksDirs(repos []ProjectRepo) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	for _, repo := range NormalizeRepos(repos) {
+		if !repo.IsEnabled() || repo.Path == "" {
+			continue
+		}
+		dir := filepath.Join(filepath.Clean(repo.Path), dirName, packsSubdir)
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if _, dup := seen[dir]; dup {
+			continue
+		}
+		seen[dir] = struct{}{}
+		out = append(out, dir)
+	}
+	return out
+}
+
 // DefaultPacksDirs returns pack search paths (project, global).
 func DefaultPacksDirs(root string) []string {
 	var out []string
@@ -128,9 +150,36 @@ func DefaultPacksDirs(root string) []string {
 	return out
 }
 
+// DefaultPacksDirsForConfig returns pack search paths in priority order:
+// project -> enabled repo .taiji/packs (read-only) -> global.
+func DefaultPacksDirsForConfig(cfg *Config) []string {
+	if cfg == nil {
+		return DefaultPacksDirs("")
+	}
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	add(ProjectPacksDir(cfg.Root))
+	for _, repoDir := range RepoPacksDirs(cfg.Repos) {
+		add(repoDir)
+	}
+	add(GlobalPacksDir())
+	return out
+}
+
 func ensurePacksDirs(cfg *Config) {
 	if cfg == nil || len(cfg.Packs.Dirs) > 0 {
 		return
 	}
-	cfg.Packs.Dirs = DefaultPacksDirs(cfg.Root)
+	cfg.Packs.Dirs = DefaultPacksDirsForConfig(cfg)
 }

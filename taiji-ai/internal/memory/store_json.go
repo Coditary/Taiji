@@ -292,3 +292,136 @@ func ragIndexPathForEntry(entryPath string) string {
 	}
 	return entryPath
 }
+
+// loadReadOnlyRepoEntries loads entries from a repo's .taiji/memory/entries.json without
+// creating directories or modifying any files inside the repository.
+func (s *Store) loadReadOnlyRepoEntries(alias, dir string) ([]Entry, error) {
+	path := indexPath(dir)
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read repo memory %s: %w", path, err)
+	}
+	var idx memoryIndex
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return nil, fmt.Errorf("parse repo memory %s: %w", path, err)
+	}
+	scope := "repo:" + alias
+	out := make([]Entry, 0, len(idx.Entries))
+	for _, rec := range idx.Entries {
+		out = append(out, recordToEntry(rec, scope, path))
+	}
+	return out, nil
+}
+
+// migrateProjectMemory performs a one-time move of entries.json (and .rag-index)
+// from the legacy managed hash directory to the notebook project's memory directory.
+// It is a no-op if the destination entries.json already exists.
+func migrateProjectMemory(legacyDir, newDir string) {
+	legacyDir = strings.TrimSpace(legacyDir)
+	newDir = strings.TrimSpace(newDir)
+	if legacyDir == "" || newDir == "" || filepath.Clean(legacyDir) == filepath.Clean(newDir) {
+		return
+	}
+	newIndex := indexPath(newDir)
+	if _, err := os.Stat(newIndex); err == nil {
+		return
+	}
+	legacyIndex := indexPath(legacyDir)
+	raw, err := os.ReadFile(legacyIndex)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		return
+	}
+	var idx memoryIndex
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return
+	}
+	if err := writeMemoryIndex(newDir, idx); err != nil {
+		return
+	}
+	copyMissingRAGIndexFiles(legacyDir, newDir)
+	_ = os.Rename(legacyIndex, legacyIndex+".migrated")
+}
+
+// migrateStandaloneMemoryToGlobal merges entries from the legacy AdminChatsRoot hash bucket
+// into the global memory index once, deduplicating by ID (existing global entries win).
+func migrateStandaloneMemoryToGlobal(legacyDir, globalDir string) {
+	legacyDir = strings.TrimSpace(legacyDir)
+	globalDir = strings.TrimSpace(globalDir)
+	if legacyDir == "" || globalDir == "" || filepath.Clean(legacyDir) == filepath.Clean(globalDir) {
+		return
+	}
+	legacyIndex := indexPath(legacyDir)
+	legacyRaw, err := os.ReadFile(legacyIndex)
+	if err != nil {
+		return
+	}
+	var legacyIdx memoryIndex
+	if err := json.Unmarshal(legacyRaw, &legacyIdx); err != nil {
+		return
+	}
+	if err := os.MkdirAll(globalDir, 0o755); err != nil {
+		return
+	}
+	globalIdx := memoryIndex{
+		Version: memoryIndexVersion,
+		Entries: map[string]entryRecord{},
+	}
+	globalFile := indexPath(globalDir)
+	globalExists := false
+	if raw, err := os.ReadFile(globalFile); err == nil {
+		globalExists = true
+		if err := json.Unmarshal(raw, &globalIdx); err != nil {
+			return
+		}
+		if globalIdx.Entries == nil {
+			globalIdx.Entries = map[string]entryRecord{}
+		}
+	}
+	changed := false
+	for id, rec := range legacyIdx.Entries {
+		if _, exists := globalIdx.Entries[id]; exists {
+			continue
+		}
+		globalIdx.Entries[id] = rec
+		changed = true
+	}
+	if changed || !globalExists {
+		if err := writeMemoryIndex(globalDir, globalIdx); err != nil {
+			return
+		}
+		copyMissingRAGIndexFiles(legacyDir, globalDir)
+	}
+	_ = os.Rename(legacyIndex, legacyIndex+".migrated")
+}
+
+func copyMissingRAGIndexFiles(srcMemDir, dstMemDir string) {
+	srcRAG := filepath.Join(srcMemDir, ragIndexSubdir)
+	entries, err := os.ReadDir(srcRAG)
+	if err != nil {
+		return
+	}
+	dstRAG := filepath.Join(dstMemDir, ragIndexSubdir)
+	if err := os.MkdirAll(dstRAG, 0o755); err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		dstPath := filepath.Join(dstRAG, entry.Name())
+		if _, err := os.Stat(dstPath); err == nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(srcRAG, entry.Name()))
+		if err != nil {
+			continue
+		}
+		_ = os.WriteFile(dstPath, data, 0o644)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
@@ -124,8 +125,9 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 	}
 
 	if len(cfg.Packs.Dirs) == 0 {
-		cfg.Packs.Dirs = taijicfg.DefaultPacksDirs(cfg.Root)
+		cfg.Packs.Dirs = taijicfg.DefaultPacksDirsForConfig(cfg)
 	}
+	writablePackDirs := filterOutDirs(cfg.Packs.Dirs, taijicfg.RepoPacksDirs(cfg.Repos))
 	packLoader := packs.NewLoader(cfg.Packs.Dirs)
 	packIndex := packs.NewIndex(packLoader, ragSvc, cfg, cfg.Root)
 	if packIndex != nil {
@@ -144,7 +146,7 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		} else {
 			indexPacks()
 		}
-		builtin.EnablePackRemember(toolReg, cfg.Packs.Dirs, func() error {
+		builtin.EnablePackRemember(toolReg, writablePackDirs, func() error {
 			if packIndex != nil {
 				return packIndex.Reload()
 			}
@@ -250,6 +252,30 @@ func permissionRules(cfg *taijicfg.Config) []permissions.Rule {
 			Resource: rule.Resource,
 			Effect:   permissions.Effect(rule.Effect),
 		})
+	}
+	return out
+}
+
+func filterOutDirs(dirs, excluded []string) []string {
+	if len(dirs) == 0 || len(excluded) == 0 {
+		return dirs
+	}
+	deny := make(map[string]struct{}, len(excluded))
+	for _, d := range excluded {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		deny[filepath.Clean(d)] = struct{}{}
+	}
+	out := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		if _, blocked := deny[filepath.Clean(d)]; blocked {
+			continue
+		}
+		out = append(out, d)
 	}
 	return out
 }

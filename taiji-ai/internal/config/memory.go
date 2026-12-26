@@ -149,9 +149,28 @@ func MemorySynonymsPath(cfg *Config) string {
 	return filepath.Join(globalDir, memorySynonymsFile)
 }
 
-// ProjectMemoryDir returns the project memory directory (managed or local runtime).
+// ProjectMemoryDir returns the project memory directory:
+//   - Project Mode (notebooks/<slug>): <notebook>/memory
+//   - Folder Mode (local: true):       <folder>/.taiji/memory
+//   - Other roots:                     <RuntimeDir(root)>/memory
 func ProjectMemoryDir(root string) string {
+	if IsProjectNotebookDir(root) {
+		return filepath.Join(cleanProjectRoot(root), memorySubdir)
+	}
 	return filepath.Join(RuntimeDir(root), memorySubdir)
+}
+
+// ProjectMemoryLegacyDir returns the old managed-hash memory directory for notebook projects
+// so existing entries can be migrated once to <notebook>/memory.
+func ProjectMemoryLegacyDir(root string) string {
+	if !IsProjectNotebookDir(root) {
+		return ""
+	}
+	managed := ManagedRuntimeDir(root)
+	if managed == "" {
+		return ""
+	}
+	return filepath.Join(managed, memorySubdir)
 }
 
 func ensureMemoryDirs(cfg *Config) {
@@ -159,7 +178,7 @@ func ensureMemoryDirs(cfg *Config) {
 		return
 	}
 	_ = os.MkdirAll(MemoryGlobalDir(cfg), 0o755)
-	if cfg.Root != "" {
+	if cfg.Root != "" && !IsStandaloneChatsRoot(cfg.Root) {
 		_ = os.MkdirAll(ProjectMemoryDir(cfg.Root), 0o755)
 	}
 }

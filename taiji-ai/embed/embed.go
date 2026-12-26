@@ -1692,11 +1692,12 @@ func (h *runtimeHandle) reloadRuntime(ctx context.Context, root string) error {
 		return fmt.Errorf("runtime handle is nil")
 	}
 	h.closeRuntime()
-	cfg, err := taijicfg.LoadAt(root, taijicfg.LoadOptions{Local: h.localMode})
+	targetLocal := taijicfg.ProjectStorageLocal(root)
+	cfg, err := taijicfg.LoadAt(root, taijicfg.LoadOptions{Local: targetLocal})
 	if err != nil {
 		return err
 	}
-	rt, err := runtime.New(ctx, cfg, runtime.Options{Local: h.localMode, Quiet: true})
+	rt, err := runtime.New(ctx, cfg, runtime.Options{Local: targetLocal, Quiet: true})
 	if err != nil {
 		return err
 	}
@@ -2465,7 +2466,7 @@ func taiji_session_switch(handle C.uint64_t, projectRoot *C.char, sessionID *C.c
 	saveLastSessionForHandle(h, root, sess.State.ID, isChats)
 	h.setSession(sess)
 	if !isChats {
-		_ = taijicfg.RegisterProject(root, h.localMode)
+		_ = taijicfg.RegisterProject(root, taijicfg.ProjectStorageLocal(root))
 	}
 	return 1
 }
@@ -2510,7 +2511,7 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 			}
 			applyGlobalChatSettings(h.cfg, h.session)
 			if !isChats {
-				_ = taijicfg.RegisterProject(wantRoot, h.localMode)
+				_ = taijicfg.RegisterProject(wantRoot, taijicfg.ProjectStorageLocal(wantRoot))
 			}
 			return 1
 		}
@@ -2552,7 +2553,7 @@ func taiji_session_new(handle C.uint64_t, projectRoot *C.char, errorOut **C.char
 	saveLastSessionForHandle(h, root, sess.State.ID, isChats)
 	h.setSession(sess)
 	if !isChats {
-		_ = taijicfg.RegisterProject(root, h.localMode)
+		_ = taijicfg.RegisterProject(root, taijicfg.ProjectStorageLocal(root))
 	}
 	return 1
 }

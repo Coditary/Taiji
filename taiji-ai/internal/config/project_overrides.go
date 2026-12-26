@@ -92,18 +92,41 @@ func (p ProjectOverrides) Normalize() ProjectOverrides {
 	return out
 }
 
+// NotebooksDir returns ~/.config/taiji/notebooks (honoring XDG_CONFIG_HOME).
+func NotebooksDir() string {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "notebooks")
+}
+
+// IsProjectNotebookDir reports whether root is a project directory directly under NotebooksDir().
+func IsProjectNotebookDir(root string) bool {
+	nb := NotebooksDir()
+	if nb == "" {
+		return false
+	}
+	clean := cleanProjectRoot(root)
+	if clean == "" {
+		return false
+	}
+	cleanNB := filepath.Clean(nb)
+	return filepath.Dir(clean) == cleanNB && clean != cleanNB
+}
+
 // ProjectInstructionsPath returns ~/.config/taiji/notebooks/<project>/instructions.md
 // (honoring XDG_CONFIG_HOME).
 func ProjectInstructionsPath(projectRoot string) string {
-	dir := GlobalConfigDir()
-	if dir == "" {
+	nb := NotebooksDir()
+	if nb == "" {
 		return ""
 	}
 	name := strings.TrimSpace(filepath.Base(cleanProjectRoot(projectRoot)))
 	if name == "" || name == "." || name == string(filepath.Separator) {
 		name = "default"
 	}
-	return filepath.Join(dir, "notebooks", name, "instructions.md")
+	return filepath.Join(nb, name, "instructions.md")
 }
 
 // LoadProjectInstructions reads the project's multi-line instructions.md when present.

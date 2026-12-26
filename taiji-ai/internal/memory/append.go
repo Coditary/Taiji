@@ -14,11 +14,15 @@ func SystemPromptAppendix(s *Service) string {
 	if s.kinds != nil {
 		catalogSection = s.kinds.BuildCatalogAppendix()
 	}
+	standaloneNote := ""
+	if s.IsStandalone() {
+		standaloneNote = "\n\n**Standalone chat scope:** There is no local project here. Always use `scope: \"global\"` (any `local` or empty scope is automatically redirected to `global`)."
+	}
 	body := strings.TrimSpace(fmt.Sprintf(`## Memory
 
 Taiji remembers verified experience across sessions. Memory is separate from skills (manual workflows) and generic RAG docs.
 
-Store: %s
+Store: %s%s
 
 %s
 
@@ -49,6 +53,6 @@ If the user asks about something you do not see in the current chat (name, prefe
 - Wrong kind is worse than no recall. Do not apply error fixes to preference questions.
 - Prefer revising one entry over creating duplicates.
 - If recall misses, say so honestly — then ask or store what you learned.`,
-		s.DescribeDirs(), catalogSection))
+		s.DescribeDirs(), standaloneNote, catalogSection))
 	return body
 }

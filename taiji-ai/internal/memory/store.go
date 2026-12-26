@@ -12,12 +12,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// RepoSource describes a read-only repository memory directory.
+type RepoSource struct {
+	Alias string
+	Dir   string
+}
+
 // Store reads and writes compact JSON memory indexes.
 type Store struct {
-	globalDir  string
-	projectDir string
-	mu         sync.Mutex
-	cache      map[string]*scopedIndex
+	globalDir   string
+	projectDir  string
+	repoSources []RepoSource
+	mu          sync.Mutex
+	cache       map[string]*scopedIndex
 }
 
 func NewStore(globalDir, projectDir string) *Store {
@@ -28,29 +35,76 @@ func NewStore(globalDir, projectDir string) *Store {
 	}
 }
 
+// SetRepoSources configures read-only repo memory tiers (repo:<alias>).
+func (s *Store) SetRepoSources(sources []RepoSource) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repoSources = append([]RepoSource(nil), sources...)
+}
+
+// IsRepoScope reports whether scope refers to a read-only repo memory tier.
+func IsRepoScope(scope string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(scope)), "repo:")
+}
+
+// scopePriority defines tie-break order: project (local) > repo > global.
+func scopePriority(scope string) int {
+	lower := strings.ToLower(strings.TrimSpace(scope))
+	switch {
+	case lower == "local":
+		return 3
+	case strings.HasPrefix(lower, "repo:"):
+		return 2
+	case lower == "global":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func (s *Store) ListAll() ([]Entry, error) {
 	var out []Entry
-	for _, scope := range []struct {
-		label string
-		dir   string
-	}{
-		{"local", s.projectDir},
-		{"global", s.globalDir},
-	} {
-		if scope.dir == "" {
+	if s.projectDir != "" {
+		entries, err := s.listScopeEntries("local", s.projectDir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entries...)
+	}
+	s.mu.Lock()
+	repos := append([]RepoSource(nil), s.repoSources...)
+	s.mu.Unlock()
+	for _, repo := range repos {
+		alias := strings.TrimSpace(repo.Alias)
+		dir := strings.TrimSpace(repo.Dir)
+		if alias == "" || dir == "" {
 			continue
 		}
-		entries, err := s.listScopeEntries(scope.label, scope.dir)
+		entries, err := s.loadReadOnlyRepoEntries(alias, dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entries...)
+	}
+	if s.globalDir != "" {
+		entries, err := s.listScopeEntries("global", s.globalDir)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, entries...)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Scope == out[j].Scope {
-			return out[i].ID < out[j].ID
+		pi, pj := scopePriority(out[i].Scope), scopePriority(out[j].Scope)
+		if pi != pj {
+			return pi > pj
 		}
-		return out[i].Scope == "local"
+		if out[i].Scope != out[j].Scope {
+			return out[i].Scope < out[j].Scope
+		}
+		return out[i].ID < out[j].ID
 	})
 	return out, nil
 }
@@ -81,7 +135,11 @@ func (s *Store) FindByID(id string) (Entry, error) {
 }
 
 func (s *Store) dirForScope(scope string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(scope)) {
+	trimmed := strings.ToLower(strings.TrimSpace(scope))
+	if IsRepoScope(trimmed) {
+		return "", repoReadOnlyError("", scope)
+	}
+	switch trimmed {
 	case "", "local":
 		if s.projectDir == "" {
 			return "", fmt.Errorf("project memory dir is not configured")

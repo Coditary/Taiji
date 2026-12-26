@@ -18,6 +18,7 @@ type Service struct {
 	rag           *rag.Service
 	synonymGroups [][]string
 	kinds         *KindCatalog
+	standalone    bool
 }
 
 // NewService builds a memory service from Taiji config.
@@ -26,16 +27,51 @@ func NewService(cfg *taijicfg.Config, ragSvc *rag.Service) *Service {
 		return nil
 	}
 	memCfg := cfg.ResolvedMemory()
+	globalDir := taijicfg.MemoryGlobalDir(cfg)
+	standalone := taijicfg.IsStandaloneChatsRoot(cfg.Root)
+	projectDir := ""
+
+	if standalone {
+		if cfg.Root != "" && cfg.Root != taijicfg.UserWorkspaceAlias {
+			if managed := taijicfg.ManagedRuntimeDir(cfg.Root); managed != "" {
+				migrateStandaloneMemoryToGlobal(filepath.Join(managed, "memory"), globalDir)
+			}
+		}
+	} else {
+		projectDir = taijicfg.ProjectMemoryDir(cfg.Root)
+		if legacyDir := taijicfg.ProjectMemoryLegacyDir(cfg.Root); legacyDir != "" {
+			migrateProjectMemory(legacyDir, projectDir)
+		}
+	}
+
+	store := NewStore(globalDir, projectDir)
+	if !standalone && len(cfg.Repos) > 0 {
+		var repoSources []RepoSource
+		for _, repo := range taijicfg.NormalizeRepos(cfg.Repos) {
+			if !repo.IsEnabled() || repo.Path == "" || repo.Name == "" {
+				continue
+			}
+			repoSources = append(repoSources, RepoSource{
+				Alias: repo.Name,
+				Dir:   filepath.Join(filepath.Clean(repo.Path), ".taiji", "memory"),
+			})
+		}
+		store.SetRepoSources(repoSources)
+	}
+
 	return &Service{
-		cfg: memCfg,
-		store: NewStore(
-			taijicfg.MemoryGlobalDir(cfg),
-			taijicfg.ProjectMemoryDir(cfg.Root),
-		),
+		cfg:           memCfg,
+		store:         store,
 		rag:           ragSvc,
 		synonymGroups: LoadSynonymGroups(taijicfg.MemorySynonymsPath(cfg)),
 		kinds:         LoadKindCatalog(cfg),
+		standalone:    standalone,
 	}
+}
+
+// IsStandalone reports whether this service runs in standalone chat mode (global scope only).
+func (s *Service) IsStandalone() bool {
+	return s != nil && s.standalone
 }
 
 // KindCatalog returns the merged memory kind definitions.
@@ -77,8 +113,16 @@ func (s *Service) DescribeDirs() string {
 	if s == nil || s.store == nil {
 		return ""
 	}
-	return fmt.Sprintf("local=%s global=%s collection=%s",
+	if s.standalone {
+		return fmt.Sprintf("local=disabled(->global) global=%s collection=%s",
+			s.store.globalDir, s.Collection())
+	}
+	base := fmt.Sprintf("local=%s global=%s collection=%s",
 		s.store.projectDir, s.store.globalDir, s.Collection())
+	if len(s.store.repoSources) > 0 {
+		base += fmt.Sprintf(" repos=%d(read-only)", len(s.store.repoSources))
+	}
+	return base
 }
 
 // Recall searches memory entries via fingerprint, BM25, and RAG.
@@ -224,7 +268,14 @@ func (s *Service) Remember(ctx context.Context, req RememberRequest) (Entry, err
 		LastVerified:  todayISO(),
 		RevisionLog:   appendRevisionLog("", "Created memory entry"),
 	}
-	saved, err := s.store.Save(req.Scope, entry)
+	scope := strings.TrimSpace(req.Scope)
+	if IsRepoScope(scope) {
+		return Entry{}, repoReadOnlyError("", scope)
+	}
+	if s.standalone && (scope == "" || strings.EqualFold(scope, "local")) {
+		scope = "global"
+	}
+	saved, err := s.store.Save(scope, entry)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -250,6 +301,9 @@ func (s *Service) Revise(ctx context.Context, req ReviseRequest) (Entry, error) 
 	entry, err := s.store.FindByID(id)
 	if err != nil {
 		return Entry{}, err
+	}
+	if IsRepoScope(entry.Scope) {
+		return Entry{}, repoReadOnlyError(entry.ID, entry.Scope)
 	}
 	if text := strings.TrimSpace(req.RecallText); text != "" {
 		entry.RecallText = text
@@ -428,10 +482,14 @@ func entryFromHit(all []Entry, source string) (Entry, bool) {
 func sortEntries(entries []Entry) {
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].Score == entries[j].Score {
-			if entries[i].Scope == entries[j].Scope {
-				return entries[i].ID < entries[j].ID
+			pi, pj := scopePriority(entries[i].Scope), scopePriority(entries[j].Scope)
+			if pi != pj {
+				return pi > pj
 			}
-			return entries[i].Scope == "local"
+			if entries[i].Scope != entries[j].Scope {
+				return entries[i].Scope < entries[j].Scope
+			}
+			return entries[i].ID < entries[j].ID
 		}
 		return entries[i].Score > entries[j].Score
 	})

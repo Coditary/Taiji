@@ -1,6 +1,9 @@
 package memory
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	errKindRequired   = errors.New("kind is required")
@@ -14,3 +17,10 @@ var (
 	errNoteRequired   = errors.New("revision_note is required")
 	errDisabled       = errors.New("memory is disabled")
 )
+
+func repoReadOnlyError(id, scope string) error {
+	if id == "" {
+		return fmt.Errorf("memory scope %q is read-only; use scope \"local\" (project) or \"global\"", scope)
+	}
+	return fmt.Errorf("memory entry %q is read-only (scope=%s); use memory_remember to save a project-level entry instead", id, scope)
+}

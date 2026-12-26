@@ -144,10 +144,19 @@ func (t MemoryRemember) Parameters() map[string]any {
 				"items":       map[string]any{"type": "string"},
 				"description": "Optional alternative user questions that should recall this entry",
 			},
-			"scope": map[string]any{
-				"type":        "string",
-				"description": "local (default) or global",
-			},
+			"scope": func() map[string]any {
+				if t.svc != nil && t.svc.IsStandalone() {
+					return map[string]any{
+						"type":        "string",
+						"enum":        []string{"global"},
+						"description": "global (only scope available in standalone chats; local is redirected to global)",
+					}
+				}
+				return map[string]any{
+					"type":        "string",
+					"description": "local (default) or global",
+				}
+			}(),
 		},
 		"required": []string{"kind"},
 	}

@@ -47,6 +47,9 @@ func ProjectStorageLocal(root string) bool {
 	if root == "" {
 		return false
 	}
+	if IsStandaloneChatsRoot(root) {
+		return false
+	}
 	for _, entry := range mustLoadProjectsRegistry() {
 		if cleanProjectRoot(entry.Root) == root {
 			return entry.Local
