@@ -453,6 +453,10 @@ void SidebarSectionList::set_on_item_activate(std::function<void(int)> callback)
     on_item_activate_ = std::move(callback);
 }
 
+void SidebarSectionList::set_on_item_key(std::function<bool(int, const tuinator::KeyPress&)> callback) {
+    on_item_key_ = std::move(callback);
+}
+
 std::string SidebarSectionList::heading() const {
     if (!heading_override_.empty()) {
         return heading_override_;
@@ -786,6 +790,9 @@ bool SidebarSectionList::handle_event(const tuinator::Event& event) {
                 on_item_cycle_(selected_, -1);
                 return true;
             }
+        }
+        if (on_item_key_ && selected_ >= 0 && on_item_key_(selected_, *key)) {
+            return true;
         }
         return false;
     }

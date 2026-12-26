@@ -81,6 +81,12 @@ vertical_slots:
             collapsible: true
             note: "Shown for active notebook projects with configured sources. Header displays Sources (<active>/<total>) with a right-aligned rollup dot (● all active & ready, ◐ partial/error, ○ none active). Each row aligns the title left (no leading dot) with a compact fixed-width badge (PIN, IDX, or ! on error) and right-aligned status dot (● green, ○ dim gray when off, ● red on error). Disabled rows render dimmed. Space or clicking the status dot toggles active/off, Left/Right cycles PIN/IDX/OFF, and Enter expands a muted info/error sub-block."
 
+          - id: artifacts
+            test_id: sidebar.artifacts
+            title: "Artifacts"
+            collapsible: true
+            note: "Shown whenever the active workspace scope has at least one artifact (Project, Folder, or Standalone). Header displays Artifacts (<count>). Each row aligns the title left (no leading dot) with a compact fixed-width kind badge (IMG, AUD, VID, DOC, COD, SVG, HTM) and right-aligned version tag (v1, v2, ...). Enter previews text artifacts in overlay.text-preview or opens binary media externally; Space expands metadata details (size, chat_id, model/prompt); p promotes text artifacts into Sources; o opens externally; d/Delete removes the artifact."
+
           - id: tools
             test_id: sidebar.tools
             title: "Tools"

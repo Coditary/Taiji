@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	taijicfg "github.com/coditary/taiji/internal/config"
+	"github.com/coditary/taiji/internal/artifacts"
 	"github.com/coditary/taiji/internal/decision"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/hooks"
@@ -53,6 +54,7 @@ type Runtime struct {
 	Memory           *memory.Service
 	PackIndex        *packs.Index
 	Sources          *sources.Service
+	Artifacts        *artifacts.Service
 	Questions        *question.Service
 	Hooks            *hooks.Runner
 }
@@ -103,7 +105,16 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 			indexSkills()
 		}
 	}
-	builtin.EnableImageGeneration(toolReg, cfg)
+	var artifactsSvc *artifacts.Service
+	if cfg != nil {
+		if artDir := taijicfg.ProjectArtifactsDir(cfg.Root); artDir != "" {
+			artifactsSvc = artifacts.NewService(artDir)
+		}
+	}
+	builtin.EnableImageGenerationWithArtifacts(toolReg, cfg, artifactsSvc)
+	if artifactsSvc != nil {
+		builtin.EnableArtifactTools(toolReg, artifactsSvc)
+	}
 
 	var profileLoader *decisions.Loader
 	decSvc, err := decision.NewService(cfg)
@@ -217,6 +228,7 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		Memory:           memSvc,
 		PackIndex:        packIndex,
 		Sources:          sourcesSvc,
+		Artifacts:        artifactsSvc,
 		Questions:        questionsSvc,
 		Hooks:            hookRunner,
 	}

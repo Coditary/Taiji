@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/coditary/taiji/internal/agentsdoc"
+	"github.com/coditary/taiji/internal/artifacts"
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/events"
@@ -60,6 +61,7 @@ type RunRequest struct {
 	DecisionProfiles     *decisions.Loader
 	PackIndex            *packs.Index
 	Sources              *sources.Service
+	Artifacts            *artifacts.Service
 	Hooks                *hooks.Runner
 	Questions            *question.Service
 	WorkDir              string
@@ -183,7 +185,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			toolReg = wrapRegistryForReposWithDenied(toolReg, projectRepos, globalDenied)
 		}
 	}
-	allToolDefs := filterSourceTools(filterProviderTools(toolReg, agentRT), req.Sources)
+	allToolDefs := filterArtifactTools(filterSourceTools(filterProviderTools(toolReg, agentRT), req.Sources), req.Artifacts)
 	toolDefs := allToolDefs
 	var deferredTools []deferredToolEntry
 	if profileActive {
@@ -346,6 +348,9 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		ctx = builtin.WithToolSessionID(ctx, sessionID)
 	} else if builtin.ToolSessionIDFrom(ctx) == "" {
 		ctx = builtin.WithToolSessionID(ctx, sessionID)
+	}
+	if activeModel := activeModelNameForPrompt(req, p, providerID, agentRT); activeModel != "" {
+		ctx = builtin.WithToolModel(ctx, activeModel)
 	}
 	if req.Tools != nil {
 		ctx = builtin.WithRequireReadBeforeOverwrite(ctx)

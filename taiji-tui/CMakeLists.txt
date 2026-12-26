@@ -359,6 +359,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_actor_state_sidebar.cpp
         tests/components/test_sidebar_sections.cpp
         tests/components/test_sources_ui.cpp
+        tests/components/test_artifacts_ui.cpp
         tests/components/test_sidebar_collapse.cpp
         tests/integration/test_sidebar_column.cpp
         tests/integration/test_theme_picker_ctrl_t_prompt_layout.cpp

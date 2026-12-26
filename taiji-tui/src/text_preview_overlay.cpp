@@ -154,6 +154,12 @@ bool TextPreviewOverlay::handle_event(const tuinator::Event& event, int visible_
                 }
                 return true;
             }
+            if (data_.can_promote && last_promote_btn_.width > 0 && last_promote_btn_.contains(mouse->position)) {
+                if (on_promote_) {
+                    on_promote_(data_);
+                }
+                return true;
+            }
             if (last_box_rect_.width > 0 && !last_box_rect_.contains(mouse->position)) {
                 close();
                 return true;
@@ -175,6 +181,12 @@ bool TextPreviewOverlay::handle_event(const tuinator::Event& event, int visible_
     if (!key->ctrl && !key->alt && (key->character == 'e' || key->character == 'E')) {
         if (!data_.read_only && on_edit_) {
             on_edit_(data_);
+        }
+        return true;
+    }
+    if (!key->ctrl && !key->alt && (key->character == 'p' || key->character == 'P')) {
+        if (data_.can_promote && on_promote_) {
+            on_promote_(data_);
         }
         return true;
     }
@@ -224,6 +236,7 @@ void TextPreviewOverlay::paint(tuinator::Canvas& canvas, const tuinator::Rect& a
     const int by = area.y + std::max(0, (area.height - box_h) / 2);
     last_box_rect_ = {bx, by, box_w, box_h};
     last_edit_btn_ = {};
+    last_promote_btn_ = {};
     last_close_btn_ = {};
     const int inner_x = bx + 2;
     const int inner_w = std::max(8, box_w - 4);
@@ -269,6 +282,9 @@ void TextPreviewOverlay::paint(tuinator::Canvas& canvas, const tuinator::Rect& a
     meta_style.background_rgb = settings_ui::blend_rgb(pal.bg_panel, pal.accent_primary, 0.14f);
 
     std::string right_meta = data_.meta;
+    if (data_.truncated) {
+        right_meta = right_meta.empty() ? "[truncated]" : (right_meta + "  [truncated]");
+    }
     if (data_.read_only) {
         right_meta = right_meta.empty() ? "[read-only]" : (right_meta + "  [read-only]");
     }
@@ -345,10 +361,21 @@ void TextPreviewOverlay::paint(tuinator::Canvas& canvas, const tuinator::Rect& a
     last_close_btn_ = {close_x, footer_y, close_w, 1};
 
     int right_buttons_left = close_x;
+    if (data_.can_promote) {
+        const std::string promote_label = "p Promote";
+        const int promote_w = settings_ui::pill_width(promote_label);
+        const int promote_x = right_buttons_left - 2 - promote_w;
+        if (promote_x > inner_x + 12) {
+            settings_ui::draw_pill(canvas, promote_x, footer_y, promote_label, pal.bg_chip, pal.accent_primary,
+                                   pal.bg_panel, false);
+            last_promote_btn_ = {promote_x, footer_y, promote_w, 1};
+            right_buttons_left = promote_x;
+        }
+    }
     if (!data_.read_only) {
         const std::string edit_label = "e Edit";
         const int edit_w = settings_ui::pill_width(edit_label);
-        const int edit_x = close_x - 2 - edit_w;
+        const int edit_x = right_buttons_left - 2 - edit_w;
         if (edit_x > inner_x + 12) {
             settings_ui::draw_pill(canvas, edit_x, footer_y, edit_label, pal.accent_primary, pal.accent_on_fill,
                                    pal.bg_panel, true);

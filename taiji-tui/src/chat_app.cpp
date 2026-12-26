@@ -156,6 +156,9 @@ class AppShell : public tuinator::Widget {
     void set_preprocess_event(std::function<bool(const tuinator::Event&)> handler) {
         preprocess_event_ = std::move(handler);
     }
+    void set_artifact_preview_overlay(taiji::ui::TextPreviewOverlay* overlay) {
+        artifact_preview_overlay_ = overlay;
+    }
 
     bool wants_full_screen() const override { return true; }
 
@@ -246,6 +249,9 @@ class AppShell : public tuinator::Widget {
     }
 
     bool captures_keyboard() const override {
+        if (artifact_preview_overlay_ != nullptr && artifact_preview_overlay_->is_open()) {
+            return true;
+        }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             return true;
         }
@@ -285,6 +291,12 @@ class AppShell : public tuinator::Widget {
         if (image_modal_ != nullptr && image_modal_->is_open()) {
             image_modal_->paint(ctx);
         }
+        if (artifact_preview_overlay_ != nullptr && artifact_preview_overlay_->is_open()) {
+            const int area_h = std::max(10, bounds_.height - 7);
+            const tuinator::Rect preview_area{bounds_.x, bounds_.y, bounds_.width, area_h};
+            ctx.canvas.apply_dimming_scrim(bounds_, preview_area, 0.72f);
+            artifact_preview_overlay_->paint(ctx.canvas, preview_area);
+        }
         if (context_menu_ != nullptr && context_menu_->is_open()) {
             context_menu_->paint(ctx);
         }
@@ -294,6 +306,12 @@ class AppShell : public tuinator::Widget {
         if (preprocess_event_ && preprocess_event_(event)) {
             mark_dirty();
             return true;
+        }
+        if (artifact_preview_overlay_ != nullptr && artifact_preview_overlay_->is_open()) {
+            if (artifact_preview_overlay_->handle_event(event, artifact_preview_overlay_->last_visible_rows())) {
+                mark_dirty();
+                return true;
+            }
         }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             if (new_project_modal_->handle_event(event)) {
@@ -370,6 +388,7 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<SearchModal> search_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
     std::unique_ptr<NewProjectModal> new_project_modal_;
+    taiji::ui::TextPreviewOverlay* artifact_preview_overlay_ = nullptr;
     std::function<bool(const tuinator::Event&)> preprocess_event_;
 };
 
@@ -1116,6 +1135,20 @@ void ChatApp::set_root() {
     }
     image_preview_modal_ = shell->image_modal();
     new_project_modal_ = shell->new_project_modal();
+    shell->set_artifact_preview_overlay(&artifact_preview_overlay_);
+    artifact_preview_overlay_.set_on_promote([this](const taiji::ui::TextPreviewData& data) {
+        if (!data.promote_id.empty()) {
+            promote_artifact_by_id(data.promote_id);
+        }
+    });
+    artifact_preview_overlay_.set_on_edit([this](const taiji::ui::TextPreviewData& data) {
+        if (!data.abs_path.empty()) {
+            const auto res = taiji::external_editor::launch_with_suspend(app_, data.abs_path, false);
+            if (res.mtime_changed) {
+                refresh_artifacts_sidebar();
+            }
+        }
+    });
     settings_modal_->set_handle(taiji_handle_);
     settings_modal_->set_repo_dir_picker([this]() { return pick_repo_directory(); });
     settings_modal_->set_instructions_editor_launcher([this](const std::string& path) {
@@ -1693,6 +1726,19 @@ void ChatApp::set_root() {
     sources->set_on_item_activate([this](int index) { toggle_sidebar_source_expand(index); });
     sources_section_ = sources.get();
 
+    auto artifacts = std::make_unique<SidebarSectionList>(theme_);
+    artifacts->set_test_id(taiji::ui::test_id::kSidebarArtifacts);
+    artifacts->set_hide_item_glyph(true);
+    artifacts->set_max_visible_rows(8);
+    artifacts->set_default_collapsed(false);
+    artifacts->set_hide_when_empty(true);
+    artifacts->set_on_item_toggle([this](int index) { toggle_sidebar_artifact_expand(index); });
+    artifacts->set_on_item_activate([this](int index) { activate_sidebar_artifact(index); });
+    artifacts->set_on_item_key([this](int index, const tuinator::KeyPress& key) {
+        return handle_sidebar_artifact_key(index, key);
+    });
+    artifacts_section_ = artifacts.get();
+
     auto tools = std::make_unique<SidebarSectionList>(theme_);
     tools->set_test_id(taiji::ui::test_id::kSidebarTools);
     tools->set_hide_item_glyph(true);
@@ -1733,6 +1779,7 @@ void ChatApp::set_root() {
     capabilities_section_ = capabilities.get();
     capabilities->add_subsection(std::move(repos));
     capabilities->add_subsection(std::move(sources));
+    capabilities->add_subsection(std::move(artifacts));
     capabilities->add_subsection(std::move(tools));
     capabilities->add_subsection(std::move(mcp_list));
     capabilities->add_subsection(std::move(lsp));
@@ -3855,6 +3902,11 @@ void ChatApp::apply_sidebar_section_labels() {
         sources_section_->set_count_pattern("Sources ({count})");
         sources_section_->set_empty_text(text("sidebar.empty_none", "none"));
     }
+    if (artifacts_section_ != nullptr) {
+        artifacts_section_->set_title("Artifacts");
+        artifacts_section_->set_count_pattern("Artifacts ({count})");
+        artifacts_section_->set_empty_text(text("sidebar.empty_none", "none"));
+    }
     if (tools_section_ != nullptr) {
         tools_section_->set_title(text("sidebar.tools_section", "Tools"));
         tools_section_->set_count_pattern(text("sidebar.tools_section_count", "Tools ({count})"));
@@ -4362,6 +4414,7 @@ void ChatApp::refresh_repos_sidebar() {
     std::free(raw);
     apply_repos_sidebar_from_settings_json(settings_json);
     refresh_sources_sidebar();
+    refresh_artifacts_sidebar();
 }
 
 void ChatApp::rebuild_sources_sidebar_view() {
@@ -4615,6 +4668,253 @@ void ChatApp::open_settings_sources_add(const std::string& project_root) {
     if (settings_modal_ != nullptr) {
         settings_modal_->open_sources_add_for_project();
     }
+}
+
+void ChatApp::rebuild_artifacts_sidebar_view() {
+    if (artifacts_section_ == nullptr) {
+        return;
+    }
+    if (sidebar_artifacts_.artifacts.empty()) {
+        artifacts_section_->set_heading_override("");
+        artifacts_section_->set_header_badge("", "");
+        artifacts_section_->set_active_count_override(0);
+        artifacts_section_->set_total_count_override(0);
+        artifacts_section_->set_rich_items({});
+        if (capabilities_section_ != nullptr) {
+            capabilities_section_->mark_dirty();
+            capabilities_section_->mark_layout_dirty();
+        }
+        return;
+    }
+    std::vector<SidebarListItem> items;
+    items.reserve(sidebar_artifacts_.artifacts.size());
+    for (const auto& art : sidebar_artifacts_.artifacts) {
+        SidebarListItem item;
+        item.id = art.id;
+        item.label = art.title.empty() ? art.id : art.title;
+        item.badge_text = taiji::artifacts_ui::artifact_kind_badge(art.kind);
+        item.badge_kind = taiji::artifacts_ui::artifact_badge_kind(art.kind);
+        item.status_text = "v" + std::to_string(art.version);
+        item.status_kind = "idle";
+        item.expanded = (!expanded_sidebar_artifact_.empty() && expanded_sidebar_artifact_ == art.id);
+        std::string sub = taiji::artifacts_ui::format_bytes_compact(art.size_bytes);
+        if (!art.chat_id.empty()) {
+            sub += " · " + art.chat_id;
+        }
+        if (!art.model.empty()) {
+            sub += " · " + art.model;
+        }
+        sub += art.is_binary_media() ? "\nEnter open · o open · d remove"
+                                     : "\nEnter preview · p promote · d remove";
+        item.sub_text = std::move(sub);
+        items.push_back(std::move(item));
+    }
+    const int count = static_cast<int>(items.size());
+    artifacts_section_->set_heading_override("Artifacts (" + std::to_string(count) + ")");
+    artifacts_section_->set_header_badge("●", "ok");
+    artifacts_section_->set_active_count_override(count);
+    artifacts_section_->set_total_count_override(count);
+    artifacts_section_->set_rich_items(std::move(items));
+    if (capabilities_section_ != nullptr) {
+        capabilities_section_->mark_dirty();
+        capabilities_section_->mark_layout_dirty();
+    }
+}
+
+void ChatApp::apply_artifacts_sidebar_from_json(const std::string& artifacts_json) {
+    sidebar_artifacts_ = taiji::artifacts_ui::parse_artifacts_list_json(artifacts_json);
+    if (!expanded_sidebar_artifact_.empty()) {
+        const bool exists = std::any_of(
+            sidebar_artifacts_.artifacts.begin(), sidebar_artifacts_.artifacts.end(),
+            [&](const auto& a) { return a.id == expanded_sidebar_artifact_; });
+        if (!exists) {
+            expanded_sidebar_artifact_.clear();
+        }
+    }
+    rebuild_artifacts_sidebar_view();
+}
+
+void ChatApp::refresh_artifacts_sidebar() {
+    if (artifacts_section_ == nullptr) {
+        return;
+    }
+    if (taiji_handle_ == 0) {
+        sidebar_artifacts_ = {};
+        rebuild_artifacts_sidebar_view();
+        return;
+    }
+    char* raw = taiji_artifacts_list(taiji_handle_);
+    if (raw == nullptr) {
+        sidebar_artifacts_ = {};
+        rebuild_artifacts_sidebar_view();
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    apply_artifacts_sidebar_from_json(json);
+}
+
+void ChatApp::toggle_sidebar_artifact_expand(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_artifacts_.artifacts.size())) {
+        return;
+    }
+    const std::string& id = sidebar_artifacts_.artifacts[static_cast<std::size_t>(index)].id;
+    if (expanded_sidebar_artifact_ == id) {
+        expanded_sidebar_artifact_.clear();
+    } else {
+        expanded_sidebar_artifact_ = id;
+    }
+    rebuild_artifacts_sidebar_view();
+    if (artifacts_section_ != nullptr) {
+        artifacts_section_->set_selected_index(index);
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::open_sidebar_artifact_external(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = sidebar_artifacts_.artifacts[static_cast<std::size_t>(index)];
+    if (art.abs_path.empty()) {
+        set_footer_status("Artifact has no file path.");
+        return;
+    }
+    const bool ok = external_opener_for_test_ ? external_opener_for_test_(art.abs_path)
+                                              : taiji::external_editor::open_external_file(art.abs_path);
+    if (ok) {
+        set_footer_status("Opened " + (art.title.empty() ? art.id : art.title));
+    } else {
+        set_footer_status("Failed to open " + art.abs_path);
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::activate_sidebar_artifact(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = sidebar_artifacts_.artifacts[static_cast<std::size_t>(index)];
+    if (art.is_binary_media()) {
+        open_sidebar_artifact_external(index);
+        return;
+    }
+    if (artifact_preview_loader_for_test_) {
+        artifact_preview_overlay_.open(artifact_preview_loader_for_test_(art.id));
+        app_.repaint_all();
+        return;
+    }
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    char* err = nullptr;
+    char* raw = taiji_artifact_read_preview(taiji_handle_, const_cast<char*>(art.id.c_str()), &err);
+    if (err != nullptr) {
+        set_footer_status(std::string("Preview failed: ") + format_ui_error_inline(err));
+        std::free(err);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+        return;
+    }
+    if (raw == nullptr) {
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    const auto p = taiji::sources_ui::parse_text_preview_json(json);
+    taiji::ui::TextPreviewData data;
+    data.title = p.title.empty() ? art.title : p.title;
+    data.abs_path = p.abs_path.empty() ? art.abs_path : p.abs_path;
+    data.meta = p.meta;
+    data.content = p.content;
+    data.read_only = p.read_only;
+    data.truncated = p.truncated;
+    data.can_promote = art.is_text();
+    data.promote_id = art.id;
+    data.reload_kind = "artifact";
+    data.reload_id = art.id;
+    artifact_preview_overlay_.open(std::move(data));
+    app_.repaint_all();
+}
+
+void ChatApp::promote_artifact_by_id(const std::string& id) {
+    if (id.empty() || taiji_handle_ == 0) {
+        return;
+    }
+    char mode_buf[] = "idx";
+    char* err = nullptr;
+    char* raw = taiji_artifact_promote_to_source(taiji_handle_, const_cast<char*>(id.c_str()), mode_buf, &err);
+    if (raw != nullptr) {
+        std::free(raw);
+    }
+    if (err != nullptr) {
+        set_footer_status(std::string("Promote failed: ") + format_ui_error_inline(err));
+        std::free(err);
+        app_.repaint_all();
+        return;
+    }
+    refresh_sources_sidebar();
+    refresh_tools_sidebar();
+    set_footer_status("Promoted artifact '" + id + "' to Sources (IDX)");
+    app_.repaint_all();
+}
+
+void ChatApp::promote_sidebar_artifact(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = sidebar_artifacts_.artifacts[static_cast<std::size_t>(index)];
+    if (art.is_binary_media()) {
+        set_footer_status("Only text artifacts can be promoted to Sources.");
+        app_.repaint_all();
+        return;
+    }
+    promote_artifact_by_id(art.id);
+}
+
+void ChatApp::remove_sidebar_artifact(int index) {
+    if (index < 0 || index >= static_cast<int>(sidebar_artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto art = sidebar_artifacts_.artifacts[static_cast<std::size_t>(index)];
+    if (taiji_handle_ == 0) {
+        sidebar_artifacts_.artifacts.erase(sidebar_artifacts_.artifacts.begin() + index);
+        rebuild_artifacts_sidebar_view();
+        app_.repaint_all();
+        return;
+    }
+    char* err = nullptr;
+    const int rc = taiji_artifact_remove(taiji_handle_, const_cast<char*>(art.id.c_str()), &err);
+    if (rc != 0 || err != nullptr) {
+        const std::string msg = err != nullptr ? format_ui_error_inline(err) : "remove failed";
+        if (err != nullptr) {
+            std::free(err);
+        }
+        set_footer_status("Remove failed: " + msg);
+        app_.repaint_all();
+        return;
+    }
+    refresh_artifacts_sidebar();
+    refresh_tools_sidebar();
+    set_footer_status("Removed artifact '" + (art.title.empty() ? art.id : art.title) + "'");
+    app_.repaint_all();
+}
+
+bool ChatApp::handle_sidebar_artifact_key(int index, const tuinator::KeyPress& key) {
+    if (ui_key_plain_char(key, 'p') || ui_key_plain_char(key, 'P')) {
+        promote_sidebar_artifact(index);
+        return true;
+    }
+    if (ui_key_plain_char(key, 'o') || ui_key_plain_char(key, 'O')) {
+        open_sidebar_artifact_external(index);
+        return true;
+    }
+    if (key.key == tuinator::Key::Delete || ui_key_plain_char(key, 'd') || ui_key_plain_char(key, 'D')) {
+        remove_sidebar_artifact(index);
+        return true;
+    }
+    return false;
 }
 
 void ChatApp::refresh_tools_sidebar() {

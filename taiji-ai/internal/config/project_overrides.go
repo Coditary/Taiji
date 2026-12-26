@@ -141,6 +141,46 @@ func GlobalSourcesDir() string {
 	return filepath.Join(dir, "sources")
 }
 
+// GlobalArtifactsDir returns $XDG_CONFIG_HOME/taiji/artifacts (default ~/.config/taiji/artifacts).
+func GlobalArtifactsDir() string {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "artifacts")
+}
+
+// ProjectArtifactsDir returns the centralized artifacts directory for a workspace mode:
+//   - Standalone Chats / empty root: $XDG_CONFIG_HOME/taiji/artifacts
+//   - Project Mode (notebooks/<slug>): $XDG_CONFIG_HOME/taiji/notebooks/<slug>/artifacts
+//   - Folder Mode (other roots):     $XDG_CONFIG_HOME/taiji/artifacts/folders/<base>-<hash8>
+func ProjectArtifactsDir(root string) string {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" || IsStandaloneChatsRoot(trimmed) {
+		return GlobalArtifactsDir()
+	}
+	if IsProjectNotebookDir(trimmed) {
+		return ProjectNotebookArtifactsDir(trimmed)
+	}
+	base := GlobalArtifactsDir()
+	if base == "" {
+		return ""
+	}
+	clean := cleanProjectRoot(trimmed)
+	slug := strings.TrimSpace(filepath.Base(clean))
+	if slug == "" || slug == "." || slug == string(filepath.Separator) {
+		slug = "folder"
+	}
+	key := ProjectKey(clean)
+	if len(key) > 8 {
+		key = key[:8]
+	}
+	if key == "" {
+		return filepath.Join(base, "folders", slug)
+	}
+	return filepath.Join(base, "folders", slug+"-"+key)
+}
+
 // NotebooksDir returns ~/.config/taiji/notebooks (honoring XDG_CONFIG_HOME).
 func NotebooksDir() string {
 	dir := GlobalConfigDir()

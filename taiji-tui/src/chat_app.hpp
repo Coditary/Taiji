@@ -17,6 +17,7 @@
 #include "chat_empty_state.hpp"
 #include "chat_middle_pane.hpp"
 #include "chat_session_header.hpp"
+#include "artifacts_json.hpp"
 #include "context_panel.hpp"
 #include "graph_panel.hpp"
 #include "mcp_server_list.hpp"
@@ -28,6 +29,7 @@
 #include "sidebar_section_list.hpp"
 #include "sources_json.hpp"
 #include "status_footer.hpp"
+#include "text_preview_overlay.hpp"
 #include "thinking_indicator.hpp"
 #include "turn_metrics_note.hpp"
 #include "ui_error.hpp"
@@ -85,6 +87,20 @@ class ChatApp {
     }
     void toggle_sidebar_source_for_test(int index) { toggle_sidebar_source(index); }
     void cycle_sidebar_source_mode_for_test(int index, int delta) { cycle_sidebar_source_mode(index, delta); }
+    void apply_artifacts_sidebar_from_json_for_test(const std::string& artifacts_json) {
+        apply_artifacts_sidebar_from_json(artifacts_json);
+    }
+    void toggle_sidebar_artifact_expand_for_test(int index) { toggle_sidebar_artifact_expand(index); }
+    void activate_sidebar_artifact_for_test(int index) { activate_sidebar_artifact(index); }
+    void promote_sidebar_artifact_for_test(int index) { promote_sidebar_artifact(index); }
+    void remove_sidebar_artifact_for_test(int index) { remove_sidebar_artifact(index); }
+    bool artifact_preview_overlay_open_for_test() const { return artifact_preview_overlay_.is_open(); }
+    void set_external_opener_for_test(std::function<bool(const std::string&)> fn) {
+        external_opener_for_test_ = std::move(fn);
+    }
+    void set_artifact_preview_loader_for_test(std::function<taiji::ui::TextPreviewData(const std::string&)> fn) {
+        artifact_preview_loader_for_test_ = std::move(fn);
+    }
     void apply_tools_sidebar_data_for_test(const std::vector<std::string>& available_tools) {
         apply_tools_sidebar_data(available_tools, {});
     }
@@ -272,6 +288,16 @@ class ChatApp {
     void cycle_sidebar_source_mode(int index, int delta);
     void toggle_sidebar_source_expand(int index);
     void open_settings_sources_add(const std::string& project_root);
+    void apply_artifacts_sidebar_from_json(const std::string& artifacts_json);
+    void refresh_artifacts_sidebar();
+    void rebuild_artifacts_sidebar_view();
+    void toggle_sidebar_artifact_expand(int index);
+    void activate_sidebar_artifact(int index);
+    void open_sidebar_artifact_external(int index);
+    void promote_sidebar_artifact(int index);
+    void promote_artifact_by_id(const std::string& id);
+    void remove_sidebar_artifact(int index);
+    bool handle_sidebar_artifact_key(int index, const tuinator::KeyPress& key);
     bool is_root_agent_id(const std::string& id) const;
     bool is_viewing_subagent() const { return !viewed_agent_id_.empty(); }
     bool agent_can_accept_user_input(const std::string& id) const;
@@ -470,6 +496,12 @@ class ChatApp {
     taiji::sources_ui::SourcesSnapshot sidebar_sources_;
     std::string expanded_sidebar_source_;
     std::unordered_map<std::string, std::string> last_active_source_mode_;
+    SidebarSectionList* artifacts_section_ = nullptr;
+    taiji::artifacts_ui::ArtifactsSnapshot sidebar_artifacts_;
+    std::string expanded_sidebar_artifact_;
+    taiji::ui::TextPreviewOverlay artifact_preview_overlay_;
+    std::function<bool(const std::string&)> external_opener_for_test_;
+    std::function<taiji::ui::TextPreviewData(const std::string&)> artifact_preview_loader_for_test_;
     SidebarSectionList* tools_section_ = nullptr;
     SidebarSectionList* skills_section_ = nullptr;
     SidebarSectionList* decisions_section_ = nullptr;

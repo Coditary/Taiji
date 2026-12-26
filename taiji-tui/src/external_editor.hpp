@@ -133,4 +133,20 @@ inline LaunchResult launch_with_suspend(tuinator::Application& app, const std::s
     return result;
 }
 
+inline bool open_external_file(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+#if defined(__APPLE__)
+    const std::string opener = "open";
+#else
+    const std::string opener = "xdg-open";
+#endif
+    if (!executable_in_path(opener)) {
+        return false;
+    }
+    const std::string cmd = opener + " " + shell_single_quote(path) + " >/dev/null 2>&1 &";
+    return std::system(cmd.c_str()) == 0;
+}
+
 } // namespace taiji::external_editor

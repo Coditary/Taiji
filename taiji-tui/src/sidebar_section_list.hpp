@@ -71,6 +71,7 @@ class SidebarSectionList : public tuinator::Widget {
     void set_on_item_cycle(std::function<void(int, int)> callback);
     void set_on_item_toggle(std::function<void(int)> callback);
     void set_on_item_activate(std::function<void(int)> callback);
+    void set_on_item_key(std::function<bool(int, const tuinator::KeyPress&)> callback);
 
     std::string_view widget_type_name() const override { return "SidebarSectionList"; }
 
@@ -109,4 +110,5 @@ class SidebarSectionList : public tuinator::Widget {
     std::function<void(int, int)> on_item_cycle_;
     std::function<void(int)> on_item_toggle_;
     std::function<void(int)> on_item_activate_;
+    std::function<bool(int, const tuinator::KeyPress&)> on_item_key_;
 };

@@ -17,8 +17,10 @@ struct TextPreviewData {
     std::string content;
     bool read_only = false;
     bool truncated = false;
-    std::string reload_kind; // "pack", "source", "file"
-    std::string reload_id;   // source ID or file path
+    std::string reload_kind; // "pack", "source", "file", "artifact"
+    std::string reload_id;   // source ID, artifact ID, or file path
+    bool can_promote = false;
+    std::string promote_id;
 };
 
 class TextPreviewOverlay {
@@ -41,6 +43,9 @@ class TextPreviewOverlay {
     void set_on_edit(std::function<void(const TextPreviewData&)> on_edit) {
         on_edit_ = std::move(on_edit);
     }
+    void set_on_promote(std::function<void(const TextPreviewData&)> on_promote) {
+        on_promote_ = std::move(on_promote);
+    }
 
     bool handle_event(const tuinator::Event& event, int visible_rows = 0);
     void paint(tuinator::Canvas& canvas, const tuinator::Rect& area) const;
@@ -56,8 +61,10 @@ class TextPreviewOverlay {
     mutable int last_visible_rows_ = 16;
     mutable tuinator::Rect last_box_rect_{};
     mutable tuinator::Rect last_edit_btn_{};
+    mutable tuinator::Rect last_promote_btn_{};
     mutable tuinator::Rect last_close_btn_{};
     std::function<void(const TextPreviewData&)> on_edit_;
+    std::function<void(const TextPreviewData&)> on_promote_;
 };
 
 } // namespace taiji::ui

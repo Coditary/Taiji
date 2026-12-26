@@ -57,3 +57,22 @@ func filterInactiveSourceToolNames(names []string, hasActiveSources bool) []stri
 	}
 	return out
 }
+
+var artifactReadOnlyToolNames = map[string]bool{
+	"artifact_list": true,
+	"artifact_read": true,
+}
+
+func filterInactiveArtifactToolNames(names []string, hasArtifacts bool) []string {
+	if hasArtifacts {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if artifactReadOnlyToolNames[n] {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}

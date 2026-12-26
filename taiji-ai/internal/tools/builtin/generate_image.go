@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coditary/taiji/internal/artifacts"
 	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/provider"
 	"github.com/coditary/taiji/internal/tools"
@@ -17,17 +18,26 @@ const generateImageTimeout = 15 * time.Minute
 
 // EnableImageGeneration registers generate_image when Wuji is configured.
 func EnableImageGeneration(reg *tools.Registry, cfg *taijicfg.Config) {
+	EnableImageGenerationWithArtifacts(reg, cfg, nil)
+}
+
+// EnableImageGenerationWithArtifacts registers generate_image with optional artifact auto-capture.
+func EnableImageGenerationWithArtifacts(reg *tools.Registry, cfg *taijicfg.Config, artifactsSvc *artifacts.Service) {
 	if reg == nil || cfg == nil {
 		return
 	}
-	reg.Register(NewGenerateImage(cfg))
+	tool := NewGenerateImage(cfg)
+	tool.artifacts = artifactsSvc
+	reg.Register(tool)
 }
 
 // GenerateImage creates images via Wuji core.
 type GenerateImage struct {
-	endpoint string
-	wujiRoot string
-	client   *provider.WujiCoreClient
+	endpoint   string
+	wujiRoot   string
+	client     *provider.WujiCoreClient
+	artifacts  *artifacts.Service
+	generateFn func(ctx context.Context, req wujidriver.ImageRequest) (*provider.WujiImageResponse, error)
 }
 
 // NewGenerateImage builds a Wuji-backed image generation tool.
@@ -102,23 +112,93 @@ func (t GenerateImage) RunWithMetadata(ctx context.Context, args map[string]any)
 	runCtx, cancel := context.WithTimeout(ctx, generateImageTimeout)
 	defer cancel()
 
-	client, err := t.clientFor(runCtx)
-	if err != nil {
-		return tools.RunResult{}, err
+	var resp *provider.WujiImageResponse
+	var err error
+	if t.generateFn != nil {
+		resp, err = t.generateFn(runCtx, req)
+	} else {
+		client, cerr := t.clientFor(runCtx)
+		if cerr != nil {
+			return tools.RunResult{}, cerr
+		}
+		resp, err = client.GenerateImage(runCtx, "", req)
 	}
-	resp, err := client.GenerateImage(runCtx, "", req)
 	if err != nil {
 		return tools.RunResult{}, err
 	}
 
-	paths := imagePaths(resp)
-	text := formatGenerateImageResult(prompt, resp)
+	rawPaths := imagePaths(resp)
+	finalPaths := make([]string, 0, len(rawPaths))
+	var artifactIDs []string
+	var warnings []string
+	modelName := strings.TrimSpace(req.Model)
+	if modelName == "" {
+		modelName = strings.TrimSpace(ToolModelFrom(ctx))
+	}
+	chatID := strings.TrimSpace(ToolSessionIDFrom(ctx))
+
+	for _, p := range rawPaths {
+		absOrig := p
+		if resolved, aerr := filepath.Abs(p); aerr == nil {
+			absOrig = resolved
+		}
+		if t.artifacts == nil {
+			finalPaths = append(finalPaths, absOrig)
+			continue
+		}
+		art, rerr := t.artifacts.RegisterMediaArtifact(artifacts.RegisterMediaRequest{
+			Kind:       artifacts.KindImage,
+			Title:      prompt,
+			SourcePath: p,
+			Prompt:     prompt,
+			Model:      modelName,
+			ChatID:     chatID,
+		})
+		if rerr != nil {
+			warnings = append(warnings, fmt.Sprintf("artifact capture failed for %s: %v", filepath.Base(p), rerr))
+			finalPaths = append(finalPaths, absOrig)
+			continue
+		}
+		managedAbs, perr := t.artifacts.AbsPath(art)
+		if perr != nil {
+			warnings = append(warnings, fmt.Sprintf("artifact path failed for %s: %v", art.ID, perr))
+			finalPaths = append(finalPaths, absOrig)
+			continue
+		}
+		artifactIDs = append(artifactIDs, art.ID)
+		finalPaths = append(finalPaths, managedAbs)
+	}
+
+	capturedResp := &provider.WujiImageResponse{
+		Paths:  finalPaths,
+		Format: resp.Format,
+	}
+	text := formatGenerateImageResult(prompt, capturedResp)
+	if len(artifactIDs) > 0 {
+		for i, id := range artifactIDs {
+			if i == 0 {
+				text += fmt.Sprintf("\nartifact_id: %s", id)
+			} else {
+				text += fmt.Sprintf("\nartifact_id[%d]: %s", i, id)
+			}
+		}
+	}
+	data := map[string]any{
+		"paths":  finalPaths,
+		"format": resp.Format,
+	}
+	if len(artifactIDs) > 0 {
+		data["artifact_id"] = artifactIDs[0]
+		data["artifact_ids"] = artifactIDs
+	}
+	if len(warnings) > 0 {
+		joined := strings.Join(warnings, "; ")
+		text += "\nwarning: " + joined
+		data["warning"] = joined
+	}
 	return tools.RunResult{
 		Text: text,
-		Data: map[string]any{
-			"paths":  paths,
-			"format": resp.Format,
-		},
+		Data: data,
 	}, nil
 }
 

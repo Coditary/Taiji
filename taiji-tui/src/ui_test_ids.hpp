@@ -43,6 +43,7 @@ inline constexpr const char* kSidebarActorState = "sidebar.actor-state";
 inline constexpr const char* kSidebarCapabilities = "sidebar.capabilities";
 inline constexpr const char* kSidebarRepos = "sidebar.repos";
 inline constexpr const char* kSidebarSources = "sidebar.sources";
+inline constexpr const char* kSidebarArtifacts = "sidebar.artifacts";
 inline constexpr const char* kOverlayTextPreview = "overlay.text-preview";
 inline constexpr const char* kSidebarTools = "sidebar.tools";
 inline constexpr const char* kSidebarMcp = "sidebar.mcp";

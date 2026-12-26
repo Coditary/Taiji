@@ -117,6 +117,10 @@ char* taiji_source_set_mode_scope(uint64_t handle, char* scope, char* id, char* 
 char* taiji_source_set_title_scope(uint64_t handle, char* scope, char* id, char* title, char** error_out);
 int taiji_source_remove_scope(uint64_t handle, char* scope, char* id, char** error_out);
 char* taiji_source_reindex_scope(uint64_t handle, char* scope, char* id, char** error_out);
+char* taiji_artifacts_list(uint64_t handle);
+char* taiji_artifact_read_preview(uint64_t handle, char* id, char** error_out);
+char* taiji_artifact_promote_to_source(uint64_t handle, char* id, char* mode, char** error_out);
+int taiji_artifact_remove(uint64_t handle, char* id, char** error_out);
 char* taiji_init_error(void);
 
 int taiji_question_reply(uint64_t handle, char* request_id, char* answers_json);
