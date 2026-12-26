@@ -1,3 +1,4 @@
+#include "external_editor.hpp"
 #include "settings_modal.hpp"
 #include "settings_look_preview.hpp"
 #include "settings_visual_tokens.hpp"
@@ -611,7 +612,34 @@ void SettingsModal::reload_from_backend() {
     ui_set_locale(draft_.ui_locale);
     refresh_model_catalog_hints();
     reload_sources_from_backend();
+    reload_artifacts_from_backend();
     rebuild_rows();
+}
+
+void SettingsModal::reload_artifacts_from_backend() {
+    if (handle_ == 0 || (surface_ != Surface::Project && surface_ != Surface::Personal)) {
+        return;
+    }
+    char* raw = taiji_artifacts_list(handle_);
+    if (raw == nullptr) {
+        artifacts_ = {};
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    artifacts_ = taiji::artifacts_ui::parse_artifacts_list_json(json);
+    if (expanded_artifact_ >= static_cast<int>(artifacts_.artifacts.size())) {
+        expanded_artifact_ = -1;
+    }
+    confirm_remove_artifact_ = -1;
+}
+
+void SettingsModal::set_artifacts_snapshot_for_test(const std::string& json) {
+    artifacts_ = taiji::artifacts_ui::parse_artifacts_list_json(json);
+    expanded_artifact_ = -1;
+    confirm_remove_artifact_ = -1;
+    rebuild_rows();
+    mark_dirty();
 }
 
 void SettingsModal::reload_sources_from_backend() {
@@ -653,6 +681,128 @@ void SettingsModal::init_text_preview_overlay_callback() {
     text_preview_overlay_.set_on_edit([this](const taiji::ui::TextPreviewData& data) {
         edit_from_text_preview(data);
     });
+    text_preview_overlay_.set_on_promote([this](const taiji::ui::TextPreviewData& data) {
+        if (data.promote_id.empty() || handle_ == 0) {
+            return;
+        }
+        char mode_buf[] = "idx";
+        char* err = nullptr;
+        char* raw = taiji_artifact_promote_to_source(handle_, const_cast<char*>(data.promote_id.c_str()), mode_buf, &err);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+        if (err != nullptr) {
+            inline_error_ = err;
+            std::free(err);
+        } else {
+            inline_error_.clear();
+            reload_sources_from_backend();
+            if (on_sources_changed_) {
+                on_sources_changed_();
+            }
+            if (on_artifacts_changed_) {
+                on_artifacts_changed_();
+            }
+        }
+        mark_dirty();
+    });
+}
+
+void SettingsModal::open_text_preview_for_artifact(int artifact_index) {
+    if (artifact_index < 0 || artifact_index >= static_cast<int>(artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = artifacts_.artifacts[static_cast<std::size_t>(artifact_index)];
+    if (art.is_binary_media()) {
+        if (!taiji::external_editor::open_external_file(art.abs_path)) {
+            inline_error_ = "Failed to open " + art.abs_path;
+        }
+        mark_dirty();
+        return;
+    }
+    init_text_preview_overlay_callback();
+    if (handle_ == 0) {
+        taiji::ui::TextPreviewData data;
+        data.title = art.title;
+        data.abs_path = art.abs_path;
+        data.meta = art.kind + " · v" + std::to_string(art.version);
+        data.content = "(preview unavailable offline)";
+        data.read_only = false;
+        data.can_promote = true;
+        data.promote_id = art.id;
+        data.reload_kind = "artifact";
+        data.reload_id = art.id;
+        text_preview_overlay_.open(std::move(data));
+        mark_dirty();
+        return;
+    }
+    char* err = nullptr;
+    char* raw = taiji_artifact_read_preview(handle_, const_cast<char*>(art.id.c_str()), &err);
+    if (err != nullptr) {
+        inline_error_ = err;
+        std::free(err);
+        if (raw != nullptr) {
+            std::free(raw);
+        }
+        mark_dirty();
+        return;
+    }
+    if (raw == nullptr) {
+        return;
+    }
+    const std::string json(raw);
+    std::free(raw);
+    const auto p = taiji::sources_ui::parse_text_preview_json(json);
+    taiji::ui::TextPreviewData data;
+    data.title = p.title.empty() ? art.title : p.title;
+    data.abs_path = p.abs_path.empty() ? art.abs_path : p.abs_path;
+    data.meta = p.meta;
+    data.content = p.content;
+    data.read_only = p.read_only;
+    data.truncated = p.truncated;
+    data.reload_kind = "artifact";
+    data.reload_id = art.id;
+    data.can_promote = art.is_text();
+    data.promote_id = art.id;
+    text_preview_overlay_.open(std::move(data));
+    mark_dirty();
+}
+
+void SettingsModal::promote_artifact_from_settings(int artifact_index) {
+    if (artifact_index < 0 || artifact_index >= static_cast<int>(artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = artifacts_.artifacts[static_cast<std::size_t>(artifact_index)];
+    if (art.is_binary_media()) {
+        inline_error_ = "Only text artifacts can be promoted to Sources.";
+        mark_dirty();
+        return;
+    }
+    if (handle_ == 0) {
+        inline_error_.clear();
+        mark_dirty();
+        return;
+    }
+    char mode_buf[] = "idx";
+    char* err = nullptr;
+    char* raw = taiji_artifact_promote_to_source(handle_, const_cast<char*>(art.id.c_str()), mode_buf, &err);
+    if (raw != nullptr) {
+        std::free(raw);
+    }
+    if (err != nullptr) {
+        inline_error_ = err;
+        std::free(err);
+    } else {
+        inline_error_.clear();
+        reload_sources_from_backend();
+        if (on_sources_changed_) {
+            on_sources_changed_();
+        }
+        if (on_artifacts_changed_) {
+            on_artifacts_changed_();
+        }
+    }
+    mark_dirty();
 }
 
 void SettingsModal::open_text_preview_for_source(int source_index) {
@@ -953,7 +1103,7 @@ bool SettingsModal::category_visible_on_surface(Category cat) const {
             return cat != Category::Repositories;
         case Surface::Project:
             return cat == Category::Model || cat == Category::AgentBehaviour || cat == Category::ToolsSkills ||
-                   cat == Category::Repositories || cat == Category::Sources;
+                   cat == Category::Repositories || cat == Category::Sources || cat == Category::Artifacts;
         case Surface::Chat:
             return cat == Category::General || cat == Category::Model || cat == Category::AgentBehaviour ||
                    cat == Category::ToolsSkills;
@@ -1048,6 +1198,8 @@ std::string SettingsModal::category_title(Category cat, bool short_nav) const {
                              : ui_tr("settings", "categories.repositories");
         case Category::Sources:
             return "Sources";
+        case Category::Artifacts:
+            return "Artifacts";
         case Category::Audio:
             return short_nav ? ui_tr("settings", "categories.audio_short")
                              : ui_tr("settings", "categories.audio");
@@ -2069,6 +2221,86 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
             }
             break;
         }
+        case Category::Artifacts: {
+            Row sec;
+            sec.kind = Row::Kind::Section;
+            sec.label = (surface_ == Surface::Personal) ? "Artifacts" : "Project Artifacts";
+            rows.push_back(sec);
+
+            if (artifacts_.artifacts.empty()) {
+                Row hint;
+                hint.label = "";
+                hint.kind = Row::Kind::FixedValue;
+                hint.enum_key = "artifacts_none";
+                rows.push_back(hint);
+                break;
+            }
+
+            for (std::size_t i = 0; i < artifacts_.artifacts.size(); ++i) {
+                const auto& art = artifacts_.artifacts[i];
+                const int idx = static_cast<int>(i);
+                const bool expanded = (expanded_artifact_ == idx);
+
+                Row header;
+                header.kind = Row::Kind::Action;
+                header.enum_key = "artifact_toggle";
+                header.artifact_index = idx;
+                header.label = (expanded ? std::string("▾ ") : std::string("▸ ")) +
+                               "[" + taiji::artifacts_ui::artifact_kind_badge(art.kind) + "] " +
+                               (art.title.empty() ? art.id : art.title);
+                rows.push_back(header);
+
+                if (!expanded) {
+                    continue;
+                }
+
+                Row file_row;
+                file_row.kind = Row::Kind::FixedValue;
+                file_row.enum_key = "artifact_file";
+                file_row.artifact_index = idx;
+                file_row.label = "  File";
+                rows.push_back(file_row);
+
+                Row meta_row;
+                meta_row.kind = Row::Kind::FixedValue;
+                meta_row.enum_key = "artifact_meta";
+                meta_row.artifact_index = idx;
+                meta_row.label = "  Details";
+                rows.push_back(meta_row);
+
+                Row action_gap;
+                action_gap.kind = Row::Kind::Gap;
+                rows.push_back(action_gap);
+
+                Row open_row;
+                open_row.kind = Row::Kind::Action;
+                open_row.enum_key = "artifact_preview";
+                open_row.artifact_index = idx;
+                open_row.label = "  ";
+                rows.push_back(open_row);
+
+                if (art.is_text()) {
+                    Row promote_row;
+                    promote_row.kind = Row::Kind::Action;
+                    promote_row.enum_key = "artifact_promote";
+                    promote_row.artifact_index = idx;
+                    promote_row.label = "  ";
+                    rows.push_back(promote_row);
+                }
+
+                Row remove_row;
+                remove_row.kind = Row::Kind::Action;
+                remove_row.enum_key = "artifact_remove";
+                remove_row.artifact_index = idx;
+                remove_row.label = "  ";
+                rows.push_back(remove_row);
+
+                Row item_gap;
+                item_gap.kind = Row::Kind::Gap;
+                rows.push_back(item_gap);
+            }
+            break;
+        }
         case Category::Audio: {
             Row sec;
             sec.kind = Row::Kind::Section;
@@ -3054,6 +3286,31 @@ std::string SettingsModal::row_value_text(const Row& row) const {
             if (row.enum_key == "sources_none") {
                 return "(no sources added yet)";
             }
+            if (row.enum_key == "artifacts_none") {
+                return "(no artifacts yet)";
+            }
+            if (row.enum_key == "artifact_file" && row.artifact_index >= 0 &&
+                row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+                return taiji::sources_ui::abbreviate_home_path(
+                    artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)].abs_path);
+            }
+            if (row.enum_key == "artifact_meta" && row.artifact_index >= 0 &&
+                row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+                const auto& art = artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)];
+                std::string meta = "v" + std::to_string(art.version) + " · " +
+                                   taiji::artifacts_ui::format_bytes_compact(art.size_bytes);
+                if (const std::string ts = taiji::artifacts_ui::format_artifact_timestamp(art.created_at);
+                    !ts.empty()) {
+                    meta += " · " + ts;
+                }
+                if (!art.chat_id.empty() && !taiji::artifacts_ui::is_numeric_timestamp_id(art.chat_id)) {
+                    meta += " · " + art.chat_id;
+                }
+                if (!art.model.empty()) {
+                    meta += " · " + art.model;
+                }
+                return meta;
+            }
             if (row.enum_key == "sources_unavailable") {
                 return "(notebook projects only)";
             }
@@ -3557,6 +3814,26 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 const auto& src = sources_.sources[static_cast<std::size_t>(row.source_index)];
                 return taiji::sources_ui::source_mode_badge(src) + " · ~" +
                        taiji::sources_ui::format_compact_count(src.token_estimate) + " tok · " + src.kind;
+            }
+            if (row.enum_key == "artifact_toggle" && row.artifact_index >= 0 &&
+                row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+                const auto& art = artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)];
+                return "v" + std::to_string(art.version) + " · " +
+                       taiji::artifacts_ui::format_bytes_compact(art.size_bytes);
+            }
+            if (row.enum_key == "artifact_preview" && row.artifact_index >= 0 &&
+                row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+                const auto& art = artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)];
+                return art.is_binary_media() ? "Open Externally" : "Preview";
+            }
+            if (row.enum_key == "artifact_promote") {
+                return "Promote to Source";
+            }
+            if (row.enum_key == "artifact_remove") {
+                if (confirm_remove_artifact_ == row.artifact_index) {
+                    return "Confirm Remove (y/n)";
+                }
+                return "Remove Artifact";
             }
             if (row.enum_key == "source_preview") {
                 return "Preview";
@@ -5215,6 +5492,56 @@ void SettingsModal::activate_row(int row, int direction) {
                 mark_dirty();
                 return;
             }
+            if (r.enum_key == "artifact_toggle" && r.artifact_index >= 0) {
+                confirm_remove_artifact_ = -1;
+                expanded_artifact_ = (expanded_artifact_ == r.artifact_index) ? -1 : r.artifact_index;
+                rebuild_rows();
+                mark_dirty();
+                return;
+            }
+            if (r.enum_key == "artifact_preview" && r.artifact_index >= 0) {
+                open_text_preview_for_artifact(r.artifact_index);
+                return;
+            }
+            if (r.enum_key == "artifact_promote" && r.artifact_index >= 0) {
+                promote_artifact_from_settings(r.artifact_index);
+                return;
+            }
+            if (r.enum_key == "artifact_remove" && r.artifact_index >= 0 &&
+                r.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+                if (confirm_remove_artifact_ != r.artifact_index) {
+                    confirm_remove_artifact_ = r.artifact_index;
+                    rebuild_rows();
+                    mark_dirty();
+                    return;
+                }
+                const int removed = r.artifact_index;
+                const std::string remove_id = artifacts_.artifacts[static_cast<std::size_t>(removed)].id;
+                confirm_remove_artifact_ = -1;
+                if (handle_ != 0) {
+                    char* err = nullptr;
+                    taiji_artifact_remove(handle_, const_cast<char*>(remove_id.c_str()), &err);
+                    if (err != nullptr) {
+                        inline_error_ = err;
+                        std::free(err);
+                    }
+                    reload_artifacts_from_backend();
+                } else {
+                    artifacts_.artifacts.erase(artifacts_.artifacts.begin() + removed);
+                }
+                if (expanded_artifact_ == removed) {
+                    expanded_artifact_ = -1;
+                } else if (expanded_artifact_ > removed) {
+                    --expanded_artifact_;
+                }
+                if (on_artifacts_changed_) {
+                    on_artifacts_changed_();
+                }
+                rebuild_rows();
+                selected_row_ = first_interactive_row();
+                mark_dirty();
+                return;
+            }
             if (r.enum_key == "source_preview" && r.source_index >= 0) {
                 open_text_preview_for_source(r.source_index);
                 return;
@@ -5682,6 +6009,20 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         cx += 2;
         const std::string title = src.title.empty() ? src.id : src.title;
         clipped.draw_text({cx, y}, clip(title, std::max(1, key_col_width() - (cx - content_x))), header_style);
+    } else if (row.enum_key == "artifact_toggle" && row.artifact_index >= 0 &&
+               row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+        const auto& art = artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)];
+        const std::string chev = (expanded_artifact_ == row.artifact_index) ? "▾ " : "▸ ";
+        clipped.draw_text({label_x, y}, chev, key_style);
+        int cx = label_x + tuinator::text_display_width(chev);
+        const std::string badge = "[" + taiji::artifacts_ui::artifact_kind_badge(art.kind) + "]";
+        tuinator::Style badge_style = key_style;
+        badge_style.foreground_rgb = art.is_binary_media() ? pal.semantic_half : ui_git_branch_accent();
+        clipped.draw_text({cx, y}, badge, badge_style);
+        cx += tuinator::text_display_width(badge) + 1;
+        const std::string title = art.title.empty() ? art.id : art.title;
+        const int title_budget = std::max(1, key_col_width() - (cx - content_x) - 2);
+        clipped.draw_text({cx, y}, clip(title, title_budget), key_style);
     } else if ((row.enum_key == "global_pack_toggle" || row.enum_key == "project_pack_toggle") &&
                row.global_pack_index >= 0) {
         const bool is_proj = (row.enum_key == "project_pack_toggle");
@@ -5799,6 +6140,20 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
                 }
             }
         }
+        return;
+    }
+
+    if (row.enum_key == "artifact_toggle" && row.artifact_index >= 0 &&
+        row.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
+        const auto& art = artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)];
+        const std::string meta = "v" + std::to_string(art.version) + " · " +
+                                 taiji::artifacts_ui::format_bytes_compact(art.size_bytes);
+        tuinator::Style tail_style = value_style;
+        tail_style.foreground_rgb = pal.text_muted;
+        const std::string shown = clip(meta, value_w);
+        const int shown_w = tuinator::text_display_width(shown);
+        const int draw_x = std::max(value_x, right_anchor_x - shown_w + 1);
+        clipped.draw_text({draw_x, y}, shown, tail_style);
         return;
     }
 
@@ -6093,9 +6448,11 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user" ||
          row.enum_key == "repo_add" || row.enum_key == "repo_remove" ||
          row.enum_key == "source_add" || row.enum_key == "source_remove" ||
-         row.enum_key == "source_reindex" || row.enum_key == "source_preview")) {
+         row.enum_key == "source_reindex" || row.enum_key == "source_preview" ||
+         row.enum_key == "artifact_preview" || row.enum_key == "artifact_promote" ||
+         row.enum_key == "artifact_remove")) {
         const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove" ||
-                                row.enum_key == "source_remove");
+                                row.enum_key == "source_remove" || row.enum_key == "artifact_remove");
         const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
         const bool active_fill = selected && pane_focused && !is_disabled;
         tuinator::Rgb pill_bg = pal.bg_chip;
@@ -7537,7 +7894,9 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                     r.enum_key == "source_toggle" || r.enum_key == "source_preview" ||
                                     r.enum_key == "source_reindex" || r.enum_key == "source_remove" ||
                                     r.enum_key == "source_add" || r.enum_key == "project_pack_toggle" ||
-                                    r.enum_key == "pack_node_row")) {
+                                    r.enum_key == "pack_node_row" || r.enum_key == "artifact_toggle" ||
+                                    r.enum_key == "artifact_preview" || r.enum_key == "artifact_promote" ||
+                                    r.enum_key == "artifact_remove")) {
                             activate_row(row, 1);
                         } else {
                             mark_dirty();

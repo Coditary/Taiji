@@ -29,7 +29,7 @@ type ArtifactCreate struct {
 func (ArtifactCreate) Name() string { return "artifact_create" }
 
 func (ArtifactCreate) Description() string {
-	return "Save a structured deliverable (document, code, svg, or html) as a versioned artifact in the current workspace. Pass parent_id to create the next version (v2, v3, ...)."
+	return "Save a structured deliverable (document, report, note, code, svg, or html; Artifakt, Dokument, Bericht) as a versioned artifact in the current workspace. Pass parent_id to create the next version (v2, v3, ...)."
 }
 
 func (ArtifactCreate) Parameters() map[string]any {

@@ -4,6 +4,7 @@
 #include <tuinator/testing/widget_query.hpp>
 
 #include "chat_app.hpp"
+#include "settings_modal.hpp"
 #include "sidebar_section_list.hpp"
 #include "support/test_harness.hpp"
 #include "text_preview_overlay.hpp"
@@ -191,4 +192,78 @@ TAIJI_TUI_TEST(artifacts_sidebar_dark_and_nord) {
 
 TAIJI_TUI_TEST(artifacts_preview_overlay_promote_and_truncated) {
     check_preview_overlay_promote_and_truncated();
+}
+
+TAIJI_TUI_TEST(settings_artifacts_tab_dark_and_nord) {
+    for (const std::string& theme : {std::string("dark"), std::string("nord")}) {
+        ScopedTempEnv env;
+        tuinator::Application app(tuinator::MemoryTerminalBackend::create({120, 36}));
+        (void)ui_apply_stylesheet(app, theme);
+        SettingsModal modal(tuinator::dark_theme());
+        modal.layout({0, 0, 120, 36});
+        modal.open_surface(SettingsModal::Surface::Personal);
+        modal.select_category_for_test(SettingsModal::Category::Artifacts);
+        modal.set_artifacts_snapshot_for_test(R"({
+            "dir": "/tmp/artifacts",
+            "artifacts": [
+                {"id":"spec","kind":"document","title":"Die kleine Begegnung im dunklen Nebelwald","file_path":"spec_v1.md","abs_path":"/tmp/artifacts/spec_v1.md","version":1,"size_bytes":576,"chat_id":"1798294984173440352","model":"gemma4_26b-128k","created_at":"2026-12-26T15:23:05Z"},
+                {"id":"fox","kind":"image","title":"Neon Fox","file_path":"fox_v1.png","abs_path":"/tmp/artifacts/fox_v1.png","version":2,"size_bytes":4096}
+            ]
+        })");
+        auto backend = tuinator::MemoryTerminalBackend::create({120, 36});
+        tuinator::Canvas canvas(*backend);
+        tuinator::PaintContext ctx{canvas, tuinator::dark_theme()};
+        modal.paint(ctx);
+        const std::string snap = backend->snapshot();
+        TAIJI_TUI_CHECK(snap.find("Artifacts") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("Die kleine") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("Neon Fox") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("[DOC]") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("[IMG]") != std::string::npos);
+        // Header truncation must leave spacing before "v1 · 576 B" (never "...v1").
+        TAIJI_TUI_CHECK(snap.find("...v1") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("v1 · 576 B") != std::string::npos);
+
+        // Expand the first artifact (Enter on the first artifact_toggle row).
+        tuinator::KeyPress enter;
+        enter.key = tuinator::Key::Enter;
+        modal.handle_event(enter);
+        auto expanded_backend = tuinator::MemoryTerminalBackend::create({120, 36});
+        tuinator::Canvas expanded_canvas(*expanded_backend);
+        tuinator::PaintContext expanded_ctx{expanded_canvas, tuinator::dark_theme()};
+        modal.paint(expanded_ctx);
+        const std::string expanded_snap = expanded_backend->snapshot();
+        // Raw 19-digit numeric chat_id must not appear; readable date must appear.
+        TAIJI_TUI_CHECK(expanded_snap.find("1798294984173440352") == std::string::npos);
+        TAIJI_TUI_CHECK(expanded_snap.find("2026-12-26") != std::string::npos);
+        // Actions render as pill buttons in the right value column (no leading left-label duplication).
+        TAIJI_TUI_CHECK(expanded_snap.find("Preview") != std::string::npos);
+        TAIJI_TUI_CHECK(expanded_snap.find("Promote to Source") != std::string::npos);
+        TAIJI_TUI_CHECK(expanded_snap.find("Remove Artifact") != std::string::npos);
+        // Verify "Remove Artifact" is rendered with red foreground (danger pill styling).
+        bool saw_remove_red = false;
+        const auto& rows = expanded_backend->cells();
+        const std::string needle = "Remove Artifact";
+        for (const auto& row_cells : rows) {
+            std::string line;
+            for (const auto& cell : row_cells) {
+                line += cell.glyph.empty() ? std::string(1, static_cast<char>(cell.ch)) : cell.glyph;
+            }
+            const std::size_t pos = line.find(needle);
+            if (pos != std::string::npos) {
+                std::size_t bytes = 0;
+                std::size_t col = 0;
+                for (; col < row_cells.size() && bytes < pos; ++col) {
+                    const auto& c = row_cells[col];
+                    bytes += c.glyph.empty() ? 1 : c.glyph.size();
+                }
+                if (col < row_cells.size()) {
+                    const auto& fg = row_cells[col].style.foreground_rgb;
+                    saw_remove_red = (fg.has_value() && fg->r > fg->g + 30 && fg->r > fg->b + 20);
+                }
+                break;
+            }
+        }
+        TAIJI_TUI_CHECK(saw_remove_red);
+    }
 }

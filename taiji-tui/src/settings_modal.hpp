@@ -1,5 +1,6 @@
 #pragma once
 
+#include "artifacts_json.hpp"
 #include "sources_json.hpp"
 #include "text_preview_overlay.hpp"
 
@@ -30,6 +31,7 @@ class SettingsModal : public tuinator::Widget {
         ToolsSkills,
         Repositories,
         Sources,
+        Artifacts,
         Audio,
         Appearance,
         Shortcuts,
@@ -262,6 +264,11 @@ class SettingsModal : public tuinator::Widget {
     void set_on_sources_changed(std::function<void()> callback) {
         on_sources_changed_ = std::move(callback);
     }
+    void set_on_artifacts_changed(std::function<void()> callback) {
+        on_artifacts_changed_ = std::move(callback);
+    }
+    void set_artifacts_snapshot_for_test(const std::string& json);
+    const taiji::artifacts_ui::ArtifactsSnapshot& artifacts_snapshot() const { return artifacts_; }
     void open_sources_add_for_project();
     void set_sources_snapshot_for_test(const std::string& json);
     const taiji::sources_ui::SourcesSnapshot& sources_snapshot() const { return sources_; }
@@ -408,6 +415,7 @@ class SettingsModal : public tuinator::Widget {
         int repo_index = -1;
         std::string repo_tool_name;
         int source_index = -1;
+        int artifact_index = -1;
         int global_pack_index = -1;
         int pack_node_index = -1;
         bool pack_is_project = false;
@@ -520,6 +528,7 @@ class SettingsModal : public tuinator::Widget {
     void rebuild_repo_add_entries();
     bool complete_repo_add_path_tab();
     void reload_sources_from_backend();
+    void reload_artifacts_from_backend();
     void open_source_add_fuzzy();
     void rebuild_source_add_entries();
     bool complete_source_add_path_tab();
@@ -580,11 +589,17 @@ class SettingsModal : public tuinator::Widget {
     taiji::sources_ui::SourcesSnapshot sources_;
     int expanded_source_ = -1;
     int confirm_remove_source_ = -1;
+    taiji::artifacts_ui::ArtifactsSnapshot artifacts_;
+    int expanded_artifact_ = -1;
+    int confirm_remove_artifact_ = -1;
     int expanded_project_pack_ = -1;
     int expanded_global_pack_ = -1;
     taiji::ui::TextPreviewOverlay text_preview_overlay_;
     std::function<void()> on_sources_changed_;
+    std::function<void()> on_artifacts_changed_;
     void open_text_preview_for_source(int source_index);
+    void open_text_preview_for_artifact(int artifact_index);
+    void promote_artifact_from_settings(int artifact_index);
     void open_text_preview_for_pack_node(bool is_project, int pack_index, int node_index);
     void edit_pack_node_in_editor(bool is_project, int pack_index, int node_index);
     void edit_from_text_preview(const taiji::ui::TextPreviewData& data);

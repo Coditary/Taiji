@@ -205,6 +205,11 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			}
 		}
 	}
+	if req.Session != nil {
+		if savedUnlocked := sessionUnlockedTools(req.Session.State.ID); len(savedUnlocked) > 0 {
+			toolDefs = promoteUnlockedTools(toolDefs, allToolDefs, savedUnlocked)
+		}
+	}
 
 	if !req.SubRun.Enabled {
 		if !profileActive {
@@ -816,6 +821,12 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			if !hadError && !isMemoryTool(tc.Name) {
 				lower := strings.ToLower(strings.TrimSpace(out))
 				hadError = strings.HasPrefix(lower, "error:") || strings.Contains(lower, "(error:")
+			}
+			if !outcome.duplicate && tc.Name == toolSearchName {
+				if unlocked := unlockedToolsFromData(outcome.result.Data); len(unlocked) > 0 {
+					toolDefs = promoteUnlockedTools(toolDefs, allToolDefs, unlocked)
+					recordSessionUnlockedTools(sessionID, unlocked)
+				}
 			}
 			if !outcome.duplicate && (tc.Name == "edit_file" || tc.Name == "batch_edit") {
 				metrics.RecordEditAttempt(hadError && isEditMatchFailure(out))

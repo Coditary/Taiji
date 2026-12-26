@@ -81,11 +81,15 @@ struct UiPalette {
     tuinator::Rgb caret_bg{196, 178, 255};
     tuinator::Rgb emphasis{180, 200, 255};
     tuinator::Rgb user_bubble{203, 166, 247};
+    tuinator::Style thinking_style{};
+    tuinator::Style input_style{};
+    tuinator::Rgb scrollbar_track{58, 52, 74};
+    tuinator::Rgb scrollbar_thumb_fg{188, 168, 245};
+    bool has_sheet_cache = false;
 };
 
 UiPalette g_palette;
 tuinator::Theme g_app_theme = tuinator::dark_theme({});
-const tuinator::Stylesheet* g_active_sheet = nullptr;
 
 UiPalette& palette_mut() { return g_palette; }
 
@@ -139,6 +143,19 @@ void refresh_palette(const tuinator::Stylesheet& sheet) {
     p.caret_bg = token_rgb(sheet, "caret-bg", p.session_active_bar);
     p.emphasis = token_rgb(sheet, "emphasis", p.quick_action_code);
     p.user_bubble = token_rgb(sheet, "user-bubble", p.accent);
+    {
+        tuinator::Style thinking_fb;
+        thinking_fb.foreground_rgb = tuinator::rgb(255, 140, 64);
+        thinking_fb.bold = true;
+        p.thinking_style = sheet.resolve_theme_token("thinking-fg", thinking_fb);
+        tuinator::Style input_fb;
+        input_fb.foreground_rgb = p.text;
+        p.input_style = sheet.resolve_theme_token("input-fg", input_fb);
+        p.input_style.background_rgb = token_rgb(sheet, "input-bg", p.input_chrome_fill);
+        p.scrollbar_track = token_rgb(sheet, "scrollbar-track", {58, 52, 74});
+        p.scrollbar_thumb_fg = token_rgb(sheet, "scrollbar-thumb-fg", {188, 168, 245});
+        p.has_sheet_cache = true;
+    }
 }
 
 tuinator::Style token_style(const tuinator::Stylesheet& sheet, const char* name, tuinator::Style fallback) {
@@ -496,7 +513,6 @@ tuinator::Theme ui_apply_stylesheet(tuinator::Application& app, const std::strin
     if (sheet == nullptr) {
         throw std::runtime_error("Stylesheet missing after load for theme: " + theme_id);
     }
-    g_active_sheet = sheet;
     refresh_palette(*sheet);
     tuinator::Theme theme = theme_from_stylesheet(*sheet);
     g_app_theme = theme;
@@ -805,8 +821,8 @@ tuinator::Style ui_thinking_style() {
     tuinator::Style fallback;
     fallback.foreground_rgb = tuinator::rgb(255, 140, 64);
     fallback.bold = true;
-    if (g_active_sheet != nullptr) {
-        return g_active_sheet->resolve_theme_token("thinking-fg", fallback);
+    if (g_palette.has_sheet_cache) {
+        return g_palette.thinking_style;
     }
     return fallback;
 }
@@ -828,9 +844,8 @@ tuinator::Style ui_composer_input_style() {
     tuinator::Style style;
     style.foreground_rgb = ui_text();
     style.background_rgb = ui_input_chrome_fill();
-    if (g_active_sheet != nullptr) {
-        style = g_active_sheet->resolve_theme_token("input-fg", style);
-        style.background_rgb = token_rgb(*g_active_sheet, "input-bg", ui_input_chrome_fill());
+    if (g_palette.has_sheet_cache) {
+        return g_palette.input_style;
     }
     return style;
 }
@@ -842,9 +857,9 @@ tuinator::ScrollbarOptions ui_chat_scrollbar_options() {
 
     tuinator::Style track_style;
     tuinator::Style thumb_style;
-    if (g_active_sheet != nullptr) {
-        track_style.foreground_rgb = token_rgb(*g_active_sheet, "scrollbar-track", track_default);
-        thumb_style.foreground_rgb = token_rgb(*g_active_sheet, "scrollbar-thumb-fg", thumb_fg_default);
+    if (g_palette.has_sheet_cache) {
+        track_style.foreground_rgb = g_palette.scrollbar_track;
+        thumb_style.foreground_rgb = g_palette.scrollbar_thumb_fg;
     } else {
         track_style.foreground_rgb = track_default;
         thumb_style.foreground_rgb = thumb_fg_default;

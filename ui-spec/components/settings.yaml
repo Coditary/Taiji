@@ -458,6 +458,23 @@ categories:
             web_status: planned
             actions: ["toggle_opt_in", "expand", "preview_node", "edit_node_in_editor"]
 
+  - id: artifacts
+    label: "Artifacts"
+    owner_surface: personal
+    override_surfaces: [project]
+    sections:
+      - id: artifacts_list
+        title: "Artifacts"
+        fields:
+          - id: artifact_entry
+            label: "<artifact_title>"
+            control: artifact_list_item
+            owner_surface: personal
+            override_surfaces: [project]
+            tier: admin_only
+            web_status: planned
+            actions: ["expand", "preview_or_open", "promote_to_source", "remove"]
+
   - id: audio
     label: "Audio & Speech"
     sections:

@@ -566,6 +566,8 @@ class ChatApp {
     bool stream_natural_typing_ = false;
     bool reduce_motion_pref_ = false;
     bool pending_actor_chrome_refresh_ = false;
+    bool pending_artifacts_refresh_ = false;
+    bool pending_sources_refresh_ = false;
     bool has_pending_actor_state_summary_ = false;
     std::string pending_actor_state_summary_;
     struct SubAgentNote {

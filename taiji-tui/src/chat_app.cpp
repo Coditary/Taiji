@@ -1164,6 +1164,11 @@ void ChatApp::set_root() {
         refresh_sources_sidebar();
         refresh_tools_sidebar();
     });
+    settings_modal_->set_on_artifacts_changed([this]() {
+        refresh_artifacts_sidebar();
+        refresh_sources_sidebar();
+        refresh_tools_sidebar();
+    });
     settings_modal_->set_workspace_folders_provider([this]() {
         std::vector<SettingsModal::FolderOption> out;
         if (session_nav_ != nullptr) {
@@ -9784,12 +9789,32 @@ bool ChatApp::apply_pending_updates() {
     }
 
     bool actor_chrome_refresh = false;
+    bool artifacts_refresh = false;
+    bool sources_refresh = false;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         if (pending_actor_chrome_refresh_) {
             pending_actor_chrome_refresh_ = false;
             actor_chrome_refresh = true;
         }
+        if (pending_artifacts_refresh_) {
+            pending_artifacts_refresh_ = false;
+            artifacts_refresh = true;
+        }
+        if (pending_sources_refresh_) {
+            pending_sources_refresh_ = false;
+            sources_refresh = true;
+        }
+    }
+    if (artifacts_refresh) {
+        refresh_artifacts_sidebar();
+        refresh_tools_sidebar();
+        changed = true;
+    }
+    if (sources_refresh) {
+        refresh_sources_sidebar();
+        refresh_tools_sidebar();
+        changed = true;
     }
     bool has_actor_summary = false;
     std::string actor_summary;
@@ -10482,6 +10507,22 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
             }
         }
         return;
+    }
+    if (json_extract_string(json, "type") == "observation") {
+        const std::string obs_tool = json_extract_string(json, "tool_name");
+        const std::string obs_text = json_extract_string(json, "text");
+        const std::string obs_data = json_extract_value(json, "data");
+        if (obs_tool == "generate_image" || obs_tool == "artifact_create" ||
+            obs_data.find("\"artifact_id\"") != std::string::npos ||
+            (obs_tool == "tool_search" && obs_text.find("artifact_id:") != std::string::npos)) {
+            std::lock_guard<std::mutex> lock(self->state_mu_);
+            self->pending_artifacts_refresh_ = true;
+        }
+        if (obs_tool == "source_add" ||
+            (obs_tool == "tool_search" && obs_text.find("source_id:") != std::string::npos)) {
+            std::lock_guard<std::mutex> lock(self->state_mu_);
+            self->pending_sources_refresh_ = true;
+        }
     }
     if (json_extract_string(json, "type") == "observation" &&
         json_extract_string(json, "tool_name") == "update_actor_state") {
