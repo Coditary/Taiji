@@ -32,6 +32,19 @@ void LeftAnchoredSplit::set_left_width(int width) {
     mark_layout_dirty();
 }
 
+void LeftAnchoredSplit::set_left_collapsed(bool collapsed) {
+    if (left_collapsed_ == collapsed) {
+        return;
+    }
+    left_collapsed_ = collapsed;
+    if (left_collapsed_) {
+        dragging_ = false;
+        left_hovered_ = false;
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
 void LeftAnchoredSplit::set_on_left_resize(std::function<void(int width)> callback) {
     on_left_resize_ = std::move(callback);
 }
@@ -45,6 +58,9 @@ int LeftAnchoredSplit::allowed_max_left() const {
 }
 
 int LeftAnchoredSplit::clamped_left_width(int /*width*/) const {
+    if (left_collapsed_) {
+        return 0;
+    }
     const int target = default_left_width_;
     if (bounds_.width <= 0) {
         return target;
@@ -58,10 +74,16 @@ int LeftAnchoredSplit::right_width() const {
     if (bounds_.width <= 0) {
         return kRestMinCols;
     }
+    if (left_collapsed_) {
+        return bounds_.width;
+    }
     return std::max(0, bounds_.width - clamped_left_width(left_width_) - kDividerCols);
 }
 
 tuinator::Rect LeftAnchoredSplit::divider_bounds() const {
+    if (left_collapsed_) {
+        return {bounds_.x, bounds_.y, 0, bounds_.height};
+    }
     const int left_w = clamped_left_width(left_width_);
     return {bounds_.x + left_w, bounds_.y, kDividerCols, bounds_.height};
 }
@@ -73,7 +95,12 @@ tuinator::Rect LeftAnchoredSplit::divider_hit_bounds() const {
     return divider;
 }
 
-bool LeftAnchoredSplit::contains_divider(tuinator::Point point) const { return divider_hit_bounds().contains(point); }
+bool LeftAnchoredSplit::contains_divider(tuinator::Point point) const {
+    if (left_collapsed_) {
+        return false;
+    }
+    return divider_hit_bounds().contains(point);
+}
 
 void LeftAnchoredSplit::update_left_width_from_mouse(tuinator::Point global_position) {
     if (bounds_.width <= 0) {
@@ -144,18 +171,19 @@ void LeftAnchoredSplit::layout(tuinator::Rect bounds) {
     left_width_ = clamped_left_width(left_width_);
     const int left_w = left_width_;
     const int right_w = right_width();
+    const int right_x = left_collapsed_ ? bounds_.x : bounds_.x + left_w + kDividerCols;
 
     if (left_ != nullptr) {
         left_->layout({bounds_.x, bounds_.y, left_w, bounds_.height});
     }
     if (right_ != nullptr) {
-        right_->layout({bounds_.x + left_w + kDividerCols, bounds_.y, right_w, bounds_.height});
+        right_->layout({right_x, bounds_.y, right_w, bounds_.height});
     }
 }
 
 void LeftAnchoredSplit::paint(tuinator::PaintContext& ctx) const {
     auto paint_child = [&](const tuinator::Widget* child) {
-        if (child == nullptr) {
+        if (child == nullptr || child->bounds().width <= 0 || child->bounds().height <= 0) {
             return;
         }
 
@@ -168,7 +196,7 @@ void LeftAnchoredSplit::paint(tuinator::PaintContext& ctx) const {
         ctx.with_clip(local, [&](tuinator::PaintContext& child_ctx) { child->paint(child_ctx); });
     };
 
-    if (left_ != nullptr) {
+    if (!left_collapsed_ && left_ != nullptr) {
         const tuinator::Rect local{
             left_->bounds().x - bounds_.x,
             left_->bounds().y - bounds_.y,
@@ -187,7 +215,9 @@ void LeftAnchoredSplit::paint(tuinator::PaintContext& ctx) const {
         paint_panel_background(ctx, local, ui_main_panel_style());
     }
 
-    paint_child(left_.get());
+    if (!left_collapsed_) {
+        paint_child(left_.get());
+    }
     paint_child(right_.get());
 }
 
@@ -196,7 +226,7 @@ tuinator::Widget* LeftAnchoredSplit::hit_test(tuinator::Point point) {
         return nullptr;
     }
 
-    if (left_ != nullptr && left_->bounds().contains(point)) {
+    if (!left_collapsed_ && left_ != nullptr && left_->bounds().contains(point)) {
         if (tuinator::Widget* hit = left_->hit_test(point)) {
             return hit;
         }
@@ -213,7 +243,7 @@ tuinator::Widget* LeftAnchoredSplit::hit_test(tuinator::Point point) {
 
 bool LeftAnchoredSplit::route_mouse_to_child(const tuinator::MouseEvent& mouse) {
     const bool is_move = mouse.action == tuinator::MouseAction::Move;
-    const bool in_left = left_ != nullptr && left_->bounds().contains(mouse.position);
+    const bool in_left = !left_collapsed_ && left_ != nullptr && left_->bounds().contains(mouse.position);
     const bool in_right = right_ != nullptr && right_->bounds().contains(mouse.position);
 
     if (is_move) {
@@ -301,7 +331,7 @@ bool LeftAnchoredSplit::has_focused_descendant() const {
 }
 
 void LeftAnchoredSplit::collect_focusable(std::vector<tuinator::Widget*>& out) {
-    if (left_ != nullptr) {
+    if (!left_collapsed_ && left_ != nullptr) {
         left_->collect_focusable(out);
     }
     if (right_ != nullptr) {

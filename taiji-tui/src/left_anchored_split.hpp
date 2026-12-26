@@ -14,6 +14,8 @@ class LeftAnchoredSplit : public tuinator::Widget {
     tuinator::Widget* right() const { return right_.get(); }
     int left_width() const { return left_width_; }
     void set_left_width(int width);
+    bool is_left_collapsed() const { return left_collapsed_; }
+    void set_left_collapsed(bool collapsed);
     void set_on_left_resize(std::function<void(int width)> callback);
     bool pointer_active() const override { return dragging_; }
     bool captures_pointer() const override { return dragging_; }
@@ -56,6 +58,7 @@ class LeftAnchoredSplit : public tuinator::Widget {
     std::unique_ptr<tuinator::Widget> right_;
     int default_left_width_;
     int left_width_;
+    bool left_collapsed_ = false;
     bool dragging_ = false;
     bool left_hovered_ = false;
     bool right_hovered_ = false;

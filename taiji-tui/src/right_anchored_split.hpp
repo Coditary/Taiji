@@ -16,6 +16,8 @@ class RightAnchoredSplit : public tuinator::Widget {
     tuinator::Widget* sidebar() const { return sidebar_.get(); }
     int sidebar_width() const { return sidebar_width_; }
     void set_sidebar_width(int width);
+    bool is_sidebar_collapsed() const { return sidebar_collapsed_; }
+    void set_sidebar_collapsed(bool collapsed);
     void set_on_sidebar_resize(std::function<void(int width)> callback);
     bool pointer_active() const override { return dragging_; }
     bool captures_keyboard() const override;
@@ -59,6 +61,7 @@ class RightAnchoredSplit : public tuinator::Widget {
     std::unique_ptr<tuinator::Widget> sidebar_;
     int default_sidebar_width_;
     int sidebar_width_;
+    bool sidebar_collapsed_ = false;
     bool dragging_ = false;
     bool main_hovered_ = false;
     bool sidebar_hovered_ = false;

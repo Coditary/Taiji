@@ -2919,8 +2919,12 @@ tuinator::Size ActivityLog::preferred_size() const {
     if (total_lines() <= 0) {
         return {0, 0};
     }
+    const int panel_w = ui_chat_stream_panel_width();
     const int width =
-        std::max({wrap_cols(), chat_stream_content_width(bounds_.width), chat_stream_row_preferred_width(bounds_.width)});
+        panel_w > 0
+            ? chat_stream_row_preferred_width(bounds_.width)
+            : std::max({wrap_cols(), chat_stream_content_width(bounds_.width),
+                        chat_stream_row_preferred_width(bounds_.width)});
     int max_line_width = 0;
     if (!pipeline_title_.empty()) {
         max_line_width = std::max(max_line_width, tuinator::text_display_width(pipeline_title_) + kTreeTextCol + 2);

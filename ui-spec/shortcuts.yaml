@@ -105,6 +105,14 @@ global_shortcuts:
     when: "graph.active"
     action: toggle_graph_tree_overlay
 
+  - keys: ["Ctrl+B"]
+    action: toggle_left_sidebar
+    tui_only: true
+
+  - keys: ["Ctrl+E"]
+    action: toggle_right_sidebar
+    tui_only: true
+
   - keys: ["Ctrl+H", "Ctrl+L", "Ctrl+J", "Ctrl+K"]
     action: focus_pane_left_right_down_up
     tui_only: true

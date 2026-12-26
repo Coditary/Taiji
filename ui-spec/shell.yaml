@@ -15,7 +15,7 @@ horizontal_panes:
       test_id: session.sidebar
       tui_width_cols: { default: 26, min: 16 }
       web_width_px: { default: 260 }
-      collapsible_desktop: false
+      collapsible_desktop: true
       mobile_mode: drawer_left
 
     - id: main_pane
@@ -27,7 +27,7 @@ horizontal_panes:
       test_id: context.panel
       tui_width_cols: { default: 28, min: 12 }
       web_width_px: { default: 280 }
-      collapsible_desktop: false
+      collapsible_desktop: true
       mobile_mode: drawer_right
 
 main_pane:
@@ -37,7 +37,8 @@ main_pane:
       test_id: chat.session-header
       height: 1_line
       content:
-        left: [folder_icon, project_name, separator("/"), session_name, optional_persona_chip]
+        left: [sidebar_toggle, folder_icon, project_name, separator("/"), session_name, optional_persona_chip]
+        right_tui: [context_toggle]
         right_web_only: [mobile_scan_button, mobile_context_toggle, provider_model_pill, new_session_button]
       mobile_web:
         height_px: 48

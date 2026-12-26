@@ -1204,6 +1204,8 @@ void ChatApp::set_root() {
 
     auto chat_header = std::make_unique<ChatSessionHeader>(theme_);
     chat_header_ = chat_header.get();
+    chat_header_->set_on_toggle_left_sidebar([this]() { toggle_left_sidebar(); });
+    chat_header_->set_on_toggle_right_sidebar([this]() { toggle_right_sidebar(); });
     main_column->add_child(std::move(chat_header));
 
     auto graph_strip = std::make_unique<GraphPanel>(theme_);
@@ -1448,6 +1450,14 @@ void ChatApp::set_root() {
         }
         if (ui_key_ctrl_char(*key, 's')) {
             toggle_settings_modal();
+            return true;
+        }
+        if (ui_key_ctrl_char(*key, 'b')) {
+            toggle_left_sidebar();
+            return true;
+        }
+        if (ui_key_ctrl_char(*key, 'e')) {
+            toggle_right_sidebar();
             return true;
         }
         if (ui_key_ctrl_char(*key, 'g')) {
@@ -1717,6 +1727,7 @@ void ChatApp::set_root() {
     sync_empty_state();
 
     auto chat_split = std::make_unique<RightAnchoredSplit>(std::move(main_column), std::move(sidebar), kSidebarCols);
+    chat_split_ = chat_split.get();
     chat_split->set_flex(1);
 
     auto session_nav = std::make_unique<SessionSidebar>(
@@ -1798,6 +1809,7 @@ void ChatApp::set_root() {
     session_nav->refresh(taiji_handle_);
 
     auto outer_split = std::make_unique<LeftAnchoredSplit>(std::move(session_nav), std::move(chat_split), kNavSidebarCols);
+    outer_split_ = outer_split.get();
     outer_split->set_flex(1);
     workspace_root->add_child(std::move(outer_split));
 
@@ -1978,14 +1990,19 @@ void ChatApp::sync_workspace_layout() {
         return;
     }
 
+    const int cur_main_w = main_column_ != nullptr ? main_column_->bounds().width : 0;
     const bool size_changed =
-        term.width != last_terminal_width_ || term.height != last_terminal_height_;
+        term.width != last_terminal_width_ || term.height != last_terminal_height_ ||
+        (cur_main_w > 0 && cur_main_w != last_main_width_);
     if (!size_changed) {
         return;
     }
 
     last_terminal_width_ = term.width;
     last_terminal_height_ = term.height;
+    if (cur_main_w > 0) {
+        last_main_width_ = cur_main_w;
+    }
 
     if (session_nav_ != nullptr) {
         session_nav_->set_width_hint(kNavSidebarCols);
@@ -3148,34 +3165,47 @@ void ChatApp::cancel_speech_input() {
     });
 }
 
-void ChatApp::update_chat_wrap_widths() {
+void ChatApp::update_chat_wrap_widths(int panel_width_override) {
     int panel_width = kMainMinCols;
-    int main_width = 0;
-    if (chat_scroll_ != nullptr && chat_scroll_->bounds().width > 0) {
-        // Match the scroll content viewport (scrollbar sits inside the scroll widget).
-        panel_width = std::max(16, chat_scroll_->bounds().width - 1);
-    } else if (main_column_ != nullptr) {
-        main_width = main_column_->bounds().width;
-        if (main_width > 0) {
-            panel_width = main_width;
-        }
+    if (panel_width_override > 0) {
+        panel_width = panel_width_override;
     } else {
-        const tuinator::Size term = app_.terminal_size();
-        if (term.width > 0) {
-            panel_width = std::max(8, term.width - kNavSidebarCols - kSidebarCols - 3);
+        int main_width = 0;
+        if (chat_scroll_ != nullptr && chat_scroll_->bounds().width > 0) {
+            // Match the scroll content viewport (scrollbar sits inside the scroll widget).
+            panel_width = std::max(16, chat_scroll_->bounds().width - 1);
+        } else if (main_column_ != nullptr) {
+            main_width = main_column_->bounds().width;
+            if (main_width > 0) {
+                panel_width = main_width;
+            }
+        } else {
+            panel_width = std::max(8, expected_main_column_width());
         }
-    }
-    if (main_width <= 0 && main_column_ != nullptr) {
-        main_width = main_column_->bounds().width;
-    }
-    if (main_width > 0) {
-        panel_width = std::max(panel_width, main_width);
+        if (main_width <= 0 && main_column_ != nullptr) {
+            main_width = main_column_->bounds().width;
+        }
+        if (main_width > 0) {
+            panel_width = std::max(panel_width, main_width);
+        }
+        const int prev_panel = ui_chat_stream_panel_width();
+        if (panel_width <= kMainMinCols && prev_panel > panel_width + 8) {
+            panel_width = prev_panel;
+        }
     }
     const int prev_panel = ui_chat_stream_panel_width();
-    if (panel_width <= kMainMinCols && prev_panel > panel_width + 8) {
-        panel_width = prev_panel;
-    }
     ui_set_chat_stream_panel_width(panel_width);
+    if (panel_width != prev_panel) {
+        if (chat_log_ != nullptr) {
+            chat_log_->mark_layout_dirty();
+        }
+        if (chat_scroll_ != nullptr) {
+            chat_scroll_->mark_layout_dirty();
+        }
+        if (input_bar_ != nullptr) {
+            input_bar_->mark_layout_dirty();
+        }
+    }
     int wrap_width = chat_stream_content_width(panel_width);
     if (chat_max_width_cols_ > 0) {
         wrap_width = std::min(wrap_width, chat_max_width_cols_);
@@ -4327,12 +4357,18 @@ void ChatApp::focus_pane(UiFocusPane pane) {
         }
         break;
     case UiFocusPane::Projects:
+        if (left_sidebar_collapsed()) {
+            set_left_sidebar_collapsed(false);
+        }
         if (session_nav_ != nullptr) {
             app_.focus_widget(session_nav_);
             session_nav_->mark_dirty();
         }
         break;
     case UiFocusPane::Context:
+        if (right_sidebar_collapsed()) {
+            set_right_sidebar_collapsed(false);
+        }
         if (context_panel_ != nullptr) {
             app_.focus_widget(context_panel_);
             context_panel_->mark_dirty();
@@ -4430,6 +4466,109 @@ bool ChatApp::handle_vim_escape_sequence(const tuinator::KeyPress& key) {
         input_->insert_pasted_text(flush);
     }
     return true;
+}
+
+bool ChatApp::left_sidebar_collapsed() const {
+    return outer_split_ != nullptr && outer_split_->is_left_collapsed();
+}
+
+bool ChatApp::right_sidebar_collapsed() const {
+    return chat_split_ != nullptr && chat_split_->is_sidebar_collapsed();
+}
+
+int ChatApp::expected_main_column_width() const {
+    const tuinator::Size term = app_.terminal_size();
+    if (term.width <= 0) {
+        return main_column_ != nullptr ? main_column_->bounds().width : 0;
+    }
+    constexpr int kLeftRestMinCols = 29;
+    constexpr int kRightMainAbsMin = 16;
+    constexpr int kRightSidebarAbsMin = 12;
+    constexpr int kDividerCols = 1;
+
+    const bool left_collapsed = left_sidebar_collapsed();
+    const bool right_collapsed = right_sidebar_collapsed();
+    const int left_w =
+        left_collapsed ? 0 : std::min(kNavSidebarCols, std::max(16, term.width - kLeftRestMinCols - kDividerCols));
+    const int after_left_w = left_collapsed ? term.width : std::max(0, term.width - left_w - kDividerCols);
+    if (right_collapsed) {
+        return after_left_w;
+    }
+    const int right_hi = std::max(kRightSidebarAbsMin, after_left_w - kRightMainAbsMin - kDividerCols);
+    const int right_w = std::clamp(kSidebarCols, kRightSidebarAbsMin, right_hi);
+    return std::max(0, after_left_w - right_w - kDividerCols);
+}
+
+void ChatApp::set_left_sidebar_collapsed(bool collapsed) {
+    if (outer_split_ == nullptr || outer_split_->is_left_collapsed() == collapsed) {
+        return;
+    }
+    outer_split_->set_left_collapsed(collapsed);
+    if (chat_header_ != nullptr) {
+        chat_header_->set_left_sidebar_collapsed(collapsed);
+    }
+    if (collapsed && focus_pane_ == UiFocusPane::Projects) {
+        focus_input();
+    }
+    const int next_main_w = expected_main_column_width();
+    if (next_main_w > 0) {
+        last_main_width_ = next_main_w;
+        update_chat_wrap_widths(next_main_w);
+    }
+    if (chat_scroll_ != nullptr) {
+        chat_scroll_->refresh_content();
+        chat_scroll_->mark_layout_dirty();
+    }
+    if (chat_log_ != nullptr) {
+        chat_log_->mark_layout_dirty();
+    }
+    if (input_bar_ != nullptr) {
+        input_bar_->mark_layout_dirty();
+    }
+    if (tuinator::Widget* root = app_.root()) {
+        root->mark_layout_dirty();
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::set_right_sidebar_collapsed(bool collapsed) {
+    if (chat_split_ == nullptr || chat_split_->is_sidebar_collapsed() == collapsed) {
+        return;
+    }
+    chat_split_->set_sidebar_collapsed(collapsed);
+    if (chat_header_ != nullptr) {
+        chat_header_->set_right_sidebar_collapsed(collapsed);
+    }
+    if (collapsed && focus_pane_ == UiFocusPane::Context) {
+        focus_input();
+    }
+    const int next_main_w = expected_main_column_width();
+    if (next_main_w > 0) {
+        last_main_width_ = next_main_w;
+        update_chat_wrap_widths(next_main_w);
+    }
+    if (chat_scroll_ != nullptr) {
+        chat_scroll_->refresh_content();
+        chat_scroll_->mark_layout_dirty();
+    }
+    if (chat_log_ != nullptr) {
+        chat_log_->mark_layout_dirty();
+    }
+    if (input_bar_ != nullptr) {
+        input_bar_->mark_layout_dirty();
+    }
+    if (tuinator::Widget* root = app_.root()) {
+        root->mark_layout_dirty();
+    }
+    app_.repaint_all();
+}
+
+void ChatApp::toggle_left_sidebar() {
+    set_left_sidebar_collapsed(!left_sidebar_collapsed());
+}
+
+void ChatApp::toggle_right_sidebar() {
+    set_right_sidebar_collapsed(!right_sidebar_collapsed());
 }
 
 bool ChatApp::handle_global_keypress(const tuinator::KeyPress& key) {

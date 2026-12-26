@@ -57,6 +57,12 @@ class ChatApp {
     explicit ChatApp(tuinator::Application& app);
     ~ChatApp();
 
+    void toggle_left_sidebar();
+    void toggle_right_sidebar();
+    void set_left_sidebar_collapsed(bool collapsed);
+    void set_right_sidebar_collapsed(bool collapsed);
+    bool left_sidebar_collapsed() const;
+    bool right_sidebar_collapsed() const;
     void set_root();
     void poll_updates();
     void apply_agent_event_for_test(const char* event_json);
@@ -210,7 +216,8 @@ class ChatApp {
     void request_chat_layout_refresh();
     void flush_chat_layout(bool scroll_to_bottom = false);
     void sync_prompt_and_chat_layout();
-    void update_chat_wrap_widths();
+    void update_chat_wrap_widths(int panel_width_override = 0);
+    int expected_main_column_width() const;
     void tick_ui_animations();
     void update_turn_action_hovers();
     bool ui_needs_animation_frame() const;
@@ -398,6 +405,8 @@ class ChatApp {
     std::string thinking_choice_model_;
     tuinator::ScrollView* chat_scroll_ = nullptr;
     tuinator::Widget* main_column_ = nullptr;
+    LeftAnchoredSplit* outer_split_ = nullptr;
+    RightAnchoredSplit* chat_split_ = nullptr;
     SessionSidebar* session_nav_ = nullptr;
     SessionContextMenu* session_context_menu_ = nullptr;
     SettingsModal* settings_modal_ = nullptr;
@@ -407,6 +416,7 @@ class ChatApp {
     NewProjectModal* new_project_modal_ = nullptr;
     int last_terminal_width_ = 0;
     int last_terminal_height_ = 0;
+    int last_main_width_ = 0;
     ChatTextInput* input_ = nullptr;
     MessageComposer* message_composer_ = nullptr;
     SpeechMicButton* speech_mic_ = nullptr;
