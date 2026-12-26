@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 SettingsModal::FuzzyOverlayLayout SettingsModal::fuzzy_overlay_layout(const PanelRect& panel) const {
     FuzzyOverlayLayout layout;
@@ -915,21 +916,22 @@ void SettingsModal::cycle_project_skill_policy(const std::string& skill, int dir
     note_dirty();
 }
 
-void SettingsModal::open_project_instructions_editor() {
+bool SettingsModal::open_project_instructions_editor() {
     const std::string path = draft_.project_instructions_path;
     if (path.empty()) {
         inline_error_ = "No instructions path available for this project.";
         mark_dirty();
-        return;
+        return false;
     }
     if (instructions_editor_launcher_) {
-        if (!instructions_editor_launcher_(path)) {
+        const bool ok = instructions_editor_launcher_(path);
+        if (!ok) {
             inline_error_ = "Failed to launch editor for instructions.md.";
         } else {
             inline_error_.clear();
         }
         mark_dirty();
-        return;
+        return ok;
     }
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
@@ -942,14 +944,821 @@ void SettingsModal::open_project_instructions_editor() {
         editor_env = std::getenv("EDITOR");
     }
     const std::string editor = (editor_env != nullptr && *editor_env != '\0') ? std::string(editor_env) : "vi";
-    const std::string cmd = editor + " '" + path + "'";
+    std::string quoted;
+    quoted.reserve(path.size() + 4);
+    for (const char ch : path) {
+        if (ch == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted.push_back(ch);
+        }
+    }
+    const std::string cmd = editor + " '" + quoted + "'";
     const int rc = std::system(cmd.c_str());
     if (rc != 0) {
         inline_error_ = "Editor exited with status " + std::to_string(rc) + ".";
-    } else {
-        inline_error_.clear();
+        mark_dirty();
+        return false;
     }
+    inline_error_.clear();
     mark_dirty();
+    return true;
+}
+
+namespace {
+
+struct InstructionsOverlayBox {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    int editor_x = 0;
+    int editor_y = 0;
+    int gutter_w = 0;
+    int text_x = 0;
+    int text_w = 0;
+    int view_h = 0;
+    int sep_y = 0;
+    int action_y = 0;
+    int hint_y = 0;
+    int btn_editor_x = 0;
+    int btn_editor_w = 0;
+    int btn_save_x = 0;
+    int btn_save_w = 0;
+    int btn_close_x = 0;
+    int btn_close_w = 0;
+};
+
+struct InstructionsWrappedSlice {
+    int line_idx = 0;
+    std::size_t start_byte = 0;
+    std::size_t end_byte = 0;
+};
+
+std::string instr_abbreviate_home(const std::string& path) {
+    const char* home_env = std::getenv("HOME");
+    if (home_env == nullptr || *home_env == '\0') {
+        return path;
+    }
+    const std::string home(home_env);
+    if (path == home) {
+        return "~";
+    }
+    if (path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+        (path[home.size()] == '/' || path[home.size()] == '\\')) {
+        return "~" + path.substr(home.size());
+    }
+    return path;
+}
+
+std::string instr_middle_ellipsize(const std::string& text, int max_cols) {
+    if (max_cols <= 0 || text.empty()) {
+        return {};
+    }
+    if (tuinator::text_display_width(text) <= max_cols) {
+        return text;
+    }
+    if (max_cols <= 3) {
+        return "…";
+    }
+    const int head_cols = std::max(1, (max_cols - 1) / 2);
+    const int tail_cols = std::max(1, max_cols - 1 - head_cols);
+    const std::size_t head_bytes = tuinator::text_byte_length_for_width(text, head_cols);
+    std::size_t start = text.size();
+    int w = 0;
+    while (start > head_bytes && w < tail_cols) {
+        --start;
+        while (start > head_bytes && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) {
+            --start;
+        }
+        ++w;
+    }
+    return text.substr(0, head_bytes) + "…" + text.substr(start);
+}
+
+std::string instr_clip_width(const std::string& text, int max_cols) {
+    if (max_cols <= 0 || text.empty()) {
+        return {};
+    }
+    if (tuinator::text_display_width(text) <= max_cols) {
+        return text;
+    }
+    if (max_cols == 1) {
+        return "…";
+    }
+    const std::size_t bytes = tuinator::text_byte_length_for_width(text, max_cols - 1);
+    return text.substr(0, bytes) + "…";
+}
+
+std::size_t instr_prev_utf8(const std::string& s, std::size_t pos) {
+    if (pos == 0) {
+        return 0;
+    }
+    --pos;
+    while (pos > 0 && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80) {
+        --pos;
+    }
+    return pos;
+}
+
+std::size_t instr_next_utf8(const std::string& s, std::size_t pos) {
+    if (pos >= s.size()) {
+        return s.size();
+    }
+    ++pos;
+    while (pos < s.size() && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80) {
+        ++pos;
+    }
+    return pos;
+}
+
+InstructionsOverlayBox compute_instructions_box(const tuinator::Rect& bounds, std::size_t line_count) {
+    InstructionsOverlayBox box;
+    const int avail_w = std::max(24, bounds.width);
+    const int avail_h = std::max(10, bounds.height);
+    box.w = std::min(avail_w - 2, std::max(72, (avail_w * 86) / 100));
+    box.w = std::max(24, std::min(box.w, avail_w));
+    box.h = std::min(avail_h - 2, std::max(16, (avail_h * 84) / 100));
+    box.h = std::max(10, std::min(box.h, avail_h));
+    box.x = bounds.x + std::max(0, (avail_w - box.w) / 2);
+    box.y = bounds.y + std::max(0, (avail_h - box.h) / 2);
+
+    const int digits = std::max(2, static_cast<int>(std::to_string(std::max<std::size_t>(1, line_count)).size()));
+    box.gutter_w = digits + 3; // " 12 │"
+    box.editor_x = box.x + 1;
+    box.editor_y = box.y + 1;
+    box.text_x = box.editor_x + box.gutter_w + 1;
+    // Reserve 1 col for right scrollbar inside border
+    box.text_w = std::max(8, (box.x + box.w - 2) - box.text_x);
+    box.sep_y = box.y + box.h - 4;
+    box.action_y = box.y + box.h - 3;
+    box.hint_y = box.y + box.h - 2;
+    box.view_h = std::max(1, box.sep_y - box.editor_y);
+
+    box.btn_close_w = settings_ui::pill_width("Close");
+    box.btn_save_w = settings_ui::pill_width("Save");
+    box.btn_editor_w = settings_ui::pill_width("Open in $EDITOR");
+    box.btn_close_x = box.x + box.w - 2 - box.btn_close_w;
+    box.btn_save_x = box.btn_close_x - 1 - box.btn_save_w;
+    box.btn_editor_x = box.btn_save_x - 1 - box.btn_editor_w;
+    return box;
+}
+
+std::vector<InstructionsWrappedSlice> wrap_instructions_lines(const std::vector<std::string>& lines, int text_w) {
+    std::vector<InstructionsWrappedSlice> out;
+    const int width = std::max(1, text_w);
+    for (int li = 0; li < static_cast<int>(lines.size()); ++li) {
+        const std::string& line = lines[static_cast<std::size_t>(li)];
+        if (line.empty()) {
+            out.push_back({li, 0, 0});
+            continue;
+        }
+        std::size_t start = 0;
+        while (start < line.size()) {
+            const std::string rest = line.substr(start);
+            if (tuinator::text_display_width(rest) <= width) {
+                out.push_back({li, start, line.size()});
+                break;
+            }
+            std::size_t chunk = tuinator::text_byte_length_for_width(rest, width);
+            if (chunk == 0) {
+                chunk = instr_next_utf8(rest, 0);
+            }
+            // Prefer breaking on whitespace when possible so words stay intact.
+            std::size_t break_at = std::string::npos;
+            for (std::size_t k = chunk; k > 0; --k) {
+                if (rest[k - 1] == ' ' || rest[k - 1] == '\t') {
+                    break_at = k;
+                    break;
+                }
+            }
+            if (break_at != std::string::npos && break_at > 0) {
+                out.push_back({li, start, start + break_at});
+                start += break_at;
+            } else {
+                out.push_back({li, start, start + chunk});
+                start += chunk;
+            }
+        }
+    }
+    if (out.empty()) {
+        out.push_back({0, 0, 0});
+    }
+    return out;
+}
+
+int instructions_cursor_visual_row(const std::vector<InstructionsWrappedSlice>& wrapped,
+                                   const std::vector<std::string>& lines, int cursor_line, std::size_t cursor_col,
+                                   int& out_visual_col) {
+    out_visual_col = 0;
+    for (int vi = 0; vi < static_cast<int>(wrapped.size()); ++vi) {
+        const auto& sl = wrapped[static_cast<std::size_t>(vi)];
+        if (sl.line_idx != cursor_line) {
+            continue;
+        }
+        const bool is_last_slice_of_line =
+            (vi + 1 >= static_cast<int>(wrapped.size())) ||
+            (wrapped[static_cast<std::size_t>(vi + 1)].line_idx != cursor_line);
+        if (cursor_col < sl.end_byte || is_last_slice_of_line) {
+            const std::size_t clamped = std::clamp(cursor_col, sl.start_byte, sl.end_byte);
+            const std::string& line = lines[static_cast<std::size_t>(cursor_line)];
+            out_visual_col = tuinator::text_display_width(line.substr(sl.start_byte, clamped - sl.start_byte));
+            return vi;
+        }
+    }
+    return 0;
+}
+
+std::string instructions_join_lines(const std::vector<std::string>& lines) {
+    std::string out;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) {
+            out.push_back('\n');
+        }
+        out += lines[i];
+    }
+    return out;
+}
+
+std::vector<std::string> instructions_split_lines(const std::string& raw) {
+    std::vector<std::string> lines;
+    std::string cur;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\r') {
+            if (i + 1 < raw.size() && raw[i + 1] == '\n') {
+                ++i;
+            }
+            lines.push_back(std::move(cur));
+            cur.clear();
+            continue;
+        }
+        if (raw[i] == '\n') {
+            lines.push_back(std::move(cur));
+            cur.clear();
+            continue;
+        }
+        cur.push_back(raw[i]);
+    }
+    lines.push_back(std::move(cur));
+    if (lines.empty()) {
+        lines.push_back("");
+    }
+    return lines;
+}
+
+} // namespace
+
+bool SettingsModal::load_instructions_from_disk() {
+    instructions_lines_ = {""};
+    instructions_file_exists_ = false;
+    instructions_cursor_line_ = 0;
+    instructions_cursor_col_ = 0;
+    instructions_scroll_ = 0;
+    const std::string& path = draft_.project_instructions_path;
+    if (path.empty()) {
+        instructions_status_ = "No instructions path configured for this project.";
+        instructions_status_error_ = true;
+        return false;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        instructions_status_.clear();
+        instructions_status_error_ = false;
+        return true;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        instructions_status_ = "Failed to read instructions.md.";
+        instructions_status_error_ = true;
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    // Strip a single trailing newline so opening/saving doesn't accumulate blank lines.
+    if (!content.empty() && content.back() == '\n') {
+        content.pop_back();
+        if (!content.empty() && content.back() == '\r') {
+            content.pop_back();
+        }
+    }
+    instructions_lines_ = instructions_split_lines(content);
+    instructions_file_exists_ = true;
+    instructions_status_.clear();
+    instructions_status_error_ = false;
+    return true;
+}
+
+bool SettingsModal::save_instructions_to_disk() {
+    const std::string& path = draft_.project_instructions_path;
+    if (path.empty()) {
+        instructions_status_ = "No instructions path configured for this project.";
+        instructions_status_error_ = true;
+        mark_dirty();
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path fs_path(path);
+    if (fs_path.has_parent_path()) {
+        std::filesystem::create_directories(fs_path.parent_path(), ec);
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        instructions_status_ = "Failed to save instructions.md.";
+        instructions_status_error_ = true;
+        mark_dirty();
+        return false;
+    }
+    const std::string content = instructions_join_lines(instructions_lines_);
+    out << content;
+    if (!content.empty()) {
+        out << '\n';
+    }
+    out.flush();
+    if (!out) {
+        instructions_status_ = "Failed to write instructions.md.";
+        instructions_status_error_ = true;
+        mark_dirty();
+        return false;
+    }
+    instructions_file_exists_ = true;
+    instructions_dirty_ = false;
+    instructions_confirm_discard_ = false;
+    instructions_status_ = "Saved";
+    instructions_status_error_ = false;
+    mark_dirty();
+    return true;
+}
+
+void SettingsModal::launch_external_instructions_editor() {
+    if (instructions_dirty_) {
+        if (!save_instructions_to_disk()) {
+            return;
+        }
+    }
+    if (!open_project_instructions_editor()) {
+        instructions_status_ = inline_error_.empty() ? "Failed to open $EDITOR." : inline_error_;
+        instructions_status_error_ = true;
+        mark_dirty();
+        return;
+    }
+    load_instructions_from_disk();
+    instructions_dirty_ = false;
+    instructions_confirm_discard_ = false;
+    instructions_status_ = "Reloaded from $EDITOR";
+    instructions_status_error_ = false;
+    mark_dirty();
+}
+
+void SettingsModal::open_instructions_overlay() {
+    instructions_overlay_open_ = true;
+    instructions_dirty_ = false;
+    instructions_confirm_discard_ = false;
+    load_instructions_from_disk();
+    mark_dirty();
+}
+
+void SettingsModal::close_instructions_overlay(bool force) {
+    if (!force && instructions_dirty_ && !instructions_confirm_discard_) {
+        instructions_confirm_discard_ = true;
+        instructions_status_ = "Unsaved changes — Esc again to discard, Ctrl+S to save";
+        instructions_status_error_ = true;
+        mark_dirty();
+        return;
+    }
+    instructions_overlay_open_ = false;
+    instructions_dirty_ = false;
+    instructions_confirm_discard_ = false;
+    instructions_status_.clear();
+    instructions_status_error_ = false;
+    mark_dirty();
+}
+
+void SettingsModal::paint_instructions_overlay(tuinator::Canvas& canvas) const {
+    if (!instructions_overlay_open_) {
+        return;
+    }
+    const InstructionsOverlayBox box = compute_instructions_box(bounds_, instructions_lines_.size());
+    const settings_ui::Palette pal = settings_ui::palette(false);
+    tuinator::Style bg;
+    bg.background_rgb = pal.bg_panel;
+    bg.foreground_rgb = pal.text_primary;
+    tuinator::Style border;
+    border.foreground_rgb = pal.border_default;
+    border.background_rgb = pal.bg_panel;
+
+    canvas.fill_rect({box.x, box.y, box.w, box.h}, ' ', bg);
+    canvas.draw_box({box.x, box.y, box.w, box.h}, border, ui_app_theme().glyphs);
+
+    // Top border: title + dirty marker on left, abbreviated path on right.
+    const std::string title = instructions_dirty_ ? " Project Instructions * " : " Project Instructions ";
+    tuinator::Style title_style;
+    title_style.foreground_rgb = instructions_dirty_ ? pal.accent_primary : pal.text_primary;
+    title_style.background_rgb = pal.bg_panel;
+    title_style.bold = true;
+    canvas.draw_text({box.x + 2, box.y}, title, title_style);
+
+    if (!draft_.project_instructions_path.empty()) {
+        const int max_path_w = std::max(8, box.w - tuinator::text_display_width(title) - 8);
+        const std::string path_label =
+            " " + instr_middle_ellipsize(instr_abbreviate_home(draft_.project_instructions_path), max_path_w) + " ";
+        const int path_w = tuinator::text_display_width(path_label);
+        tuinator::Style path_style;
+        path_style.foreground_rgb = pal.text_muted;
+        path_style.background_rgb = pal.bg_panel;
+        canvas.draw_text({box.x + box.w - 2 - path_w, box.y}, path_label, path_style);
+    }
+
+    // Editor well background
+    tuinator::Style well;
+    well.background_rgb = pal.bg_well;
+    well.foreground_rgb = pal.text_primary;
+    canvas.fill_rect({box.editor_x, box.editor_y, box.w - 2, box.view_h}, ' ', well);
+
+    const std::vector<InstructionsWrappedSlice> wrapped = wrap_instructions_lines(instructions_lines_, box.text_w);
+    int cur_vcol = 0;
+    const int cur_vrow = instructions_cursor_visual_row(wrapped, instructions_lines_, instructions_cursor_line_,
+                                                        instructions_cursor_col_, cur_vcol);
+    const int max_scroll = std::max(0, static_cast<int>(wrapped.size()) - box.view_h);
+    const int scroll = std::clamp(instructions_scroll_, 0, max_scroll);
+
+    const bool buffer_empty = (instructions_lines_.size() == 1 && instructions_lines_[0].empty());
+
+    tuinator::Style gutter_style;
+    gutter_style.foreground_rgb = pal.text_muted;
+    gutter_style.background_rgb = pal.bg_well;
+    tuinator::Style gutter_cur_style = gutter_style;
+    gutter_cur_style.foreground_rgb = pal.accent_primary;
+
+    tuinator::Style cursor_style;
+    cursor_style.background_rgb = pal.accent_primary;
+    cursor_style.foreground_rgb = pal.accent_on_fill;
+    cursor_style.bold = true;
+
+    const int digits = box.gutter_w - 3;
+    for (int row = 0; row < box.view_h; ++row) {
+        const int vidx = scroll + row;
+        const int sy = box.editor_y + row;
+        if (vidx >= static_cast<int>(wrapped.size())) {
+            break;
+        }
+        const auto& sl = wrapped[static_cast<std::size_t>(vidx)];
+        const bool is_first_slice =
+            (vidx == 0) || (wrapped[static_cast<std::size_t>(vidx - 1)].line_idx != sl.line_idx);
+        const bool is_cur_line = (sl.line_idx == instructions_cursor_line_);
+
+        if (is_first_slice) {
+            std::string num = std::to_string(sl.line_idx + 1);
+            if (static_cast<int>(num.size()) < digits) {
+                num.insert(0, static_cast<std::size_t>(digits - static_cast<int>(num.size())), ' ');
+            }
+            canvas.draw_text({box.editor_x + 1, sy}, num, is_cur_line ? gutter_cur_style : gutter_style);
+        }
+        canvas.draw_text({box.editor_x + box.gutter_w - 1, sy}, "│", gutter_style);
+
+        const std::string& line = instructions_lines_[static_cast<std::size_t>(sl.line_idx)];
+        const std::string slice_text = line.substr(sl.start_byte, sl.end_byte - sl.start_byte);
+
+        if (buffer_empty && row == 0) {
+            tuinator::Style ph;
+            ph.foreground_rgb = pal.text_muted;
+            ph.background_rgb = pal.bg_well;
+            canvas.draw_text({box.text_x, sy},
+                             instr_clip_width("Write project instructions here (Markdown)...", box.text_w), ph);
+            canvas.draw_text({box.text_x, sy}, "W", cursor_style);
+            continue;
+        }
+
+        tuinator::Style line_style = well;
+        if (!slice_text.empty() && slice_text[0] == '#' && is_first_slice) {
+            line_style.foreground_rgb = pal.accent_primary_tint;
+            line_style.bold = true;
+        }
+        canvas.draw_text({box.text_x, sy}, slice_text, line_style);
+
+        if (vidx == cur_vrow) {
+            const int cx = box.text_x + std::min(cur_vcol, std::max(0, box.text_w - 1));
+            std::string glyph = " ";
+            if (instructions_cursor_col_ < sl.end_byte) {
+                const std::size_t next = instr_next_utf8(line, instructions_cursor_col_);
+                glyph = line.substr(instructions_cursor_col_, next - instructions_cursor_col_);
+                if (glyph.empty()) {
+                    glyph = " ";
+                }
+            }
+            canvas.draw_text({cx, sy}, glyph, cursor_style);
+        }
+    }
+
+    // Subtle right scrollbar when content exceeds viewport height.
+    if (static_cast<int>(wrapped.size()) > box.view_h) {
+        const int sb_x = box.x + box.w - 2;
+        const int total = static_cast<int>(wrapped.size());
+        const int thumb_h = std::max(1, (box.view_h * box.view_h) / total);
+        const int thumb_y = box.editor_y + ((scroll * std::max(1, box.view_h - thumb_h)) / std::max(1, max_scroll));
+        tuinator::Style track;
+        track.foreground_rgb = pal.border_dim;
+        track.background_rgb = pal.bg_well;
+        tuinator::Style thumb;
+        thumb.foreground_rgb = pal.text_muted;
+        thumb.background_rgb = pal.bg_well;
+        for (int row = 0; row < box.view_h; ++row) {
+            const int sy = box.editor_y + row;
+            const bool in_thumb = (sy >= thumb_y && sy < thumb_y + thumb_h);
+            canvas.draw_text({sb_x, sy}, in_thumb ? "█" : "│", in_thumb ? thumb : track);
+        }
+    }
+
+    // Divider
+    for (int cx = box.x + 1; cx < box.x + box.w - 1; ++cx) {
+        canvas.draw_text({cx, box.sep_y}, "─", border);
+    }
+    canvas.draw_text({box.x, box.sep_y}, "├", border);
+    canvas.draw_text({box.x + box.w - 1, box.sep_y}, "┤", border);
+
+    // Status (left) + pill buttons (right)
+    std::string status = instructions_status_;
+    if (status.empty()) {
+        std::size_t chars = 0;
+        for (const auto& l : instructions_lines_) {
+            chars += l.size();
+        }
+        const std::string& cur_line = instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)];
+        const int col_num =
+            tuinator::text_display_width(cur_line.substr(0, std::min(instructions_cursor_col_, cur_line.size()))) + 1;
+        status = "Ln " + std::to_string(instructions_cursor_line_ + 1) + ", Col " + std::to_string(col_num) + " · " +
+                 std::to_string(instructions_lines_.size()) +
+                 (instructions_lines_.size() == 1 ? " line" : " lines") + " · " + std::to_string(chars) + " chars";
+    }
+    const int status_budget = std::max(0, box.btn_editor_x - (box.x + 3));
+    tuinator::Style status_style;
+    status_style.foreground_rgb = instructions_status_error_ ? pal.semantic_danger_idle
+                                  : (instructions_status_ == "Saved" || instructions_status_ == "Reloaded from $EDITOR")
+                                      ? pal.semantic_on
+                                      : pal.text_muted;
+    status_style.background_rgb = pal.bg_panel;
+    canvas.draw_text({box.x + 2, box.action_y}, instr_clip_width(status, status_budget), status_style);
+
+    settings_ui::draw_pill(canvas, box.btn_editor_x, box.action_y, "Open in $EDITOR", pal.bg_chip,
+                           pal.accent_primary_tint, pal.bg_panel, false);
+    settings_ui::draw_pill(canvas, box.btn_save_x, box.action_y, "Save",
+                           instructions_dirty_ ? pal.accent_primary : pal.bg_chip,
+                           instructions_dirty_ ? pal.accent_on_fill : pal.text_label, pal.bg_panel,
+                           instructions_dirty_);
+    settings_ui::draw_pill(canvas, box.btn_close_x, box.action_y, "Close", pal.bg_chip, pal.text_label, pal.bg_panel,
+                           false);
+
+    // Hints row
+    tuinator::Style hint_style;
+    hint_style.foreground_rgb = pal.text_muted;
+    hint_style.background_rgb = pal.bg_panel;
+    canvas.draw_text({box.x + 2, box.hint_y},
+                     instr_clip_width("Ctrl+S: save · Ctrl+E: open in $EDITOR · ↑↓←→: move · PgUp/PgDn: scroll · Esc: close",
+                                      box.w - 4),
+                     hint_style);
+}
+
+bool SettingsModal::handle_instructions_overlay_event(const tuinator::Event& event) {
+    if (!instructions_overlay_open_) {
+        return false;
+    }
+    if (instructions_lines_.empty()) {
+        instructions_lines_.push_back("");
+    }
+    instructions_cursor_line_ =
+        std::clamp(instructions_cursor_line_, 0, static_cast<int>(instructions_lines_.size()) - 1);
+    instructions_cursor_col_ =
+        std::min(instructions_cursor_col_, instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)].size());
+
+    const InstructionsOverlayBox box = compute_instructions_box(bounds_, instructions_lines_.size());
+    const auto ensure_cursor_visible = [&]() {
+        const auto wrapped = wrap_instructions_lines(instructions_lines_, box.text_w);
+        int vcol = 0;
+        const int vrow = instructions_cursor_visual_row(wrapped, instructions_lines_, instructions_cursor_line_,
+                                                        instructions_cursor_col_, vcol);
+        const int max_scroll = std::max(0, static_cast<int>(wrapped.size()) - box.view_h);
+        if (vrow < instructions_scroll_) {
+            instructions_scroll_ = vrow;
+        } else if (vrow >= instructions_scroll_ + box.view_h) {
+            instructions_scroll_ = vrow - box.view_h + 1;
+        }
+        instructions_scroll_ = std::clamp(instructions_scroll_, 0, max_scroll);
+    };
+    const auto mark_modified = [&]() {
+        instructions_dirty_ = true;
+        instructions_confirm_discard_ = false;
+        instructions_status_.clear();
+        instructions_status_error_ = false;
+        ensure_cursor_visible();
+        mark_dirty();
+    };
+    const auto insert_text = [&](const std::string& raw) {
+        if (raw.empty()) {
+            return;
+        }
+        const auto parts = instructions_split_lines(raw);
+        std::string& line = instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)];
+        const std::string tail = line.substr(instructions_cursor_col_);
+        line.erase(instructions_cursor_col_);
+        if (parts.size() == 1) {
+            line += parts[0];
+            instructions_cursor_col_ = line.size();
+            line += tail;
+        } else {
+            line += parts[0];
+            for (std::size_t i = 1; i + 1 < parts.size(); ++i) {
+                instructions_lines_.insert(instructions_lines_.begin() + instructions_cursor_line_ +
+                                               static_cast<std::ptrdiff_t>(i),
+                                           parts[i]);
+            }
+            const std::string last = parts.back() + tail;
+            instructions_cursor_line_ += static_cast<int>(parts.size()) - 1;
+            instructions_cursor_col_ = parts.back().size();
+            instructions_lines_.insert(instructions_lines_.begin() + instructions_cursor_line_, last);
+        }
+        mark_modified();
+    };
+
+    if (const auto* paste = std::get_if<tuinator::ClipboardPaste>(&event)) {
+        insert_text(paste->text);
+        return true;
+    }
+
+    if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+        if (key->key == tuinator::Key::Escape) {
+            close_instructions_overlay(false);
+            return true;
+        }
+        if (key->ctrl && (key->character == 's' || key->character == 'S')) {
+            save_instructions_to_disk();
+            return true;
+        }
+        if (key->ctrl && (key->character == 'e' || key->character == 'E')) {
+            launch_external_instructions_editor();
+            return true;
+        }
+
+        // Clear discard confirmation on any non-Esc edit/navigation action.
+        instructions_confirm_discard_ = false;
+        std::string& cur = instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)];
+
+        if (key->key == tuinator::Key::Left) {
+            if (instructions_cursor_col_ > 0) {
+                instructions_cursor_col_ = instr_prev_utf8(cur, instructions_cursor_col_);
+            } else if (instructions_cursor_line_ > 0) {
+                --instructions_cursor_line_;
+                instructions_cursor_col_ = instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)].size();
+            }
+            ensure_cursor_visible();
+            mark_dirty();
+            return true;
+        }
+        if (key->key == tuinator::Key::Right) {
+            if (instructions_cursor_col_ < cur.size()) {
+                instructions_cursor_col_ = instr_next_utf8(cur, instructions_cursor_col_);
+            } else if (instructions_cursor_line_ + 1 < static_cast<int>(instructions_lines_.size())) {
+                ++instructions_cursor_line_;
+                instructions_cursor_col_ = 0;
+            }
+            ensure_cursor_visible();
+            mark_dirty();
+            return true;
+        }
+        if (key->key == tuinator::Key::Home) {
+            instructions_cursor_col_ = 0;
+            ensure_cursor_visible();
+            mark_dirty();
+            return true;
+        }
+        if (key->key == tuinator::Key::End) {
+            instructions_cursor_col_ = cur.size();
+            ensure_cursor_visible();
+            mark_dirty();
+            return true;
+        }
+        if (key->key == tuinator::Key::Up || key->key == tuinator::Key::Down ||
+            key->key == tuinator::Key::PageUp || key->key == tuinator::Key::PageDown) {
+            const auto wrapped = wrap_instructions_lines(instructions_lines_, box.text_w);
+            int vcol = 0;
+            const int vrow = instructions_cursor_visual_row(wrapped, instructions_lines_, instructions_cursor_line_,
+                                                            instructions_cursor_col_, vcol);
+            const int delta = (key->key == tuinator::Key::Up)     ? -1
+                              : (key->key == tuinator::Key::Down) ? 1
+                              : (key->key == tuinator::Key::PageUp) ? -std::max(1, box.view_h - 1)
+                                                                    : std::max(1, box.view_h - 1);
+            const int next_vrow = std::clamp(vrow + delta, 0, static_cast<int>(wrapped.size()) - 1);
+            const auto& target = wrapped[static_cast<std::size_t>(next_vrow)];
+            const std::string& tline = instructions_lines_[static_cast<std::size_t>(target.line_idx)];
+            const std::string tslice = tline.substr(target.start_byte, target.end_byte - target.start_byte);
+            instructions_cursor_line_ = target.line_idx;
+            instructions_cursor_col_ = target.start_byte + tuinator::text_byte_length_for_width(tslice, vcol);
+            ensure_cursor_visible();
+            mark_dirty();
+            return true;
+        }
+        if (key->key == tuinator::Key::Enter) {
+            const std::string tail = cur.substr(instructions_cursor_col_);
+            cur.erase(instructions_cursor_col_);
+            instructions_lines_.insert(instructions_lines_.begin() + instructions_cursor_line_ + 1, tail);
+            ++instructions_cursor_line_;
+            instructions_cursor_col_ = 0;
+            mark_modified();
+            return true;
+        }
+        if (key->key == tuinator::Key::Tab) {
+            insert_text("  ");
+            return true;
+        }
+        if (key->key == tuinator::Key::Backspace) {
+            if (instructions_cursor_col_ > 0) {
+                const std::size_t prev = instr_prev_utf8(cur, instructions_cursor_col_);
+                cur.erase(prev, instructions_cursor_col_ - prev);
+                instructions_cursor_col_ = prev;
+                mark_modified();
+            } else if (instructions_cursor_line_ > 0) {
+                const std::string moving = cur;
+                instructions_lines_.erase(instructions_lines_.begin() + instructions_cursor_line_);
+                --instructions_cursor_line_;
+                instructions_cursor_col_ = instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)].size();
+                instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_)] += moving;
+                mark_modified();
+            }
+            return true;
+        }
+        if (key->key == tuinator::Key::Delete) {
+            if (instructions_cursor_col_ < cur.size()) {
+                const std::size_t next = instr_next_utf8(cur, instructions_cursor_col_);
+                cur.erase(instructions_cursor_col_, next - instructions_cursor_col_);
+                mark_modified();
+            } else if (instructions_cursor_line_ + 1 < static_cast<int>(instructions_lines_.size())) {
+                cur += instructions_lines_[static_cast<std::size_t>(instructions_cursor_line_ + 1)];
+                instructions_lines_.erase(instructions_lines_.begin() + instructions_cursor_line_ + 1);
+                mark_modified();
+            }
+            return true;
+        }
+        if (tuinator::allows_text_insert_modifiers(*key)) {
+            std::string insert;
+            if (!key->text.empty() && tuinator::keypress_text_is_printable(key->text)) {
+                insert = key->text;
+            } else if (key->character >= 32 && key->character < 127) {
+                insert.push_back(key->character);
+            }
+            if (!insert.empty()) {
+                insert_text(insert);
+            }
+        }
+        return true;
+    }
+
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        const auto wrapped = wrap_instructions_lines(instructions_lines_, box.text_w);
+        const int max_scroll = std::max(0, static_cast<int>(wrapped.size()) - box.view_h);
+        if (mouse->action == tuinator::MouseAction::WheelUp || mouse->action == tuinator::MouseAction::WheelDown) {
+            const int delta = (mouse->action == tuinator::MouseAction::WheelUp) ? -3 : 3;
+            instructions_scroll_ = std::clamp(instructions_scroll_ + delta, 0, max_scroll);
+            mark_dirty();
+            return true;
+        }
+        if (mouse->action != tuinator::MouseAction::Release || mouse->button != tuinator::MouseButton::Left) {
+            return true;
+        }
+        const int mx = mouse->position.x;
+        const int my = mouse->position.y;
+        const bool inside = mx >= box.x && mx < box.x + box.w && my >= box.y && my < box.y + box.h;
+        if (!inside) {
+            close_instructions_overlay(false);
+            return true;
+        }
+        if (my == box.action_y) {
+            if (mx >= box.btn_editor_x && mx < box.btn_editor_x + box.btn_editor_w) {
+                launch_external_instructions_editor();
+                return true;
+            }
+            if (mx >= box.btn_save_x && mx < box.btn_save_x + box.btn_save_w) {
+                save_instructions_to_disk();
+                return true;
+            }
+            if (mx >= box.btn_close_x && mx < box.btn_close_x + box.btn_close_w) {
+                close_instructions_overlay(false);
+                return true;
+            }
+        }
+        if (my >= box.editor_y && my < box.editor_y + box.view_h && mx >= box.editor_x && mx < box.x + box.w - 1) {
+            const int vidx = std::clamp(instructions_scroll_ + (my - box.editor_y), 0,
+                                        static_cast<int>(wrapped.size()) - 1);
+            const auto& sl = wrapped[static_cast<std::size_t>(vidx)];
+            const std::string& line = instructions_lines_[static_cast<std::size_t>(sl.line_idx)];
+            const std::string slice_text = line.substr(sl.start_byte, sl.end_byte - sl.start_byte);
+            const int click_col = std::max(0, mx - box.text_x);
+            instructions_cursor_line_ = sl.line_idx;
+            instructions_cursor_col_ = sl.start_byte + tuinator::text_byte_length_for_width(slice_text, click_col);
+            instructions_confirm_discard_ = false;
+            mark_dirty();
+        }
+        return true;
+    }
+    return true;
 }
 
 void SettingsModal::open_provider_fuzzy(bool project_scope) {

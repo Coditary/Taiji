@@ -268,6 +268,8 @@ class SettingsModal : public tuinator::Widget {
     bool qr_overlay_open() const { return qr_overlay_open_; }
     bool create_user_overlay_open() const { return create_user_open_; }
     bool manage_user_overlay_open() const { return manage_user_open_; }
+    bool instructions_overlay_open() const { return instructions_overlay_open_; }
+    bool instructions_overlay_dirty() const { return instructions_dirty_; }
     const WebAdminState& web_admin_state() const { return web_admin_; }
     const std::string& last_web_admin_action_for_test() const { return last_web_admin_action_; }
     bool look_preview_focused_for_test() const { return focus_preview_; }
@@ -400,7 +402,8 @@ class SettingsModal : public tuinator::Widget {
     int footer_y(const PanelRect& panel) const { return panel.h - 2; }
     int content_row_start_y() const;
     bool any_child_overlay_open() const {
-        return fuzzy_open_ || model_detail_open_ || qr_overlay_open_ || create_user_open_ || manage_user_open_;
+        return fuzzy_open_ || model_detail_open_ || qr_overlay_open_ || create_user_open_ || manage_user_open_ ||
+               instructions_overlay_open_;
     }
 
     struct NavItem {
@@ -451,7 +454,14 @@ class SettingsModal : public tuinator::Widget {
     std::string project_effective_provider() const;
     bool row_is_project_overridden(const Row& row) const;
     void reset_project_row_override(int row);
-    void open_project_instructions_editor();
+    bool open_project_instructions_editor();
+    void open_instructions_overlay();
+    void close_instructions_overlay(bool force);
+    bool load_instructions_from_disk();
+    bool save_instructions_to_disk();
+    void launch_external_instructions_editor();
+    void paint_instructions_overlay(tuinator::Canvas& canvas) const;
+    bool handle_instructions_overlay_event(const tuinator::Event& event);
     std::string project_builtin_tool_effect(const std::string& tool) const;
     void cycle_project_builtin_tool_effect(const std::string& tool, int direction);
     void cycle_project_mcp_policy(const std::string& server, int direction);
@@ -607,6 +617,17 @@ class SettingsModal : public tuinator::Widget {
     std::string create_user_error_;
     bool manage_user_open_ = false;
     bool manage_user_confirm_delete_ = false;
+    bool instructions_overlay_open_ = false;
+    bool instructions_dirty_ = false;
+    bool instructions_confirm_discard_ = false;
+    bool instructions_file_exists_ = false;
+    std::vector<std::string> instructions_lines_{""};
+    int instructions_cursor_line_ = 0;
+    std::size_t instructions_cursor_col_ = 0;
+    int instructions_scroll_ = 0;
+    int project_instructions_action_ = 0; // 0: View/Edit, 1: Open in Editor
+    std::string instructions_status_;
+    bool instructions_status_error_ = false;
     int manage_user_field_ = 0; // 0: username, 1: password (opt), 2: confirm, 3: role, 4: Delete, 5: Cancel, 6: Save
     std::string manage_user_id_;
     std::string manage_user_orig_username_;

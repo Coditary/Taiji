@@ -72,6 +72,15 @@ project_override_rules:
     tools: [project_mcp_servers, project_skills, project_builtin_tools]
     repositories: [repo_entry, repo_add]
   instructions_path: "~/.config/taiji/notebooks/<project>/instructions.md"
+  instructions_row_actions: ["View/Edit", "Open in Editor"]
+  instructions_overlay:
+    test_id: settings.project.instructions
+    presentation: modal_overlay
+    actions: ["save", "open_in_editor", "close"]
+    shortcuts:
+      save: "Ctrl+S"
+      open_in_editor: "Ctrl+E"
+      close: "Esc"
   tools_vs_repos: "Most restrictive wins: Tools deny overrides Repos RW; all-RO Repos prune edit/delete/shell tool schemas from the LLM."
 
 # Access tier classification (single source of truth for backend enforcement and UI filtering):

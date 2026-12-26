@@ -3051,7 +3051,7 @@ std::string SettingsModal::row_value_text(const Row& row) const {
                 return "+ Add";
             }
             if (row.enum_key == "project_instructions_edit") {
-                return "Edit in $EDITOR";
+                return "View/Edit";
             }
             if (row.enum_key == "web_create_user") {
                 return "+ Add";
@@ -3293,9 +3293,10 @@ std::string SettingsModal::row_hint_text(const Row& row) const {
     }
     if (row.enum_key == "project_instructions_edit") {
         if (!draft_.project_instructions_path.empty()) {
-            return "Opens " + abbreviate_home_path(draft_.project_instructions_path) + " in $EDITOR.";
+            return "Left/Right picks View/Edit or Open in Editor (" +
+                   abbreviate_home_path(draft_.project_instructions_path) + ").";
         }
-        return "Opens project instructions.md in $EDITOR.";
+        return "Left/Right picks View/Edit or Open in Editor.";
     }
     if (row.enum_key.rfind("project_", 0) == 0) {
         if (row.enum_key == "project_builtin_tool") {
@@ -4523,7 +4524,11 @@ void SettingsModal::activate_row(int row, int direction) {
                 return;
             }
             if (r.enum_key == "project_instructions_edit") {
-                open_project_instructions_editor();
+                if (project_instructions_action_ == 1) {
+                    open_project_instructions_editor();
+                } else {
+                    open_instructions_overlay();
+                }
                 return;
             }
             if (r.enum_key == "web_show_qr") {
@@ -5123,9 +5128,25 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
     }
 
     // 3.3 Inline Action Buttons (Iconless Powerline Pills)
+    if (row.kind == Row::Kind::Action && row.enum_key == "project_instructions_edit") {
+        const bool view_focus = selected && pane_focused && project_instructions_action_ == 0;
+        const bool editor_focus = selected && pane_focused && project_instructions_action_ == 1;
+        const int vw = settings_ui::draw_pill(
+            clipped, value_x, y, "View/Edit",
+            view_focus ? pal.accent_primary : pal.bg_chip,
+            view_focus ? pal.accent_on_fill : pal.accent_primary_tint, row_bg, view_focus);
+        const int editor_x = value_x + vw + 2;
+        if (editor_x < value_x + value_w) {
+            settings_ui::draw_pill(
+                clipped, editor_x, y, "Open in Editor",
+                editor_focus ? pal.accent_primary : pal.bg_chip,
+                editor_focus ? pal.accent_on_fill : pal.text_label, row_bg, editor_focus);
+        }
+        return;
+    }
     if (row.kind == Row::Kind::Action &&
         (row.enum_key == "web_show_qr" || row.enum_key == "web_revoke_paired" || row.enum_key == "web_create_user" ||
-         row.enum_key == "repo_add" || row.enum_key == "repo_remove" || row.enum_key == "project_instructions_edit")) {
+         row.enum_key == "repo_add" || row.enum_key == "repo_remove")) {
         const bool is_danger = (row.enum_key == "web_revoke_paired" || row.enum_key == "repo_remove");
         const bool is_disabled = (row.enum_key == "web_revoke_paired" && web_admin_.paired_devices_count <= 0);
         const bool active_fill = selected && pane_focused && !is_disabled;
@@ -5139,8 +5160,7 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
             pill_fg = pal.accent_on_fill;
         } else if (is_danger) {
             pill_fg = pal.semantic_danger_idle;
-        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add" ||
-                   row.enum_key == "project_instructions_edit") {
+        } else if (row.enum_key == "web_create_user" || row.enum_key == "repo_add") {
             pill_fg = pal.accent_primary_tint;
         }
         settings_ui::draw_pill(clipped, value_x, y, value, pill_bg, pill_fg, row_bg, active_fill);
@@ -5692,6 +5712,7 @@ void SettingsModal::paint(tuinator::PaintContext& ctx) const {
     paint_qr_overlay(canvas);
     paint_create_user_overlay(canvas);
     paint_manage_user_overlay(canvas);
+    paint_instructions_overlay(canvas);
 }
 
 bool SettingsModal::hit_nav(tuinator::Point local, Category& cat) const {
@@ -5786,6 +5807,9 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
     }
     if (manage_user_open_) {
         return handle_manage_user_overlay_event(event);
+    }
+    if (instructions_overlay_open_) {
+        return handle_instructions_overlay_event(event);
     }
     if (model_detail_open_) {
         return handle_model_detail_event(event);
@@ -6051,6 +6075,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         cycle_web_user_action(selected_row_, -1);
                         return true;
                     }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
+                        project_instructions_action_ = (project_instructions_action_ == 0) ? 1 : 0;
+                        mark_dirty();
+                        return true;
+                    }
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_tree") {
                         web_pending_expanded_ = false;
                         rebuild_rows();
@@ -6084,6 +6113,11 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     const Row& r = rows_[selected_row_];
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
                         cycle_web_user_action(selected_row_, 1);
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
+                        project_instructions_action_ = (project_instructions_action_ == 0) ? 1 : 0;
+                        mark_dirty();
                         return true;
                     }
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_tree") {
@@ -6373,6 +6407,19 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         } else if (r.kind == Row::Kind::PercentBar) {
                             update_percent_bar_from_local(local, row);
                             percent_bar_drag_row_ = -1;
+                        } else if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
+                            const PanelRect panel = panel_rect();
+                            const int value_x = panel.x + nav_width() + 2 + key_col_width();
+                            const int view_w = settings_ui::pill_width("View/Edit");
+                            const int editor_x = value_x + view_w + 2;
+                            const int editor_w = settings_ui::pill_width("Open in Editor");
+                            if (local.x >= value_x && local.x < value_x + view_w) {
+                                project_instructions_action_ = 0;
+                                open_instructions_overlay();
+                            } else if (local.x >= editor_x && local.x < editor_x + editor_w) {
+                                project_instructions_action_ = 1;
+                                open_project_instructions_editor();
+                            }
                         } else if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user" &&
                                    r.web_user_index >= 0 &&
                                    r.web_user_index < static_cast<int>(web_admin_.users.size())) {
@@ -6400,6 +6447,19 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                                 draft_.mcp_available[static_cast<std::size_t>(r.mcp_index)]);
                             rebuild_rows();
                             note_dirty();
+                        } else if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
+                            const PanelRect panel = panel_rect();
+                            const int value_x = panel.x + nav_width() + 2 + key_col_width();
+                            const int view_w = settings_ui::pill_width("View/Edit");
+                            const int editor_x = value_x + view_w + 2;
+                            const int editor_w = settings_ui::pill_width("Open in Editor");
+                            if (local.x >= editor_x && local.x < editor_x + editor_w) {
+                                project_instructions_action_ = 1;
+                                open_project_instructions_editor();
+                            } else {
+                                project_instructions_action_ = 0;
+                                open_instructions_overlay();
+                            }
                         } else if (r.kind == Row::Kind::Action &&
                                    (r.enum_key == "web_pending_tree" || r.enum_key == "web_accounts_tree" ||
                                     r.enum_key == "web_create_user" || r.enum_key == "web_account_user" ||

@@ -57,6 +57,7 @@ inline constexpr const char* kChatEmptyState = "chat.empty-state";
 inline constexpr const char* kActivityLog = "activity.log";
 inline constexpr const char* kGraphPanel = "graph.panel";
 inline constexpr const char* kSettingsModal = "settings.modal";
+inline constexpr const char* kSettingsProjectInstructions = "settings.project.instructions";
 inline constexpr const char* kSettingsGear = "settings.gear";
 inline constexpr const char* kSettingsUsersPanel = "settings.users.panel";
 inline constexpr const char* kSettingsUsersQr = "settings.users.qr";

@@ -7,6 +7,8 @@
 #include <tuinator/render/paint_context.hpp>
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <unistd.h>
 
 namespace {
@@ -568,17 +570,38 @@ TAIJI_TUI_TEST(project_settings_model_agent_tools_show_inherit_and_override_casc
     TAIJI_TUI_CHECK(agent_snap.find("Council") != std::string::npos);
     TAIJI_TUI_CHECK(agent_snap.find("Chain of Thought") != std::string::npos ||
                     agent_snap.find("Chain of thought") != std::string::npos);
-    TAIJI_TUI_CHECK(agent_snap.find("Edit in $EDITOR") != std::string::npos);
-    // Navigate down to Project instructions and press Enter -> invokes editor launcher.
+    TAIJI_TUI_CHECK(agent_snap.find("View/Edit") != std::string::npos);
+    TAIJI_TUI_CHECK(agent_snap.find("Open in Editor") != std::string::npos);
+    // Navigate down to Project instructions:
+    // Right + Enter activates "Open in Editor" directly; Left + Enter opens the in-app overlay.
     tuinator::KeyPress down;
     down.key = tuinator::Key::Down;
     for (int i = 0; i < 6; ++i) {
         TAIJI_TUI_CHECK(modal.handle_event(down));
     }
+    tuinator::KeyPress left;
+    left.key = tuinator::Key::Left;
     tuinator::KeyPress enter;
     enter.key = tuinator::Key::Enter;
+    TAIJI_TUI_CHECK(modal.handle_event(right));
     TAIJI_TUI_CHECK(modal.handle_event(enter));
     TAIJI_TUI_CHECK(opened_instructions_path == "/home/demo/.config/taiji/notebooks/alpha/instructions.md");
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_open());
+
+    opened_instructions_path.clear();
+    TAIJI_TUI_CHECK(modal.handle_event(left));
+    TAIJI_TUI_CHECK(modal.handle_event(enter));
+    TAIJI_TUI_CHECK(modal.instructions_overlay_open());
+    tuinator::KeyPress ctrl_e;
+    ctrl_e.character = 'e';
+    ctrl_e.ctrl = true;
+    TAIJI_TUI_CHECK(modal.handle_event(ctrl_e));
+    TAIJI_TUI_CHECK(opened_instructions_path == "/home/demo/.config/taiji/notebooks/alpha/instructions.md");
+    tuinator::KeyPress esc;
+    esc.key = tuinator::Key::Escape;
+    TAIJI_TUI_CHECK(modal.handle_event(esc));
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_open());
+    TAIJI_TUI_CHECK(modal.is_open());
 
     // 3. Tools tab shows MCP Servers, Skills, Built-in tools with 4-state cycle & provenance (no stray Default provider).
     modal.select_category_for_test(SettingsModal::Category::ToolsSkills);
@@ -607,4 +630,134 @@ TAIJI_TUI_TEST(project_settings_model_agent_tools_show_inherit_and_override_casc
     bs.key = tuinator::Key::Backspace;
     TAIJI_TUI_CHECK(modal.handle_event(bs));
     TAIJI_TUI_CHECK(modal.draft_for_test().project_builtin_tool_policy.count("edit_file") == 0);
+}
+
+TAIJI_TUI_TEST(project_instructions_overlay_reads_edits_saves_and_launches_editor) {
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / ("taiji_instr_test_" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp_dir);
+    std::filesystem::create_directories(tmp_dir);
+    const std::filesystem::path instr_path = tmp_dir / "instructions.md";
+    {
+        std::ofstream out(instr_path);
+        out << "# Projekt Regeln\n"
+            << "Bitte antworte immer kurz, präzise und mit klickbaren Dateilinks am Ende der Antwort.";
+    }
+
+    SettingsModal modal(tuinator::dark_theme());
+    std::string launched_path;
+    modal.set_instructions_editor_launcher([&](const std::string& path) {
+        launched_path = path;
+        // Verify pending in-app edits were flushed before launching external editor, then modify externally.
+        std::ifstream in(path);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string before = ss.str();
+        std::ofstream out(path, std::ios::trunc);
+        out << before << "\nExtern ergänzt";
+        return true;
+    });
+    modal.open_surface(SettingsModal::Surface::Project);
+    SettingsModal::Draft draft = modal.draft_for_test();
+    draft.scope = "project";
+    draft.project_instructions_path = instr_path.string();
+    modal.set_draft_for_test(draft);
+    modal.select_category_for_test(SettingsModal::Category::AgentBehaviour);
+    render_modal(modal, 120, 38);
+
+    // Move to Project instructions and open the overlay.
+    tuinator::KeyPress down;
+    down.key = tuinator::Key::Down;
+    for (int i = 0; i < 6; ++i) {
+        TAIJI_TUI_CHECK(modal.handle_event(down));
+    }
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    TAIJI_TUI_CHECK(modal.handle_event(enter));
+    TAIJI_TUI_CHECK(modal.instructions_overlay_open());
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_dirty());
+
+    const std::string open_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(open_snap.find("Project Instructions") != std::string::npos);
+    TAIJI_TUI_CHECK(open_snap.find("Projekt Regeln") != std::string::npos);
+    // Soft wrapping keeps the tail of a long sentence visible inside the overlay.
+    TAIJI_TUI_CHECK(open_snap.find("klickbaren Dateilinks") != std::string::npos);
+    TAIJI_TUI_CHECK(open_snap.find("Open in $EDITOR") != std::string::npos);
+    TAIJI_TUI_CHECK(open_snap.find("Save") != std::string::npos);
+    TAIJI_TUI_CHECK(open_snap.find("Close") != std::string::npos);
+
+    // Move to end of line 1, insert newline, type "Neu".
+    tuinator::KeyPress end_key;
+    end_key.key = tuinator::Key::End;
+    TAIJI_TUI_CHECK(modal.handle_event(end_key));
+    TAIJI_TUI_CHECK(modal.handle_event(enter));
+    for (const char ch : std::string("Neu")) {
+        tuinator::KeyPress kp;
+        kp.character = ch;
+        TAIJI_TUI_CHECK(modal.handle_event(kp));
+    }
+    TAIJI_TUI_CHECK(modal.instructions_overlay_dirty());
+    const std::string dirty_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(dirty_snap.find("Neu") != std::string::npos);
+
+    // First Esc warns about unsaved changes instead of closing.
+    tuinator::KeyPress esc;
+    esc.key = tuinator::Key::Escape;
+    TAIJI_TUI_CHECK(modal.handle_event(esc));
+    TAIJI_TUI_CHECK(modal.instructions_overlay_open());
+    const std::string warn_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(warn_snap.find("Unsaved") != std::string::npos);
+
+    // Ctrl+S persists changes to disk and clears dirty flag.
+    tuinator::KeyPress ctrl_s;
+    ctrl_s.character = 's';
+    ctrl_s.ctrl = true;
+    TAIJI_TUI_CHECK(modal.handle_event(ctrl_s));
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_dirty());
+    {
+        std::ifstream in(instr_path);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        TAIJI_TUI_CHECK(ss.str().find("# Projekt Regeln\nNeu\n") != std::string::npos);
+    }
+
+    // Type one more unsaved marker, then press Ctrl+E -> flushes buffer, launches $EDITOR, reloads external change.
+    for (const char ch : std::string("!")) {
+        tuinator::KeyPress kp;
+        kp.character = ch;
+        TAIJI_TUI_CHECK(modal.handle_event(kp));
+    }
+    TAIJI_TUI_CHECK(modal.instructions_overlay_dirty());
+    tuinator::KeyPress ctrl_e;
+    ctrl_e.character = 'e';
+    ctrl_e.ctrl = true;
+    TAIJI_TUI_CHECK(modal.handle_event(ctrl_e));
+    TAIJI_TUI_CHECK(launched_path == instr_path.string());
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_dirty());
+    const std::string reloaded_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(reloaded_snap.find("Neu!") != std::string::npos);
+    TAIJI_TUI_CHECK(reloaded_snap.find("Extern ergänzt") != std::string::npos);
+
+    // Clean Esc closes only the instructions overlay, leaving Settings open.
+    TAIJI_TUI_CHECK(modal.handle_event(esc));
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_open());
+    TAIJI_TUI_CHECK(modal.is_open());
+
+    // Opening a missing file shows placeholder without creating it on disk or marking dirty.
+    const std::filesystem::path missing_path = tmp_dir / "new_project" / "instructions.md";
+    draft.project_instructions_path = missing_path.string();
+    modal.set_draft_for_test(draft);
+    modal.select_category_for_test(SettingsModal::Category::AgentBehaviour);
+    render_modal(modal, 120, 38);
+    for (int i = 0; i < 6; ++i) {
+        TAIJI_TUI_CHECK(modal.handle_event(down));
+    }
+    TAIJI_TUI_CHECK(modal.handle_event(enter));
+    TAIJI_TUI_CHECK(modal.instructions_overlay_open());
+    TAIJI_TUI_CHECK(!modal.instructions_overlay_dirty());
+    TAIJI_TUI_CHECK(!std::filesystem::exists(missing_path));
+    const std::string empty_snap = render_modal(modal, 120, 38);
+    TAIJI_TUI_CHECK(empty_snap.find("Write project instructions") != std::string::npos);
+
+    std::filesystem::remove_all(tmp_dir);
 }
