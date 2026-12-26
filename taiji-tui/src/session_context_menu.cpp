@@ -19,6 +19,26 @@ void SessionContextMenu::set_items(std::vector<Item> items) {
     close();
 }
 
+SessionContextMenu::Item SessionContextMenu::make_confirm_delete_item(SessionContextMenu* menu,
+                                                                      tuinator::Point position, std::string label,
+                                                                      std::function<void()> on_confirm,
+                                                                      std::function<void()> on_repaint) {
+    return Item{label, [menu, position, label, on_confirm = std::move(on_confirm),
+                        on_repaint = std::move(on_repaint)]() {
+                    if (menu == nullptr) {
+                        return;
+                    }
+                    menu->set_items({
+                        Item{"Cancel", []() {}},
+                        Item{"Confirm " + label, on_confirm},
+                    });
+                    menu->show(position);
+                    if (on_repaint) {
+                        on_repaint();
+                    }
+                }};
+}
+
 void SessionContextMenu::set_on_open_changed(std::function<void(bool open)> callback) {
     on_open_changed_ = std::move(callback);
 }

@@ -66,6 +66,24 @@ func TestRegisterProjectPreservesProjectFlag(t *testing.T) {
 	}
 }
 
+func TestVisibleFoldersNeverSynthesizesUnregisteredNotebookDir(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	proj := filepath.Join(NotebooksDir(), "deleted-proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	folders, err := VisibleFolders(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folders) != 0 {
+		t.Fatalf("folders = %#v, want empty (unregistered notebook dir must not spawn under FOLDERS)", folders)
+	}
+}
+
 func TestVisibleFoldersIncludesRegisteredFolderWithoutSessions(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

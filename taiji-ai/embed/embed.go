@@ -220,50 +220,63 @@ func taiji_getenv(key *C.char) *C.char {
 func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t {
 	setInitError("")
 
-	dir := strings.TrimSpace(C.GoString(workDir))
+	h, err := initRuntimeHandle(C.GoString(workDir), localMode != 0)
+	if err != nil {
+		setInitError(err.Error())
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+
+	handlesMu.Lock()
+	id := nextHandle
+	nextHandle++
+	handles[id] = h
+	handlesMu.Unlock()
+
+	h.startRuntimeInit(taijicfg.ProjectStorageLocal(h.cfg.Root))
+	return C.uint64_t(id)
+}
+
+func initRuntimeHandle(workDir string, localMode bool) (*runtimeHandle, error) {
+	dir := strings.TrimSpace(workDir)
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			setInitError(err.Error())
-			if errorOut != nil {
-				*errorOut = C.CString(err.Error())
-			}
-			return 0
+			return nil, err
 		}
 		dir = wd
 	}
 	if err := os.Chdir(dir); err != nil {
-		setInitError(err.Error())
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
-		}
-		return 0
+		return nil, err
 	}
 
-	cfg, err := taijicfg.Load(taijicfg.LoadOptions{Local: localMode != 0})
+	cfg, err := taijicfg.Load(taijicfg.LoadOptions{Local: localMode})
 	if err != nil {
-		setInitError(err.Error())
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
-		}
-		return 0
+		return nil, err
 	}
 
-	// Register before the binding lookup. Local sessions live under <root>/.taiji,
-	// and that path is only chosen once the project is in the registry. Doing it
-	// afterwards misses the last chat on the first open of a local project.
-	_ = taijicfg.RegisterProject(cfg.Root, localMode != 0)
+	if localMode {
+		// Register before the binding lookup. Local sessions live under <root>/.taiji,
+		// and that path is only chosen once the project is in the registry. Doing it
+		// afterwards misses the last chat on the first open of a local project.
+		_ = taijicfg.RegisterProject(cfg.Root, true)
+	}
 
-	sess, resolvedRoot, resumed, err := resolveStartupSession(cfg.Root, dir, localMode != 0)
+	sess, resolvedRoot, resumed, err := resolveStartupSession(cfg.Root, dir, localMode)
 	if err != nil {
-		setInitError(err.Error())
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
+		return nil, err
+	}
+	if !localMode && sess == nil && !taijicfg.IsRegisteredProject(cfg.Root) {
+		if chatsRoot := taijicfg.AdminChatsRoot(); chatsRoot != "" {
+			if err := os.MkdirAll(chatsRoot, 0o700); err == nil {
+				resolvedRoot = chatsRoot
+			}
 		}
-		return 0
 	}
 	if resolvedRoot != "" && resolvedRoot != cfg.Root {
-		if loadedCfg, loadErr := taijicfg.LoadAt(resolvedRoot, taijicfg.LoadOptions{Local: false}); loadErr == nil {
+		if loadedCfg, loadErr := taijicfg.LoadAt(resolvedRoot, taijicfg.LoadOptions{Local: taijicfg.ProjectStorageLocal(resolvedRoot)}); loadErr == nil {
 			cfg = loadedCfg
 		} else {
 			cfg.Root = resolvedRoot
@@ -273,11 +286,7 @@ func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t 
 	}
 	if sess != nil && !resumed {
 		if err := session.SaveDirBinding(cfg.Root, dir, sess.State.ID); err != nil {
-			setInitError(err.Error())
-			if errorOut != nil {
-				*errorOut = C.CString(err.Error())
-			}
-			return 0
+			return nil, err
 		}
 	}
 
@@ -285,22 +294,13 @@ func taiji_init(workDir *C.char, localMode C.int, errorOut **C.char) C.uint64_t 
 	if sess != nil {
 		activeSkills = skills.ActiveFromMessages(sess.State.Messages)
 	}
-	h := &runtimeHandle{
+	return &runtimeHandle{
 		cfg:          cfg,
 		session:      sess,
 		workDir:      dir,
-		localMode:    localMode != 0,
+		localMode:    localMode,
 		activeSkills: activeSkills,
-	}
-
-	handlesMu.Lock()
-	id := nextHandle
-	nextHandle++
-	handles[id] = h
-	handlesMu.Unlock()
-
-	h.startRuntimeInit(localMode != 0)
-	return C.uint64_t(id)
+	}, nil
 }
 
 //export taiji_runtime_ready
@@ -1622,7 +1622,9 @@ func (h *runtimeHandle) ensureSession() (*session.Session, error) {
 	}
 	saveLastSessionForHandle(h, h.cfg.Root, sess.State.ID, false)
 	h.setSession(sess)
-	_ = taijicfg.RegisterProject(h.cfg.Root, h.localMode)
+	if !taijicfg.IsStandaloneChatsRoot(h.cfg.Root) {
+		_ = taijicfg.RegisterProject(h.cfg.Root, taijicfg.ProjectStorageLocal(h.cfg.Root))
+	}
 	return sess, nil
 }
 
@@ -2631,19 +2633,23 @@ func taiji_project_delete(handle C.uint64_t, projectRoot *C.char, errorOut **C.c
 		return 0
 	}
 
-	root := strings.TrimSpace(C.GoString(projectRoot))
-	if root == "" {
-		if errorOut != nil {
-			*errorOut = C.CString("project root is required")
-		}
-		return 0
-	}
-	abs, err := filepath.Abs(filepath.Clean(root))
-	if err != nil {
+	if err := deleteProjectForHandle(h, C.GoString(projectRoot)); err != nil {
 		if errorOut != nil {
 			*errorOut = C.CString(err.Error())
 		}
 		return 0
+	}
+	return 1
+}
+
+func deleteProjectForHandle(h *runtimeHandle, projectRoot string) error {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return fmt.Errorf("project root is required")
+	}
+	abs, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return err
 	}
 	root = abs
 
@@ -2656,18 +2662,26 @@ func taiji_project_delete(handle C.uint64_t, projectRoot *C.char, errorOut **C.c
 	deletingCurrent := currentRoot != "" && root == currentRoot
 
 	if err := session.RemoveProject(root); err != nil {
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
-		}
-		return 0
+		return err
 	}
 
 	if deletingCurrent {
 		_ = session.ClearDirBinding(h.cfg.Root, h.workDir)
 		clearLastSessionIfMatches(root, "")
 		h.setSession(nil)
+		if chatsRoot := taijicfg.AdminChatsRoot(); chatsRoot != "" {
+			if err := os.MkdirAll(chatsRoot, 0o700); err == nil {
+				if err := h.reloadRuntime(context.Background(), chatsRoot); err == nil {
+					h.adoptProjectWorkspace(chatsRoot)
+				} else {
+					h.cfg.Root = chatsRoot
+				}
+			} else {
+				h.cfg.Root = chatsRoot
+			}
+		}
 	}
-	return 1
+	return nil
 }
 
 //export taiji_question_reply

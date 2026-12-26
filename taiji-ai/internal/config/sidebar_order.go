@@ -99,6 +99,34 @@ func SaveSidebarOrder(order SidebarOrder) error {
 	return os.WriteFile(path, raw, 0o644)
 }
 
+// RemoveSidebarOrderKey deletes any saved session order entry for orderKey.
+func RemoveSidebarOrderKey(orderKey string) error {
+	key := strings.TrimSpace(orderKey)
+	if key == "" {
+		return nil
+	}
+	order := LoadSidebarOrder()
+	if len(order.SessionOrder) == 0 {
+		return nil
+	}
+	cleanKey := cleanProjectRoot(key)
+	changed := false
+	if _, ok := order.SessionOrder[key]; ok {
+		delete(order.SessionOrder, key)
+		changed = true
+	}
+	if cleanKey != "" && cleanKey != key {
+		if _, ok := order.SessionOrder[cleanKey]; ok {
+			delete(order.SessionOrder, cleanKey)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return SaveSidebarOrder(order)
+}
+
 // ApplySessionOrder arranges entries using saved ID order for orderKey.
 // Any newly created sessions not yet in saved order stay at the top in their existing order.
 func ApplySessionOrder(orderKey string, entries []SessionEntry) []SessionEntry {

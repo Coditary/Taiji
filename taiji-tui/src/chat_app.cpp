@@ -8730,8 +8730,10 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
                                                      open_workspace_folder(project);
                                                      open_settings_surface(SettingsModal::Surface::Project);
                                                  }});
-        items.push_back(SessionContextMenu::Item{delete_label.empty() ? "Remove" : delete_label,
-                                                 [this, project]() { delete_project(project); }});
+        const std::string delete_text = delete_label.empty() ? "Remove" : delete_label;
+        items.push_back(SessionContextMenu::make_confirm_delete_item(
+            menu, position, delete_text, [this, project]() { delete_project(project); },
+            [this]() { app_.repaint_all(); }));
         menu->set_items(std::move(items));
         menu->show(position);
         app_.repaint_all();
@@ -8747,17 +8749,9 @@ void ChatApp::show_session_context_menu(const tuinator::Point& position, const s
                                      switch_to_session(project, id);
                                      open_settings_surface(SettingsModal::Surface::Chat);
                                  }},
-        SessionContextMenu::Item{delete_text, [this, menu, position, project, id, delete_text]() {
-                                     menu->set_items({
-                                         SessionContextMenu::Item{"Cancel", []() {}},
-                                         SessionContextMenu::Item{"Confirm " + delete_text,
-                                                                  [this, project, id]() {
-                                                                      delete_session(project, id);
-                                                                  }},
-                                     });
-                                     menu->show(position);
-                                     app_.repaint_all();
-                                 }},
+        SessionContextMenu::make_confirm_delete_item(
+            menu, position, delete_text, [this, project, id]() { delete_session(project, id); },
+            [this]() { app_.repaint_all(); }),
     });
     menu->show(position);
     app_.repaint_all();

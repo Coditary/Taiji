@@ -7,6 +7,7 @@
 
 #include "left_anchored_split.hpp"
 #include "scenes/scenes.hpp"
+#include "session_context_menu.hpp"
 #include "session_sidebar.hpp"
 #include "support/test_harness.hpp"
 #include "ui_anim.hpp"
@@ -828,4 +829,60 @@ TAIJI_TUI_TEST(session_sidebar_distinguishes_projects_from_folders) {
     key.character = 'a';
     TAIJI_TUI_CHECK(sidebar.handle_event(key));
     TAIJI_TUI_CHECK(added_for_project == "/home/demo/proj");
+}
+
+TAIJI_TUI_TEST(session_context_menu_confirms_project_delete) {
+    auto menu_ptr = std::make_unique<SessionContextMenu>(tuinator::dark_theme());
+    SessionContextMenu* menu = menu_ptr.get();
+    tuinator::testing::AppDriver driver({40, 14}, std::move(menu_ptr));
+
+    int deleted = 0;
+    int repaints = 0;
+    const tuinator::Point anchor{2, 2};
+    auto reset_menu = [&]() {
+        menu->set_items({
+            SessionContextMenu::make_confirm_delete_item(
+                menu, anchor, "Remove", [&]() { ++deleted; }, [&]() { ++repaints; }),
+        });
+        menu->show(anchor);
+        driver.present();
+    };
+
+    auto press = [&](tuinator::Key k) {
+        tuinator::KeyPress kp;
+        kp.key = k;
+        menu->handle_event(kp);
+        driver.present();
+    };
+
+    // 1. Selecting Remove must prompt first and NOT delete immediately.
+    reset_menu();
+    press(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(deleted == 0);
+    TAIJI_TUI_CHECK(repaints == 1);
+    TAIJI_TUI_CHECK(menu->is_open());
+    const std::string prompt_snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(prompt_snap.find("Cancel") != std::string::npos);
+    TAIJI_TUI_CHECK(prompt_snap.find("Confirm Remove") != std::string::npos);
+
+    // 2. Default active item is Cancel: pressing Enter aborts safely.
+    press(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(deleted == 0);
+    TAIJI_TUI_CHECK(!menu->is_open());
+
+    // 3. Pressing Escape on the confirmation menu also aborts safely.
+    reset_menu();
+    press(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(menu->is_open());
+    press(tuinator::Key::Escape);
+    TAIJI_TUI_CHECK(deleted == 0);
+    TAIJI_TUI_CHECK(!menu->is_open());
+
+    // 4. Selecting Confirm Remove executes deletion once and closes the menu.
+    reset_menu();
+    press(tuinator::Key::Enter);
+    press(tuinator::Key::Down);
+    press(tuinator::Key::Enter);
+    TAIJI_TUI_CHECK(deleted == 1);
+    TAIJI_TUI_CHECK(!menu->is_open());
 }

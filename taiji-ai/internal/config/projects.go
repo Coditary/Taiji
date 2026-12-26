@@ -340,7 +340,7 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 		add(entry)
 	}
 
-	if folders && currentRoot != "" {
+	if folders && currentRoot != "" && !IsProjectNotebookDir(currentRoot) {
 		// Never duplicate a root that is already registered as a non-local Project.
 		alreadyProject := false
 		for _, entry := range entries {
@@ -359,6 +359,30 @@ func visibleRegistryEntries(currentRoot string, folders bool) ([]ProjectEntry, e
 	}
 
 	return visible, nil
+}
+
+// LookupRegisteredProject returns the registry entry for root, if present in projects.json.
+func LookupRegisteredProject(root string) (ProjectEntry, bool) {
+	root = cleanProjectRoot(root)
+	if root == "" {
+		return ProjectEntry{}, false
+	}
+	entries, err := loadProjectsRegistry()
+	if err != nil {
+		return ProjectEntry{}, false
+	}
+	for _, entry := range entries {
+		if cleanProjectRoot(entry.Root) == root {
+			return entry, true
+		}
+	}
+	return ProjectEntry{}, false
+}
+
+// IsRegisteredProject reports whether root is explicitly listed in projects.json.
+func IsRegisteredProject(root string) bool {
+	_, ok := LookupRegisteredProject(root)
+	return ok
 }
 
 func projectHasSessions(root string) bool {
