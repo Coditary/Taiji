@@ -2,8 +2,8 @@
 #
 # The agent sees these descriptions in its system prompt and tool schemas.
 # Extend or override by copying to:
-#   ~/.taiji/memory-kinds.yaml          (user-global)
-#   .taiji/memory-kinds.yaml            (project — overrides by name)
+#   $XDG_CONFIG_HOME/taiji/memory-kinds.yaml (user-global, default ~/.config/taiji/memory-kinds.yaml)
+#   .taiji/memory-kinds.yaml                  (project — overrides by name)
 # Or add kinds inline in .taiji/config.yaml under memory.kinds.
 #
 # Fields:

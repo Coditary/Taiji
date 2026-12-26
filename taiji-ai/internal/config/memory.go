@@ -114,7 +114,7 @@ func (m MemoryConfig) ReflectOnErrorOrDefault() bool {
 	return *m.ReflectOnError
 }
 
-	// GlobalMemoryDir returns the user-level memory directory (~/.taiji/memory).
+// GlobalMemoryDir returns the user-level memory directory ($XDG_CONFIG_HOME/taiji/memory).
 func GlobalMemoryDir() string {
 	globalDir := GlobalConfigDir()
 	if globalDir == "" {

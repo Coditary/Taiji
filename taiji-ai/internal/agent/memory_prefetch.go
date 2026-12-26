@@ -105,44 +105,6 @@ func runMemoryPrefetch(
 	return strings.TrimSpace(preface + "\n\n" + goal), result
 }
 
-func runMemoryStoreFallback(
-	ctx context.Context,
-	req RunRequest,
-	goal string,
-	tracker *memoryRunTracker,
-	emit func(events.Event),
-) {
-	if tracker == nil || tracker.storedMemory() {
-		return
-	}
-	if req.Memory == nil || !req.Memory.Enabled() {
-		return
-	}
-	intent := memory.AnalyzeUserMessage(req.Memory.KindCatalog(), goal)
-	if intent == nil || intent.Action != memory.IntentStore || intent.Store == nil {
-		return
-	}
-	entry, err := req.Memory.Remember(ctx, *intent.Store)
-	if err != nil {
-		return
-	}
-	tracker.rememberCalls++
-	emit(events.Event{
-		Type:       events.TypeToolCall,
-		Step:       1,
-		ToolName:   "memory_remember",
-		Args:       prefetchRememberArgs(*intent.Store),
-		Text:       "auto",
-	})
-	emit(events.Event{
-		Type:       events.TypeObservation,
-		Step:       1,
-		ToolName:   "memory_remember",
-		Text:       fmt.Sprintf("auto-remembered id=%s kind=%s path=%s", entry.ID, entry.Kind, entry.Path),
-		DurationMs: 0,
-	})
-}
-
 func prefetchRecallArgs(intent *memory.UserIntent) string {
 	if intent == nil {
 		return `{"auto":true}`

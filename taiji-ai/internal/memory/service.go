@@ -87,12 +87,18 @@ func (s *Service) Enabled() bool {
 	return s != nil && s.cfg.EnabledOrDefault()
 }
 
-// Collection returns the RAG collection used for memory recall.
+// Collection returns the active write RAG collection used for memory recall/indexing.
 func (s *Service) Collection() string {
-	if s == nil || strings.TrimSpace(s.cfg.RAGCollection) == "" {
-		return "memory"
+	if s == nil {
+		return legacyDefaultRAGCollection
 	}
-	return strings.TrimSpace(s.cfg.RAGCollection)
+	if custom := s.customRAGCollection(); custom != "" {
+		return custom
+	}
+	if s.standalone || s.store == nil || s.store.projectDir == "" {
+		return GlobalRAGCollection
+	}
+	return ProjectRAGCollection(s.store.projectDir)
 }
 
 // MinRecallScore returns the configured minimum RAG score.
@@ -180,16 +186,21 @@ func (s *Service) Recall(ctx context.Context, req RecallRequest) ([]Entry, error
 	}
 
 	if s.rag != nil {
+		s.ensureRAGMigrated(ctx)
 		ragQuery := buildRAGQuery(req, computed)
-		hits, err := s.rag.Query(ctx, rag.QueryRequest{
-			Collection: s.Collection(),
-			Query:      ragQuery,
-			TopK:       topK * 2,
-			MinScore:   s.MinRecallScore(),
-		})
-		if err == nil {
+		for _, target := range s.recallCollectionTargets() {
+			hits, err := s.rag.Query(ctx, rag.QueryRequest{
+				Collection: target.collection,
+				Query:      ragQuery,
+				TopK:       topK * 2,
+				MinScore:   s.MinRecallScore(),
+			})
+			if err != nil {
+				// Missing/unavailable collections (especially read-only repo tiers) are skipped silently.
+				continue
+			}
 			for _, hit := range hits {
-				entry, ok := entryFromHit(all, hit.Source)
+				entry, ok := entryFromHit(all, target.scope, hit.Source)
 				if !ok {
 					continue
 				}
@@ -279,7 +290,7 @@ func (s *Service) Remember(ctx context.Context, req RememberRequest) (Entry, err
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.indexEntry(ctx, saved.Path); err != nil {
+	if err := s.indexEntry(ctx, saved.Scope, saved.Path); err != nil {
 		saved.RevisionLog = appendRevisionLog(saved.RevisionLog, "RAG index failed: "+err.Error())
 	}
 	return saved, nil
@@ -338,7 +349,7 @@ func (s *Service) Revise(ctx context.Context, req ReviseRequest) (Entry, error) 
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.indexEntry(ctx, saved.Path); err != nil {
+	if err := s.indexEntry(ctx, saved.Scope, saved.Path); err != nil {
 		return saved, fmt.Errorf("saved entry but rag index failed: %w", err)
 	}
 	return saved, nil
@@ -421,16 +432,21 @@ func (s *Service) parseKind(raw string) (Kind, error) {
 	return ParseKind(raw)
 }
 
-func (s *Service) indexEntry(ctx context.Context, path string) error {
-	if s.rag == nil || strings.TrimSpace(path) == "" {
+func (s *Service) indexEntry(ctx context.Context, scope, path string) error {
+	if s.rag == nil || strings.TrimSpace(path) == "" || IsRepoScope(scope) {
 		return nil
 	}
 	source := ragIndexPathForEntry(path)
 	if source == "" {
 		source = path
 	}
+	source = canonicalPath(source)
+	coll := s.collectionForScope(scope)
+	if coll == "" {
+		return nil
+	}
 	_, err := s.rag.Index(ctx, rag.IndexRequest{
-		Collection:  s.Collection(),
+		Collection:  coll,
 		SourcePaths: []string{source},
 	})
 	return err
@@ -453,26 +469,23 @@ func buildRAGQuery(req RecallRequest, fingerprint string) string {
 	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
-func entryFromHit(all []Entry, source string) (Entry, bool) {
-	source = strings.TrimSpace(source)
-	if source == "" {
+// entryFromHit strictly matches a RAG hit source against an entry's canonical path
+// (or canonical .rag-index/<id>.json path) within the expected scope.
+// No bare basename/ID fallback is performed so hits from another project cannot
+// falsely boost same-named entries.
+func entryFromHit(all []Entry, expectedScope, source string) (Entry, bool) {
+	canonSource := canonicalPath(source)
+	if canonSource == "" {
 		return Entry{}, false
 	}
 	for _, e := range all {
-		if e.Path == source {
+		if expectedScope != "" && e.Scope != expectedScope {
+			continue
+		}
+		if canonicalPath(e.Path) == canonSource {
 			return e, true
 		}
-		if ragIndexPathForEntry(e.Path) == source {
-			return e, true
-		}
-	}
-	base := filepath.Base(source)
-	base = strings.TrimSuffix(base, filepath.Ext(base))
-	for _, e := range all {
-		if e.ID == base {
-			return e, true
-		}
-		if strings.HasSuffix(e.Path, base) {
+		if ragPath := canonicalPath(ragIndexPathForEntry(e.Path)); ragPath != "" && ragPath == canonSource {
 			return e, true
 		}
 	}
