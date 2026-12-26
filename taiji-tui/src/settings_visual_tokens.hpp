@@ -65,8 +65,8 @@ inline Palette palette(bool dim_backdrop = false) {
         p.semantic_on = ui_status_ok();
         p.semantic_half = ui_status_warn();
         p.semantic_off = ui_toggle_off();
-        p.semantic_danger_idle = tuinator::Rgb{199, 91, 101};
-        p.semantic_danger_fill = tuinator::Rgb{209, 77, 90};
+        p.semantic_danger_fill = ui_danger();
+        p.semantic_danger_idle = blend_rgb(ui_danger(), p.bg_panel, 0.14f);
     } else {
         p.bg_panel = overlay;
         p.bg_row_focus = blend_rgb(p.bg_panel, tuinator::Rgb{0, 0, 0}, 0.06f);
@@ -84,8 +84,8 @@ inline Palette palette(bool dim_backdrop = false) {
         p.semantic_on = ui_status_ok();
         p.semantic_half = ui_status_warn();
         p.semantic_off = ui_toggle_off();
-        p.semantic_danger_idle = tuinator::Rgb{176, 56, 66};
-        p.semantic_danger_fill = tuinator::Rgb{196, 52, 64};
+        p.semantic_danger_fill = ui_danger();
+        p.semantic_danger_idle = blend_rgb(ui_danger(), p.bg_panel, 0.10f);
     }
 
     if (dim_backdrop) {
@@ -103,9 +103,51 @@ inline Palette palette(bool dim_backdrop = false) {
     return p;
 }
 
+inline tuinator::Rgb contrast_on_fill(tuinator::Rgb bg) {
+    const int luma = (static_cast<int>(bg.r) * 299 + static_cast<int>(bg.g) * 587 +
+                      static_cast<int>(bg.b) * 114) /
+                     1000;
+    return luma >= 140 ? tuinator::Rgb{20, 21, 23} : tuinator::Rgb{250, 250, 250};
+}
+
 inline int pill_width(const std::string& label) {
     // left_cap (1) + ' ' (1) + label + ' ' (1) + right_cap (1)
     return 4 + tuinator::text_display_width(label);
+}
+
+struct ActionBarSlot {
+    int x = 0;
+    int width = 0;
+};
+
+// Computes horizontal button positions spanning [left_x, right_x]:
+// first button left-aligned, last button right-aligned, middle button centered.
+inline std::vector<ActionBarSlot> layout_action_bar(int left_x, int right_x,
+                                                    const std::vector<std::string>& labels) {
+    const std::size_t n = labels.size();
+    std::vector<ActionBarSlot> out(n);
+    if (n == 0) {
+        return out;
+    }
+    std::vector<int> widths(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        widths[i] = pill_width(labels[i]);
+    }
+    if (n == 1) {
+        out[0] = {left_x, widths[0]};
+        return out;
+    }
+    const int last_x = std::max(left_x + widths[0] + 1, right_x - widths[n - 1] + 1);
+    out[0] = {left_x, widths[0]};
+    out[n - 1] = {last_x, widths[n - 1]};
+    if (n == 3) {
+        const int inner_left = left_x + widths[0] + 1;
+        const int inner_right = last_x - 1;
+        const int centered = inner_left + std::max(0, (inner_right - inner_left - widths[1]) / 2);
+        const int clamped = std::clamp(centered, inner_left, std::max(inner_left, inner_right - widths[1]));
+        out[1] = {clamped, widths[1]};
+    }
+    return out;
 }
 
 inline int draw_pill(tuinator::Canvas& canvas, int x, int y, const std::string& label,

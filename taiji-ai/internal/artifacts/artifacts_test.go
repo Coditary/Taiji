@@ -248,6 +248,30 @@ func TestPromoteToSourceTextVsBinary(t *testing.T) {
 		t.Fatalf("PromoteToSource(html): %v", err)
 	}
 
+	// Promoting the same artifact again must be idempotent (no duplicate source).
+	srcAgain, err := artSvc.PromoteToSource(context.Background(), doc.ID, srcSvc, sources.ModeIdx)
+	if err != nil {
+		t.Fatalf("PromoteToSource(doc again): %v", err)
+	}
+	if srcAgain.ID != src.ID {
+		t.Fatalf("expected idempotent promote returning existing id=%q, got %q", src.ID, srcAgain.ID)
+	}
+	if allSources := srcSvc.ListAll(); len(allSources) != 2 {
+		t.Fatalf("expected 2 sources after duplicate promote (no dupes), got %d: %+v", len(allSources), allSources)
+	}
+
+	// Removing a promoted artifact deletes it from artifacts while keeping the promoted source copy intact.
+	if err := artSvc.Remove(doc.ID); err != nil {
+		t.Fatalf("Remove(doc): %v", err)
+	}
+	if _, ok := artSvc.Get(doc.ID); ok {
+		t.Fatalf("expected artifact %q removed from manifest", doc.ID)
+	}
+	readRes, err := srcSvc.ReadSource(src.ID, 1, 20)
+	if err != nil || !strings.Contains(readRes.Content, "Everything works.") {
+		t.Fatalf("expected promoted source %q to stay intact after artifact removal, got res=%+v err=%v", src.ID, readRes, err)
+	}
+
 	binPath := filepath.Join(tmp, "audio.mp3")
 	if err := os.WriteFile(binPath, []byte("ID3fakeaudio"), 0o644); err != nil {
 		t.Fatal(err)

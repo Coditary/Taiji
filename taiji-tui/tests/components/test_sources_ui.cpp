@@ -296,6 +296,36 @@ void check_settings_sources_panel_for_theme(const std::string& theme_id) {
     TAIJI_TUI_CHECK(snap_expanded.find("Preview") != std::string::npos);
     TAIJI_TUI_CHECK(snap_expanded.find("Reindex") != std::string::npos);
     TAIJI_TUI_CHECK(snap_expanded.find("Remove Source") != std::string::npos);
+    // Horizontal button bar on one line: Preview (left), Reindex (center), Remove Source (right).
+    auto find_src_pos = [&](const std::string& needle, int& out_row, int& out_col) -> bool {
+        const auto& rows = mem.cells();
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r) {
+            const auto& row_cells = rows[static_cast<std::size_t>(r)];
+            std::string line;
+            for (const auto& cell : row_cells) {
+                line += cell.glyph.empty() ? std::string(1, static_cast<char>(cell.ch)) : cell.glyph;
+            }
+            const std::size_t pos = line.find(needle);
+            if (pos != std::string::npos) {
+                std::size_t bytes = 0;
+                std::size_t col = 0;
+                for (; col < row_cells.size() && bytes < pos; ++col) {
+                    const auto& c = row_cells[col];
+                    bytes += c.glyph.empty() ? 1 : c.glyph.size();
+                }
+                out_row = r;
+                out_col = static_cast<int>(col);
+                return true;
+            }
+        }
+        return false;
+    };
+    int sp_row = -1, sp_col = -1, sm_row = -1, sm_col = -1, sr_row = -1, sr_col = -1;
+    TAIJI_TUI_CHECK(find_src_pos("Preview", sp_row, sp_col));
+    TAIJI_TUI_CHECK(find_src_pos("Reindex", sm_row, sm_col));
+    TAIJI_TUI_CHECK(find_src_pos("Remove Source", sr_row, sr_col));
+    TAIJI_TUI_CHECK(sp_row >= 0 && sp_row == sm_row && sm_row == sr_row);
+    TAIJI_TUI_CHECK(sp_col < sm_col && sm_col < sr_col);
 
     // Empty state + over-budget: clean left labels (no "Status" or repeated "Global Packs"), Project Packs hidden.
     ptr->set_sources_snapshot_for_test(R"({

@@ -768,6 +768,181 @@ void SettingsModal::open_text_preview_for_artifact(int artifact_index) {
     mark_dirty();
 }
 
+bool SettingsModal::is_artifact_promoted(const taiji::artifacts_ui::ArtifactItem& art) const {
+    if (art.abs_path.empty()) {
+        return false;
+    }
+    const std::string target = std::filesystem::path(art.abs_path).lexically_normal().string();
+    for (const auto& src : sources_.sources) {
+        if (src.origin_path.empty()) {
+            continue;
+        }
+        if (std::filesystem::path(src.origin_path).lexically_normal().string() == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> SettingsModal::artifact_action_labels(int artifact_index) const {
+    std::vector<std::string> labels;
+    if (artifact_index < 0 || artifact_index >= static_cast<int>(artifacts_.artifacts.size())) {
+        return labels;
+    }
+    const auto& art = artifacts_.artifacts[static_cast<std::size_t>(artifact_index)];
+    labels.push_back(art.is_binary_media() ? "Open Externally" : "Preview");
+    if (art.is_text()) {
+        labels.push_back(is_artifact_promoted(art) ? "Promoted" : "Promote to Source");
+    }
+    labels.push_back((confirm_remove_artifact_ == artifact_index) ? "Confirm Remove?" : "Remove Artifact");
+    return labels;
+}
+
+std::vector<std::string> SettingsModal::source_action_labels(int source_index) const {
+    std::vector<std::string> labels;
+    if (source_index < 0 || source_index >= static_cast<int>(sources_.sources.size())) {
+        return labels;
+    }
+    const auto& src = sources_.sources[static_cast<std::size_t>(source_index)];
+    if (!src.is_error()) {
+        labels.push_back("Preview");
+    }
+    labels.push_back("Reindex");
+    labels.push_back((confirm_remove_source_ == source_index) ? "Confirm Remove?" : "Remove Source");
+    return labels;
+}
+
+void SettingsModal::run_artifact_action(int artifact_index, int slot_index) {
+    if (artifact_index < 0 || artifact_index >= static_cast<int>(artifacts_.artifacts.size())) {
+        return;
+    }
+    const auto& art = artifacts_.artifacts[static_cast<std::size_t>(artifact_index)];
+    const int remove_slot = art.is_text() ? 2 : 1;
+    if (slot_index == 0) {
+        confirm_remove_artifact_ = -1;
+        open_text_preview_for_artifact(artifact_index);
+        return;
+    }
+    if (art.is_text() && slot_index == 1) {
+        confirm_remove_artifact_ = -1;
+        if (is_artifact_promoted(art)) {
+            inline_error_ = "Artifact is already in Sources.";
+            mark_dirty();
+            return;
+        }
+        promote_artifact_from_settings(artifact_index);
+        return;
+    }
+    if (slot_index == remove_slot) {
+        if (confirm_remove_artifact_ != artifact_index) {
+            confirm_remove_artifact_ = artifact_index;
+            rebuild_rows();
+            mark_dirty();
+            return;
+        }
+        const int removed = artifact_index;
+        const std::string remove_id = art.id;
+        confirm_remove_artifact_ = -1;
+        artifact_action_index_ = 0;
+        if (handle_ != 0) {
+            char* err = nullptr;
+            taiji_artifact_remove(handle_, const_cast<char*>(remove_id.c_str()), &err);
+            if (err != nullptr) {
+                inline_error_ = err;
+                std::free(err);
+            }
+            reload_artifacts_from_backend();
+        } else {
+            artifacts_.artifacts.erase(artifacts_.artifacts.begin() + removed);
+        }
+        if (expanded_artifact_ == removed) {
+            expanded_artifact_ = -1;
+        } else if (expanded_artifact_ > removed) {
+            --expanded_artifact_;
+        }
+        if (on_artifacts_changed_) {
+            on_artifacts_changed_();
+        }
+        rebuild_rows();
+        selected_row_ = first_interactive_row();
+        mark_dirty();
+    }
+}
+
+void SettingsModal::run_source_action(int source_index, int slot_index) {
+    if (source_index < 0 || source_index >= static_cast<int>(sources_.sources.size())) {
+        return;
+    }
+    const auto& src = sources_.sources[static_cast<std::size_t>(source_index)];
+    const bool has_preview = !src.is_error();
+    const int reindex_slot = has_preview ? 1 : 0;
+    const int remove_slot = has_preview ? 2 : 1;
+    if (has_preview && slot_index == 0) {
+        confirm_remove_source_ = -1;
+        open_text_preview_for_source(source_index);
+        return;
+    }
+    if (slot_index == reindex_slot) {
+        confirm_remove_source_ = -1;
+        if (handle_ != 0) {
+            char* err = nullptr;
+            const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+            char* res = taiji_source_reindex_scope(handle_, const_cast<char*>(scope),
+                                                   const_cast<char*>(src.id.c_str()), &err);
+            if (res != nullptr) {
+                std::free(res);
+            }
+            if (err != nullptr) {
+                inline_error_ = err;
+                std::free(err);
+            }
+            reload_sources_from_backend();
+        }
+        if (on_sources_changed_) {
+            on_sources_changed_();
+        }
+        rebuild_rows();
+        mark_dirty();
+        return;
+    }
+    if (slot_index == remove_slot) {
+        if (confirm_remove_source_ != source_index) {
+            confirm_remove_source_ = source_index;
+            rebuild_rows();
+            mark_dirty();
+            return;
+        }
+        const int removed = source_index;
+        const std::string remove_id = src.id;
+        confirm_remove_source_ = -1;
+        source_action_index_ = 0;
+        if (handle_ != 0) {
+            char* err = nullptr;
+            const char* scope = (surface_ == Surface::Personal) ? "global" : "project";
+            taiji_source_remove_scope(handle_, const_cast<char*>(scope),
+                                      const_cast<char*>(remove_id.c_str()), &err);
+            if (err != nullptr) {
+                inline_error_ = err;
+                std::free(err);
+            }
+            reload_sources_from_backend();
+        } else {
+            sources_.sources.erase(sources_.sources.begin() + removed);
+        }
+        if (expanded_source_ == removed) {
+            expanded_source_ = -1;
+        } else if (expanded_source_ > removed) {
+            --expanded_source_;
+        }
+        if (on_sources_changed_) {
+            on_sources_changed_();
+        }
+        rebuild_rows();
+        selected_row_ = first_interactive_row();
+        mark_dirty();
+    }
+}
+
 void SettingsModal::promote_artifact_from_settings(int artifact_index) {
     if (artifact_index < 0 || artifact_index >= static_cast<int>(artifacts_.artifacts.size())) {
         return;
@@ -775,6 +950,11 @@ void SettingsModal::promote_artifact_from_settings(int artifact_index) {
     const auto& art = artifacts_.artifacts[static_cast<std::size_t>(artifact_index)];
     if (art.is_binary_media()) {
         inline_error_ = "Only text artifacts can be promoted to Sources.";
+        mark_dirty();
+        return;
+    }
+    if (is_artifact_promoted(art)) {
+        inline_error_ = "Artifact is already in Sources.";
         mark_dirty();
         return;
     }
@@ -801,6 +981,7 @@ void SettingsModal::promote_artifact_from_settings(int artifact_index) {
         if (on_artifacts_changed_) {
             on_artifacts_changed_();
         }
+        rebuild_rows();
     }
     mark_dirty();
 }
@@ -2082,28 +2263,16 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 status_row.source_index = idx;
                 rows.push_back(status_row);
 
-                if (!src.is_error()) {
-                    Row preview_row;
-                    preview_row.label = "  ";
-                    preview_row.kind = Row::Kind::Action;
-                    preview_row.enum_key = "source_preview";
-                    preview_row.source_index = idx;
-                    rows.push_back(preview_row);
-                }
+                Row action_gap;
+                action_gap.kind = Row::Kind::Gap;
+                rows.push_back(action_gap);
 
-                Row reindex_row;
-                reindex_row.label = "  Reindex";
-                reindex_row.kind = Row::Kind::Action;
-                reindex_row.enum_key = "source_reindex";
-                reindex_row.source_index = idx;
-                rows.push_back(reindex_row);
-
-                Row remove_row;
-                remove_row.label = "  ";
-                remove_row.kind = Row::Kind::Action;
-                remove_row.enum_key = "source_remove";
-                remove_row.source_index = idx;
-                rows.push_back(remove_row);
+                Row actions_row;
+                actions_row.label = "";
+                actions_row.kind = Row::Kind::Action;
+                actions_row.enum_key = "source_actions";
+                actions_row.source_index = idx;
+                rows.push_back(actions_row);
 
                 Row gap;
                 gap.kind = Row::Kind::Gap;
@@ -2272,28 +2441,12 @@ std::vector<SettingsModal::Row> SettingsModal::rows_for_category() const {
                 action_gap.kind = Row::Kind::Gap;
                 rows.push_back(action_gap);
 
-                Row open_row;
-                open_row.kind = Row::Kind::Action;
-                open_row.enum_key = "artifact_preview";
-                open_row.artifact_index = idx;
-                open_row.label = "  ";
-                rows.push_back(open_row);
-
-                if (art.is_text()) {
-                    Row promote_row;
-                    promote_row.kind = Row::Kind::Action;
-                    promote_row.enum_key = "artifact_promote";
-                    promote_row.artifact_index = idx;
-                    promote_row.label = "  ";
-                    rows.push_back(promote_row);
-                }
-
-                Row remove_row;
-                remove_row.kind = Row::Kind::Action;
-                remove_row.enum_key = "artifact_remove";
-                remove_row.artifact_index = idx;
-                remove_row.label = "  ";
-                rows.push_back(remove_row);
+                Row actions_row;
+                actions_row.kind = Row::Kind::Action;
+                actions_row.enum_key = "artifact_actions";
+                actions_row.artifact_index = idx;
+                actions_row.label = "";
+                rows.push_back(actions_row);
 
                 Row item_gap;
                 item_gap.kind = Row::Kind::Gap;
@@ -5487,59 +5640,34 @@ void SettingsModal::activate_row(int row, int direction) {
             }
             if (r.enum_key == "source_toggle" && r.source_index >= 0) {
                 confirm_remove_source_ = -1;
+                source_action_index_ = 0;
                 expanded_source_ = (expanded_source_ == r.source_index) ? -1 : r.source_index;
                 rebuild_rows();
                 mark_dirty();
                 return;
             }
+            if (r.enum_key == "source_actions" && r.source_index >= 0) {
+                const auto labels = source_action_labels(r.source_index);
+                if (!labels.empty()) {
+                    const int slot = std::clamp(source_action_index_, 0, static_cast<int>(labels.size()) - 1);
+                    run_source_action(r.source_index, slot);
+                }
+                return;
+            }
             if (r.enum_key == "artifact_toggle" && r.artifact_index >= 0) {
                 confirm_remove_artifact_ = -1;
+                artifact_action_index_ = 0;
                 expanded_artifact_ = (expanded_artifact_ == r.artifact_index) ? -1 : r.artifact_index;
                 rebuild_rows();
                 mark_dirty();
                 return;
             }
-            if (r.enum_key == "artifact_preview" && r.artifact_index >= 0) {
-                open_text_preview_for_artifact(r.artifact_index);
-                return;
-            }
-            if (r.enum_key == "artifact_promote" && r.artifact_index >= 0) {
-                promote_artifact_from_settings(r.artifact_index);
-                return;
-            }
-            if (r.enum_key == "artifact_remove" && r.artifact_index >= 0 &&
-                r.artifact_index < static_cast<int>(artifacts_.artifacts.size())) {
-                if (confirm_remove_artifact_ != r.artifact_index) {
-                    confirm_remove_artifact_ = r.artifact_index;
-                    rebuild_rows();
-                    mark_dirty();
-                    return;
+            if (r.enum_key == "artifact_actions" && r.artifact_index >= 0) {
+                const auto labels = artifact_action_labels(r.artifact_index);
+                if (!labels.empty()) {
+                    const int slot = std::clamp(artifact_action_index_, 0, static_cast<int>(labels.size()) - 1);
+                    run_artifact_action(r.artifact_index, slot);
                 }
-                const int removed = r.artifact_index;
-                const std::string remove_id = artifacts_.artifacts[static_cast<std::size_t>(removed)].id;
-                confirm_remove_artifact_ = -1;
-                if (handle_ != 0) {
-                    char* err = nullptr;
-                    taiji_artifact_remove(handle_, const_cast<char*>(remove_id.c_str()), &err);
-                    if (err != nullptr) {
-                        inline_error_ = err;
-                        std::free(err);
-                    }
-                    reload_artifacts_from_backend();
-                } else {
-                    artifacts_.artifacts.erase(artifacts_.artifacts.begin() + removed);
-                }
-                if (expanded_artifact_ == removed) {
-                    expanded_artifact_ = -1;
-                } else if (expanded_artifact_ > removed) {
-                    --expanded_artifact_;
-                }
-                if (on_artifacts_changed_) {
-                    on_artifacts_changed_();
-                }
-                rebuild_rows();
-                selected_row_ = first_interactive_row();
-                mark_dirty();
                 return;
             }
             if (r.enum_key == "source_preview" && r.source_index >= 0) {
@@ -5977,6 +6105,56 @@ void SettingsModal::paint_content_row(tuinator::Canvas& clipped, const Row& row,
         label_x += 2;
     } else if (mcp_tool_child) {
         label_x += 2;
+    }
+
+    // Full-width horizontal action bar for Artifacts and Sources (left / center / right).
+    if (row.kind == Row::Kind::Action &&
+        (row.enum_key == "artifact_actions" || row.enum_key == "source_actions")) {
+        const bool is_artifact = (row.enum_key == "artifact_actions");
+        const std::vector<std::string> labels =
+            is_artifact ? artifact_action_labels(row.artifact_index) : source_action_labels(row.source_index);
+        if (labels.empty()) {
+            return;
+        }
+        const int left_x = content_x + 2;
+        const int right_x = value_x + value_w - 1;
+        const auto slots = settings_ui::layout_action_bar(left_x, right_x, labels);
+        const int focused_slot = std::clamp(is_artifact ? artifact_action_index_ : source_action_index_, 0,
+                                            static_cast<int>(labels.size()) - 1);
+        const bool has_preview = is_artifact ||
+                                 (row.source_index >= 0 &&
+                                  row.source_index < static_cast<int>(sources_.sources.size()) &&
+                                  !sources_.sources[static_cast<std::size_t>(row.source_index)].is_error());
+        const bool is_promoted = is_artifact && row.artifact_index >= 0 &&
+                                 row.artifact_index < static_cast<int>(artifacts_.artifacts.size()) &&
+                                 is_artifact_promoted(artifacts_.artifacts[static_cast<std::size_t>(row.artifact_index)]);
+        for (std::size_t i = 0; i < labels.size(); ++i) {
+            const bool slot_focus = selected && pane_focused && static_cast<int>(i) == focused_slot;
+            const bool is_preview = has_preview && i == 0;
+            const bool is_remove = (i + 1 == labels.size());
+            tuinator::Rgb pill_bg = pal.bg_chip;
+            tuinator::Rgb pill_fg = pal.text_primary;
+            if (is_preview) {
+                pill_bg = slot_focus ? pal.accent_primary
+                                     : settings_ui::blend_rgb(pal.accent_primary, pal.bg_panel, 0.14f);
+                pill_fg = settings_ui::contrast_on_fill(pill_bg);
+            } else if (is_remove) {
+                const bool confirming = is_artifact ? (confirm_remove_artifact_ == row.artifact_index)
+                                                    : (confirm_remove_source_ == row.source_index);
+                pill_bg = (slot_focus || confirming)
+                              ? pal.semantic_danger_fill
+                              : settings_ui::blend_rgb(pal.semantic_danger_fill, pal.bg_panel, 0.14f);
+                pill_fg = settings_ui::contrast_on_fill(pill_bg);
+            } else if (is_promoted) {
+                pill_bg = settings_ui::blend_rgb(pal.bg_chip, pal.semantic_on, slot_focus ? 0.28f : 0.16f);
+                pill_fg = pal.semantic_on;
+            } else {
+                pill_bg = slot_focus ? settings_ui::blend_rgb(pal.bg_chip, pal.accent_primary, 0.22f) : pal.bg_chip;
+                pill_fg = slot_focus ? pal.text_primary : pal.text_label;
+            }
+            settings_ui::draw_pill(clipped, slots[i].x, y, labels[i], pill_bg, pill_fg, row_bg, slot_focus);
+        }
+        return;
     }
 
     const int label_budget = std::max(1, key_col_width() - (label_x - content_x));
@@ -7430,6 +7608,26 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                         cycle_web_user_action(selected_row_, -1);
                         return true;
                     }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "artifact_actions") {
+                        const int count = static_cast<int>(artifact_action_labels(r.artifact_index).size());
+                        if (count > 0) {
+                            confirm_remove_artifact_ = -1;
+                            artifact_action_index_ = (artifact_action_index_ - 1 + count) % count;
+                            rebuild_rows();
+                            mark_dirty();
+                        }
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "source_actions") {
+                        const int count = static_cast<int>(source_action_labels(r.source_index).size());
+                        if (count > 0) {
+                            confirm_remove_source_ = -1;
+                            source_action_index_ = (source_action_index_ - 1 + count) % count;
+                            rebuild_rows();
+                            mark_dirty();
+                        }
+                        return true;
+                    }
                     if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
                         project_instructions_action_ = (project_instructions_action_ == 0) ? 1 : 0;
                         mark_dirty();
@@ -7468,6 +7666,26 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                     const Row& r = rows_[selected_row_];
                     if (r.kind == Row::Kind::Action && r.enum_key == "web_pending_user") {
                         cycle_web_user_action(selected_row_, 1);
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "artifact_actions") {
+                        const int count = static_cast<int>(artifact_action_labels(r.artifact_index).size());
+                        if (count > 0) {
+                            confirm_remove_artifact_ = -1;
+                            artifact_action_index_ = (artifact_action_index_ + 1) % count;
+                            rebuild_rows();
+                            mark_dirty();
+                        }
+                        return true;
+                    }
+                    if (r.kind == Row::Kind::Action && r.enum_key == "source_actions") {
+                        const int count = static_cast<int>(source_action_labels(r.source_index).size());
+                        if (count > 0) {
+                            confirm_remove_source_ = -1;
+                            source_action_index_ = (source_action_index_ + 1) % count;
+                            rebuild_rows();
+                            mark_dirty();
+                        }
                         return true;
                     }
                     if (r.kind == Row::Kind::Action && r.enum_key == "project_instructions_edit") {
@@ -7805,6 +8023,30 @@ bool SettingsModal::handle_event(const tuinator::Event& event) {
                 if (mouse->action == tuinator::MouseAction::Release && mouse->button == tuinator::MouseButton::Left) {
                     focus_nav_ = false;
                     selected_row_ = row;
+                    if (row_is_interactive(row) &&
+                        (rows_[row].enum_key == "artifact_actions" || rows_[row].enum_key == "source_actions")) {
+                        const Row& r = rows_[row];
+                        const bool is_artifact = (r.enum_key == "artifact_actions");
+                        const auto labels = is_artifact ? artifact_action_labels(r.artifact_index)
+                                                        : source_action_labels(r.source_index);
+                        const PanelRect panel = panel_rect();
+                        const int left_x = panel.x + nav_width() + 4;
+                        const int right_x = panel.x + content_right_x(panel) - 2;
+                        const auto slots = settings_ui::layout_action_bar(left_x, right_x, labels);
+                        for (std::size_t i = 0; i < slots.size(); ++i) {
+                            if (local.x >= slots[i].x && local.x < slots[i].x + slots[i].width) {
+                                if (is_artifact) {
+                                    artifact_action_index_ = static_cast<int>(i);
+                                    run_artifact_action(r.artifact_index, static_cast<int>(i));
+                                } else {
+                                    source_action_index_ = static_cast<int>(i);
+                                    run_source_action(r.source_index, static_cast<int>(i));
+                                }
+                                break;
+                            }
+                        }
+                        return true;
+                    }
                     if (row_is_interactive(row) && content_row_click_on_value(local)) {
                         const Row& r = rows_[row];
                         if (r.kind == Row::Kind::Action && r.enum_key == "web_accounts_tree") {

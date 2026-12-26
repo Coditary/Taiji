@@ -463,6 +463,12 @@ func (s *Service) PromoteToSource(ctx context.Context, id string, sourcesSvc *so
 	if err != nil {
 		return sources.Source{}, err
 	}
+	cleanTarget := filepath.Clean(absPath)
+	for _, existing := range sourcesSvc.ListAll() {
+		if orig := strings.TrimSpace(existing.OriginPath); orig != "" && filepath.Clean(orig) == cleanTarget {
+			return existing, nil
+		}
+	}
 	m := strings.TrimSpace(mode)
 	if m == "" {
 		m = sources.ModeIdx

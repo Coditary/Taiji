@@ -197,10 +197,10 @@ TAIJI_TUI_TEST(artifacts_preview_overlay_promote_and_truncated) {
 TAIJI_TUI_TEST(settings_artifacts_tab_dark_and_nord) {
     for (const std::string& theme : {std::string("dark"), std::string("nord")}) {
         ScopedTempEnv env;
-        tuinator::Application app(tuinator::MemoryTerminalBackend::create({120, 36}));
+        tuinator::Application app(tuinator::MemoryTerminalBackend::create({160, 48}));
         (void)ui_apply_stylesheet(app, theme);
         SettingsModal modal(tuinator::dark_theme());
-        modal.layout({0, 0, 120, 36});
+        modal.layout({0, 0, 160, 48});
         modal.open_surface(SettingsModal::Surface::Personal);
         modal.select_category_for_test(SettingsModal::Category::Artifacts);
         modal.set_artifacts_snapshot_for_test(R"({
@@ -210,7 +210,7 @@ TAIJI_TUI_TEST(settings_artifacts_tab_dark_and_nord) {
                 {"id":"fox","kind":"image","title":"Neon Fox","file_path":"fox_v1.png","abs_path":"/tmp/artifacts/fox_v1.png","version":2,"size_bytes":4096}
             ]
         })");
-        auto backend = tuinator::MemoryTerminalBackend::create({120, 36});
+        auto backend = tuinator::MemoryTerminalBackend::create({160, 48});
         tuinator::Canvas canvas(*backend);
         tuinator::PaintContext ctx{canvas, tuinator::dark_theme()};
         modal.paint(ctx);
@@ -224,11 +224,42 @@ TAIJI_TUI_TEST(settings_artifacts_tab_dark_and_nord) {
         TAIJI_TUI_CHECK(snap.find("...v1") == std::string::npos);
         TAIJI_TUI_CHECK(snap.find("v1 · 576 B") != std::string::npos);
 
+        // Helper to locate a text substring inside rendered cells.
+        auto find_pos = [&](const tuinator::MemoryTerminalBackend& b, const std::string& needle,
+                            int& out_row, int& out_col) -> bool {
+            const auto& rows = b.cells();
+            for (int r = 0; r < static_cast<int>(rows.size()); ++r) {
+                const auto& row_cells = rows[static_cast<std::size_t>(r)];
+                std::string line;
+                for (const auto& cell : row_cells) {
+                    line += cell.glyph.empty() ? std::string(1, static_cast<char>(cell.ch)) : cell.glyph;
+                }
+                const std::size_t pos = line.find(needle);
+                if (pos != std::string::npos) {
+                    std::size_t bytes = 0;
+                    std::size_t col = 0;
+                    for (; col < row_cells.size() && bytes < pos; ++col) {
+                        const auto& c = row_cells[col];
+                        bytes += c.glyph.empty() ? 1 : c.glyph.size();
+                    }
+                    out_row = r;
+                    out_col = static_cast<int>(col);
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto color_close = [](tuinator::Rgb a, tuinator::Rgb b, int tol) {
+            return std::abs(static_cast<int>(a.r) - static_cast<int>(b.r)) <= tol &&
+                   std::abs(static_cast<int>(a.g) - static_cast<int>(b.g)) <= tol &&
+                   std::abs(static_cast<int>(a.b) - static_cast<int>(b.b)) <= tol;
+        };
+
         // Expand the first artifact (Enter on the first artifact_toggle row).
         tuinator::KeyPress enter;
         enter.key = tuinator::Key::Enter;
         modal.handle_event(enter);
-        auto expanded_backend = tuinator::MemoryTerminalBackend::create({120, 36});
+        auto expanded_backend = tuinator::MemoryTerminalBackend::create({160, 48});
         tuinator::Canvas expanded_canvas(*expanded_backend);
         tuinator::PaintContext expanded_ctx{expanded_canvas, tuinator::dark_theme()};
         modal.paint(expanded_ctx);
@@ -236,34 +267,77 @@ TAIJI_TUI_TEST(settings_artifacts_tab_dark_and_nord) {
         // Raw 19-digit numeric chat_id must not appear; readable date must appear.
         TAIJI_TUI_CHECK(expanded_snap.find("1798294984173440352") == std::string::npos);
         TAIJI_TUI_CHECK(expanded_snap.find("2026-12-26") != std::string::npos);
-        // Actions render as pill buttons in the right value column (no leading left-label duplication).
-        TAIJI_TUI_CHECK(expanded_snap.find("Preview") != std::string::npos);
-        TAIJI_TUI_CHECK(expanded_snap.find("Promote to Source") != std::string::npos);
-        TAIJI_TUI_CHECK(expanded_snap.find("Remove Artifact") != std::string::npos);
-        // Verify "Remove Artifact" is rendered with red foreground (danger pill styling).
-        bool saw_remove_red = false;
-        const auto& rows = expanded_backend->cells();
-        const std::string needle = "Remove Artifact";
-        for (const auto& row_cells : rows) {
-            std::string line;
-            for (const auto& cell : row_cells) {
-                line += cell.glyph.empty() ? std::string(1, static_cast<char>(cell.ch)) : cell.glyph;
-            }
-            const std::size_t pos = line.find(needle);
-            if (pos != std::string::npos) {
-                std::size_t bytes = 0;
-                std::size_t col = 0;
-                for (; col < row_cells.size() && bytes < pos; ++col) {
-                    const auto& c = row_cells[col];
-                    bytes += c.glyph.empty() ? 1 : c.glyph.size();
-                }
-                if (col < row_cells.size()) {
-                    const auto& fg = row_cells[col].style.foreground_rgb;
-                    saw_remove_red = (fg.has_value() && fg->r > fg->g + 30 && fg->r > fg->b + 20);
-                }
-                break;
+        // Horizontal button bar: Preview (left), Promote to Source (center), Remove Artifact (right).
+        int p_row = -1, p_col = -1;
+        int m_row = -1, m_col = -1;
+        int r_row = -1, r_col = -1;
+        TAIJI_TUI_CHECK(find_pos(*expanded_backend, "Preview", p_row, p_col));
+        TAIJI_TUI_CHECK(find_pos(*expanded_backend, "Promote to Source", m_row, m_col));
+        TAIJI_TUI_CHECK(find_pos(*expanded_backend, "Remove Artifact", r_row, r_col));
+        TAIJI_TUI_CHECK(p_row >= 0 && p_row == m_row && m_row == r_row);
+        TAIJI_TUI_CHECK(p_col < m_col && m_col < r_col);
+        // Filled BACKGROUND colors come from the active theme (accent for Preview, danger for Remove).
+        if (p_row >= 0 && p_col >= 0) {
+            const auto bg = expanded_backend->cells()[static_cast<std::size_t>(p_row)][static_cast<std::size_t>(p_col)].style.background_rgb;
+            TAIJI_TUI_CHECK(bg.has_value() && color_close(*bg, ui_accent(), 45));
+        }
+        if (r_row >= 0 && r_col >= 0) {
+            const auto bg = expanded_backend->cells()[static_cast<std::size_t>(r_row)][static_cast<std::size_t>(r_col)].style.background_rgb;
+            TAIJI_TUI_CHECK(bg.has_value() && color_close(*bg, ui_danger(), 45));
+        }
+
+        // Once the artifact is already present in sources (matching origin_path), show "Promoted".
+        modal.set_sources_snapshot_for_test(R"({
+            "is_notebook": true,
+            "sources": [
+                {"id":"spec-src","title":"Die kleine Begegnung","origin_path":"/tmp/artifacts/spec_v1.md","kind":"md","mode":"idx","status":"ready","scope":"project"}
+            ]
+        })");
+        auto promoted_backend = tuinator::MemoryTerminalBackend::create({160, 48});
+        tuinator::Canvas promoted_canvas(*promoted_backend);
+        tuinator::PaintContext promoted_ctx{promoted_canvas, tuinator::dark_theme()};
+        modal.paint(promoted_ctx);
+        const std::string promoted_snap = promoted_backend->snapshot();
+        TAIJI_TUI_CHECK(promoted_snap.find("Promoted") != std::string::npos);
+        TAIJI_TUI_CHECK(promoted_snap.find("Promote to Source") == std::string::npos);
+
+        // Mouse-clicking the rendered "Remove Artifact" pill twice (confirm + remove) must delete it,
+        // even when the artifact was already promoted.
+        int rm_row = -1, rm_col = -1;
+        TAIJI_TUI_CHECK(find_pos(*promoted_backend, "Remove Artifact", rm_row, rm_col));
+        auto click_at = [&](int x, int y) {
+            tuinator::MouseEvent down;
+            down.action = tuinator::MouseAction::Click;
+            down.button = tuinator::MouseButton::Left;
+            down.position = {x, y};
+            modal.handle_event(down);
+            tuinator::MouseEvent up;
+            up.action = tuinator::MouseAction::Release;
+            up.button = tuinator::MouseButton::Left;
+            up.position = {x, y};
+            modal.handle_event(up);
+        };
+        if (rm_row >= 0 && rm_col >= 0) {
+            click_at(rm_col + 2, rm_row);
+            auto confirm_backend = tuinator::MemoryTerminalBackend::create({160, 48});
+            tuinator::Canvas confirm_canvas(*confirm_backend);
+            tuinator::PaintContext confirm_ctx{confirm_canvas, tuinator::dark_theme()};
+            modal.paint(confirm_ctx);
+            const std::string confirm_snap = confirm_backend->snapshot();
+            TAIJI_TUI_CHECK(confirm_snap.find("Confirm Remove?") != std::string::npos);
+
+            int cf_row = -1, cf_col = -1;
+            TAIJI_TUI_CHECK(find_pos(*confirm_backend, "Confirm Remove?", cf_row, cf_col));
+            if (cf_row >= 0 && cf_col >= 0) {
+                click_at(cf_col + 2, cf_row);
+                auto after_backend = tuinator::MemoryTerminalBackend::create({160, 48});
+                tuinator::Canvas after_canvas(*after_backend);
+                tuinator::PaintContext after_ctx{after_canvas, tuinator::dark_theme()};
+                modal.paint(after_ctx);
+                const std::string after_snap = after_backend->snapshot();
+                TAIJI_TUI_CHECK(after_snap.find("Die kleine") == std::string::npos);
+                TAIJI_TUI_CHECK(after_snap.find("Neon Fox") != std::string::npos);
             }
         }
-        TAIJI_TUI_CHECK(saw_remove_red);
     }
 }
