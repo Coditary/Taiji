@@ -66,6 +66,10 @@ func TestFormatAutoIndexNoteError(t *testing.T) {
 }
 
 func TestAutoIndexPackMarkdownUsesCollection(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "cfg"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+
 	cfg := &taijicfg.Config{Root: t.TempDir(), Wuji: taijicfg.WujiConfig{WujiRoot: t.TempDir()}}
 	svc, err := rag.NewService(cfg, rag.Options{Local: true})
 	if err != nil {
@@ -73,7 +77,10 @@ func TestAutoIndexPackMarkdownUsesCollection(t *testing.T) {
 	}
 	backend := &recordingBackend{}
 	svc.Backend = backend
-	path := filepath.Join(cfg.Root, ".taiji", "packs", "demo", "node.md")
+
+	// 1. Folder .taiji/packs -> packs-proj-<hash>
+	projPacks := filepath.Join(cfg.Root, ".taiji", "packs")
+	path := filepath.Join(projPacks, "demo", "node.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +91,42 @@ func TestAutoIndexPackMarkdownUsesCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res == nil || res.Collection != "context-packs" {
-		t.Fatalf("res=%+v", res)
+	wantProj := rag.ProjectPacksCollection(projPacks)
+	if res == nil || res.Collection != wantProj {
+		t.Fatalf("folder pack res=%+v, want collection=%q", res, wantProj)
+	}
+
+	// 2. Notebook ~/.config/taiji/notebooks/<slug>/packs -> packs-proj-<hash>
+	nbPacks := filepath.Join(taijicfg.NotebooksDir(), "sauerteig", "packs")
+	nbPath := filepath.Join(nbPacks, "rezepte", "mehl.md")
+	if err := os.MkdirAll(filepath.Dir(nbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nbPath, []byte("# mehl"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resNB, err := rag.AutoIndexFile(context.Background(), svc, nbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNB := rag.ProjectPacksCollection(nbPacks)
+	if resNB == nil || resNB.Collection != wantNB || wantNB == wantProj {
+		t.Fatalf("notebook pack res=%+v, want distinct collection=%q", resNB, wantNB)
+	}
+
+	// 3. Global ~/.config/taiji/packs -> packs-global
+	globalPath := filepath.Join(taijicfg.GlobalPacksDir(), "shared", "rule.md")
+	if err := os.MkdirAll(filepath.Dir(globalPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(globalPath, []byte("# global"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resGlobal, err := rag.AutoIndexFile(context.Background(), svc, globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resGlobal == nil || resGlobal.Collection != rag.GlobalPacksCollection {
+		t.Fatalf("global pack res=%+v, want collection=%q", resGlobal, rag.GlobalPacksCollection)
 	}
 }

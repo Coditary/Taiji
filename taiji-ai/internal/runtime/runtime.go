@@ -18,6 +18,7 @@ import (
 	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/rag"
 	"github.com/coditary/taiji/internal/skills"
+	"github.com/coditary/taiji/internal/sources"
 	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/tools/builtin"
 	"github.com/coditary/taiji/internal/tools/mcp"
@@ -51,6 +52,7 @@ type Runtime struct {
 	DecisionProfiles *decisions.Loader
 	Memory           *memory.Service
 	PackIndex        *packs.Index
+	Sources          *sources.Service
 	Questions        *question.Service
 	Hooks            *hooks.Runner
 }
@@ -161,6 +163,14 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		})
 	}
 
+	var sourcesSvc *sources.Service
+	if cfg != nil && taijicfg.IsProjectNotebookDir(cfg.Root) {
+		if srcDir := taijicfg.ProjectNotebookSourcesDir(cfg.Root); srcDir != "" {
+			sourcesSvc = sources.NewService(srcDir, ragSvc, sources.Options{})
+			builtin.EnableSourceTools(toolReg, sourcesSvc)
+		}
+	}
+
 	questionsSvc := question.NewService(question.RejectPrompter{})
 	builtin.EnableAskUser(toolReg, questionsSvc)
 	builtin.EnableActorTools(toolReg)
@@ -196,6 +206,7 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		DecisionProfiles: profileLoader,
 		Memory:           memSvc,
 		PackIndex:        packIndex,
+		Sources:          sourcesSvc,
 		Questions:        questionsSvc,
 		Hooks:            hookRunner,
 	}

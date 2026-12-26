@@ -2,8 +2,6 @@ package packs
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,7 +13,7 @@ import (
 
 const (
 	// GlobalRAGCollection stores embeddings for global-scope context pack nodes.
-	GlobalRAGCollection = "packs-global"
+	GlobalRAGCollection = rag.GlobalPacksCollection
 	// legacyDefaultRAGCollection is the pre-namespaced shared collection name.
 	legacyDefaultRAGCollection = "context-packs"
 	ragMigrationMarkerFile     = ".migrated-namespaced-v1"
@@ -24,27 +22,11 @@ const (
 // ProjectRAGCollection returns a deterministic, collision-resistant RAG collection
 // name scoped to a canonical packs directory path.
 func ProjectRAGCollection(packsDir string) string {
-	canon := canonicalPath(packsDir)
-	if canon == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(canon))
-	return "packs-proj-" + hex.EncodeToString(sum[:])[:12]
+	return rag.ProjectPacksCollection(packsDir)
 }
 
 func canonicalPath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(filepath.Clean(path))
-	if err != nil {
-		abs = filepath.Clean(path)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return abs
+	return rag.CanonicalPath(path)
 }
 
 type ragCollectionTarget struct {

@@ -28,6 +28,12 @@ type ProjectOverrides struct {
 	MCPPolicy         map[string]bool   `yaml:"mcp_policy,omitempty" json:"mcp_policy,omitempty"`
 	SkillsPolicy      map[string]string `yaml:"skills_policy,omitempty" json:"skills_policy,omitempty"`
 	BuiltinToolPolicy map[string]string `yaml:"builtin_tool_policy,omitempty" json:"builtin_tool_policy,omitempty"`
+
+	// Global Packs opt-in:
+	// nil  -> unset (legacy default: all global packs enabled)
+	// &[]  -> explicitly no global packs enabled for this project
+	// &[.] -> only the listed global pack folder names are enabled
+	EnabledGlobalPacks *[]string `yaml:"enabled_global_packs,omitempty" json:"enabled_global_packs,omitempty"`
 }
 
 // Normalize trims strings, validates enum values, and strips empty maps so YAML stays minimal.
@@ -89,6 +95,23 @@ func (p ProjectOverrides) Normalize() ProjectOverrides {
 			out.BuiltinToolPolicy[key] = val
 		}
 	}
+	if p.EnabledGlobalPacks != nil {
+		cleaned := make([]string, 0, len(*p.EnabledGlobalPacks))
+		seen := map[string]struct{}{}
+		for _, name := range *p.EnabledGlobalPacks {
+			trimmed := strings.TrimSpace(name)
+			if trimmed == "" {
+				continue
+			}
+			low := strings.ToLower(trimmed)
+			if _, dup := seen[low]; dup {
+				continue
+			}
+			seen[low] = struct{}{}
+			cleaned = append(cleaned, trimmed)
+		}
+		out.EnabledGlobalPacks = &cleaned
+	}
 	return out
 }
 
@@ -149,6 +172,11 @@ func ProjectNotebookMemoryDir(root string) string {
 // ProjectNotebookPacksDir returns ~/.config/taiji/notebooks/<slug>/packs.
 func ProjectNotebookPacksDir(root string) string {
 	return ProjectNotebookSubdir(root, packsSubdir)
+}
+
+// ProjectNotebookSourcesDir returns ~/.config/taiji/notebooks/<slug>/sources.
+func ProjectNotebookSourcesDir(root string) string {
+	return ProjectNotebookSubdir(root, "sources")
 }
 
 // ProjectNotebookArtifactsDir returns ~/.config/taiji/notebooks/<slug>/artifacts.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	taijicfg "github.com/coditary/taiji/internal/config"
 )
 
 var autoIndexSkipDirParts = []string{
@@ -71,7 +73,8 @@ func ShouldAutoIndexPath(path string) bool {
 	return ok
 }
 
-// AutoIndexFile indexes one file into the default collection at the active write scope.
+// AutoIndexFile indexes one file into the default collection (or the matching namespaced
+// packs collection) at the active write scope.
 func AutoIndexFile(ctx context.Context, s *Service, path string) (*IndexResult, error) {
 	if s == nil {
 		return nil, fmt.Errorf("rag service is not configured")
@@ -80,20 +83,63 @@ func AutoIndexFile(ctx context.Context, s *Service, path string) (*IndexResult, 
 		return nil, nil
 	}
 	req := IndexRequest{SourcePaths: []string{path}}
-	if isPackMarkdownPath(path) {
-		req.Collection = "context-packs"
+	if coll, ok := packCollectionForPath(path); ok && coll != "" {
+		req.Collection = coll
 	}
 	return s.Index(ctx, req)
 }
 
-func isPackMarkdownPath(path string) bool {
-	path = filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
-	if !strings.HasSuffix(strings.ToLower(path), ".md") {
-		return false
+func packCollectionForPath(path string) (string, bool) {
+	raw := strings.TrimSpace(path)
+	if raw == "" {
+		return "", false
 	}
-	return strings.Contains(path, "/.taiji/packs/") ||
-		strings.Contains(path, "/.config/taiji/packs/") ||
-		strings.HasPrefix(path, ".taiji/packs/")
+	canon := CanonicalPath(raw)
+	if !strings.HasSuffix(strings.ToLower(canon), ".md") {
+		return "", false
+	}
+	slash := filepath.ToSlash(canon)
+
+	// 1. Project/folder .taiji/packs/<pack>/...
+	for _, marker := range []string{"/.taiji/packs/"} {
+		if idx := strings.Index(slash, marker); idx >= 0 {
+			packsDir := filepath.FromSlash(slash[:idx+len("/.taiji/packs")])
+			return ProjectPacksCollection(packsDir), true
+		}
+	}
+	if strings.HasPrefix(slash, ".taiji/packs/") {
+		return ProjectPacksCollection(".taiji/packs"), true
+	}
+
+	// 2. Notebook ~/.config/taiji/notebooks/<slug>/packs/<pack>/...
+	if nbDir := CanonicalPath(taijicfg.NotebooksDir()); nbDir != "" {
+		nbSlash := filepath.ToSlash(nbDir) + "/"
+		if strings.HasPrefix(slash, nbSlash) {
+			rest := strings.TrimPrefix(slash, nbSlash)
+			parts := strings.Split(rest, "/")
+			if len(parts) >= 3 && parts[1] == "packs" {
+				packsDir := filepath.Join(nbDir, parts[0], "packs")
+				return ProjectPacksCollection(packsDir), true
+			}
+		}
+	}
+
+	// 3. Global $XDG_CONFIG_HOME/taiji/packs/<pack>/...
+	if globalDir := CanonicalPath(taijicfg.GlobalPacksDir()); globalDir != "" {
+		globalSlash := filepath.ToSlash(globalDir) + "/"
+		if strings.HasPrefix(slash, globalSlash) {
+			return GlobalPacksCollection, true
+		}
+	}
+	if strings.Contains(slash, "/.config/taiji/packs/") {
+		return GlobalPacksCollection, true
+	}
+	return "", false
+}
+
+func isPackMarkdownPath(path string) bool {
+	_, ok := packCollectionForPath(path)
+	return ok
 }
 
 // FormatAutoIndexNote returns a short observation suffix for tool output.

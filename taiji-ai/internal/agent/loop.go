@@ -22,6 +22,7 @@ import (
 	"github.com/coditary/taiji/internal/router"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/skills"
+	"github.com/coditary/taiji/internal/sources"
 	"github.com/coditary/taiji/internal/tools"
 	"github.com/coditary/taiji/internal/tools/builtin"
 	"github.com/coditary/taiji/internal/tools/dynamic"
@@ -58,6 +59,7 @@ type RunRequest struct {
 	MCP                  *mcp.Bridge
 	DecisionProfiles     *decisions.Loader
 	PackIndex            *packs.Index
+	Sources              *sources.Service
 	Hooks                *hooks.Runner
 	Questions            *question.Service
 	WorkDir              string
@@ -181,7 +183,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			toolReg = wrapRegistryForReposWithDenied(toolReg, projectRepos, globalDenied)
 		}
 	}
-	allToolDefs := filterProviderTools(toolReg, agentRT)
+	allToolDefs := filterSourceTools(filterProviderTools(toolReg, agentRT), req.Sources)
 	toolDefs := allToolDefs
 	var deferredTools []deferredToolEntry
 	if profileActive {
@@ -449,6 +451,13 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			dynamicTurnContext = append(dynamicTurnContext, packResult.systemAppendix)
 		} else {
 			systemPrompt += "\n\n" + packResult.systemAppendix
+		}
+	}
+	if sourcesAppendix := runSourcesAssembly(req.Sources); sourcesAppendix != "" {
+		if keepStaticPrefix {
+			dynamicTurnContext = append(dynamicTurnContext, sourcesAppendix)
+		} else {
+			systemPrompt += "\n\n" + sourcesAppendix
 		}
 	}
 	if routed.plan.Action == router.ActionStop {

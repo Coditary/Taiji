@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/rag"
 	"github.com/coditary/taiji/internal/skills"
 )
@@ -183,13 +184,33 @@ func (idx *Index) Assemble(ctx context.Context, req AssembleRequest) (AssembleRe
 }
 
 func (idx *Index) filterNodes(allow []string) []PackNode {
+	globalCanon := canonicalPath(taijicfg.GlobalPacksDir())
 	var out []PackNode
 	for _, n := range idx.Nodes() {
+		if idx.enabledGlobalPacks != nil && globalCanon != "" && canonicalPath(n.RootDir) == globalCanon {
+			if !PackAllowedInSet(n.PackName, *idx.enabledGlobalPacks) {
+				continue
+			}
+		}
 		if NodeAllowed(n, allow) {
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// PackAllowedInSet reports whether name matches an explicit allowlist (empty = none allowed).
+func PackAllowedInSet(name string, allow []string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || len(allow) == 0 {
+		return false
+	}
+	for _, a := range allow {
+		if strings.EqualFold(strings.TrimSpace(a), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // AGENTS.md is injected via agentsdoc in the agent loop (no pack char budget).

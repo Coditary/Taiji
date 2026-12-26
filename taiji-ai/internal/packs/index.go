@@ -11,10 +11,11 @@ import (
 
 // Index holds in-memory pack nodes and optional Wuji RAG indexing for semantic nodes.
 type Index struct {
-	loader *Loader
-	rag    *rag.Service
-	cfg    taijicfg.PacksConfig
-	workDir string
+	loader             *Loader
+	rag                *rag.Service
+	cfg                taijicfg.PacksConfig
+	enabledGlobalPacks *[]string
+	workDir            string
 
 	mu    sync.RWMutex
 	nodes []PackNode
@@ -26,11 +27,17 @@ func NewIndex(loader *Loader, ragSvc *rag.Service, cfg *taijicfg.Config, workDir
 		return nil
 	}
 	packCfg := cfg.ResolvedPacks()
+	var globalOptIn *[]string
+	if cfg.Project.EnabledGlobalPacks != nil {
+		copied := append([]string(nil), *cfg.Project.EnabledGlobalPacks...)
+		globalOptIn = &copied
+	}
 	return &Index{
-		loader:  loader,
-		rag:     ragSvc,
-		cfg:     packCfg,
-		workDir: workDir,
+		loader:             loader,
+		rag:                ragSvc,
+		cfg:                packCfg,
+		enabledGlobalPacks: globalOptIn,
+		workDir:            workDir,
 	}
 }
 
