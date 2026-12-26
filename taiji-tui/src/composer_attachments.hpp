@@ -16,7 +16,14 @@ enum class ComposerChipKind {
     Terminal,
     McpFilter,
     Thinking,
+    WebSearch,
+    DeepResearch,
+    CreateImage,
 };
+
+/// Returns true for tool/mode chips rendered in the composer bottom toolbar.
+/// Returns false for context/file attachments rendered above the prompt input.
+bool composer_chip_is_tool(ComposerChipKind kind);
 
 struct ComposerChip {
     ComposerChipKind kind = ComposerChipKind::AgentMode;
@@ -24,19 +31,22 @@ struct ComposerChip {
     std::string label;
     std::string payload;
     tuinator::Rgb color{169, 177, 214};
+    std::uint64_t size_bytes = 0;
 };
 
 struct ComposerImageAttachment {
     std::string id;
     std::string label;
     std::string source_path;
+    std::uint64_t size_bytes = 0;
     tuinator::TerminalImage image;
+    bool loading = false;
 };
 
-constexpr int kComposerImageThumbCols = 10;
+constexpr int kComposerImageThumbCols = 14;
 constexpr int kComposerImageThumbRows = 4;
-constexpr int kComposerImageChipWidth = kComposerImageThumbCols + 2;
-constexpr int kComposerImageChipHeight = kComposerImageThumbRows + 1;
+constexpr int kComposerImageChipWidth = 26;
+constexpr int kComposerImageChipHeight = kComposerImageThumbRows + 2;
 
 std::string composer_build_outgoing_message(const std::string& user_text, const std::vector<ComposerChip>& chips,
                                             const std::vector<ComposerImageAttachment>& images,

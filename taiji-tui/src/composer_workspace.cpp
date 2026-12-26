@@ -11,10 +11,17 @@ namespace fs = std::filesystem;
 
 namespace {
 
-bool is_ignored_path(const fs::path& path) {
-    static const char* kIgnored[] = {".git", "node_modules", "build", "dist", ".cache", "target", "__pycache__"};
-    for (const auto& part : path) {
+bool is_ignored_relative_path(const fs::path& rel_path) {
+    static const char* kIgnored[] = {"node_modules", "build", "dist", "target", "__pycache__"};
+    for (const auto& part : rel_path) {
         const std::string name = part.string();
+        if (name.empty() || name == "." || name == "..") {
+            continue;
+        }
+        // Skip hidden files and internal directories (.git, .rag-index, .migrated-*, .taiji, .env, ...).
+        if (name.front() == '.') {
+            return true;
+        }
         for (const char* ign : kIgnored) {
             if (name == ign) {
                 return true;
@@ -43,14 +50,19 @@ std::vector<WorkspaceFileEntry> list_workspace_files(const std::string& root, in
             ec.clear();
             continue;
         }
-        if (is_ignored_path(it->path())) {
+        const fs::path rel_path = fs::relative(it->path(), base, ec);
+        if (ec) {
+            ec.clear();
+            continue;
+        }
+        if (is_ignored_relative_path(rel_path)) {
             it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file(ec)) {
             continue;
         }
-        const std::string rel = fs::relative(it->path(), base, ec).string();
+        const std::string rel = rel_path.string();
         if (rel.empty() || rel == ".") {
             continue;
         }

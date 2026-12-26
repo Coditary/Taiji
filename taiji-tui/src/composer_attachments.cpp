@@ -45,6 +45,26 @@ std::string composer_persist_image_attachment(const ComposerImageAttachment& ima
     return file.string();
 }
 
+bool composer_chip_is_tool(ComposerChipKind kind) {
+    switch (kind) {
+    case ComposerChipKind::AgentMode:
+    case ComposerChipKind::Skill:
+    case ComposerChipKind::McpFilter:
+    case ComposerChipKind::Thinking:
+    case ComposerChipKind::WebSearch:
+    case ComposerChipKind::DeepResearch:
+    case ComposerChipKind::CreateImage:
+        return true;
+    case ComposerChipKind::Context:
+    case ComposerChipKind::File:
+    case ComposerChipKind::GitDiff:
+    case ComposerChipKind::Clipboard:
+    case ComposerChipKind::Terminal:
+        return false;
+    }
+    return false;
+}
+
 std::string composer_build_outgoing_message(const std::string& user_text, const std::vector<ComposerChip>& chips,
                                             const std::vector<ComposerImageAttachment>& images,
                                             const std::string& work_dir) {
@@ -89,6 +109,15 @@ std::string composer_build_outgoing_message(const std::string& user_text, const 
         case ComposerChipKind::Thinking:
             prefix << "[Thinking: " << chip.label << "]\n";
             break;
+        case ComposerChipKind::WebSearch:
+            prefix << "[Tool: Web Search]\nUse the web_search tool to look up current information and cite sources.\n";
+            break;
+        case ComposerChipKind::DeepResearch:
+            prefix << "[Tool: Deep Research]\nPerform thorough multi-step web research using web_search and web_fetch, cross-check sources, and synthesize a structured answer.\n";
+            break;
+        case ComposerChipKind::CreateImage:
+            prefix << "[Tool: Create Image]\nUse the generate_image tool to create the requested image.\n";
+            break;
         }
     }
 
@@ -107,7 +136,7 @@ std::string composer_build_outgoing_message(const std::string& user_text, const 
 
     std::ostringstream image_blocks;
     for (const ComposerImageAttachment& attachment : images) {
-        if (attachment.image.empty()) {
+        if (attachment.image.empty() && attachment.source_path.empty()) {
             continue;
         }
         if (!image_blocks.str().empty()) {
@@ -116,8 +145,12 @@ std::string composer_build_outgoing_message(const std::string& user_text, const 
         const std::string saved =
             attachment.source_path.empty() ? composer_persist_image_attachment(attachment, work_dir)
                                            : attachment.source_path;
-        image_blocks << "### Image: " << attachment.label << " (" << attachment.image.width() << "×"
-                     << attachment.image.height() << ")\n\n";
+        if (!attachment.image.empty()) {
+            image_blocks << "### Image: " << attachment.label << " (" << attachment.image.width() << "×"
+                         << attachment.image.height() << ")\n\n";
+        } else {
+            image_blocks << "### Image: " << attachment.label << "\n\n";
+        }
         if (!saved.empty()) {
             image_blocks << "![[" << attachment.label << "]](" << saved << ")";
         }

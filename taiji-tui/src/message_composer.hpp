@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,9 @@ struct MessageComposerHostContext {
     GitWorkspaceStatus git{};
     std::vector<std::string> skills;
     std::vector<std::string> pack_mentions;
+    std::vector<std::string> local_packs;
+    std::vector<std::string> global_packs;
+    bool clipboard_has_image = false;
     std::vector<std::string> template_mentions;
     std::vector<std::string> mcp_servers;
     std::vector<std::string> mcp_enabled;
@@ -117,6 +121,34 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect submit_bounds() const;
     tuinator::Rect call_mute_bounds() const;
     tuinator::Rect call_hangup_bounds() const;
+    tuinator::Rect tool_pill_bounds(std::size_t tool_index) const;
+    tuinator::Rect attach_chip_bounds(std::size_t attach_index) const;
+    tuinator::Rect image_attachment_bounds(std::size_t index) const;
+    tuinator::Rect prompt_frame_bounds() const;
+    tuinator::Rect palette_panel_bounds() const;
+
+    /// When hosted by AppShell, the floating + menu is painted & routed above the entire shell.
+    void set_overlay_hosted_externally(bool hosted);
+    bool overlay_hosted_externally() const { return overlay_hosted_externally_; }
+    bool has_floating_overlay_open() const { return palette_.is_open(); }
+    void paint_floating_overlay(tuinator::PaintContext& ctx, tuinator::Rect host_bounds) const;
+    bool handle_floating_overlay_event(const tuinator::Event& event);
+    tuinator::Widget* floating_overlay_hit_test(tuinator::Point point);
+
+    void set_on_pick_attach_file(std::function<std::string()> handler);
+    void set_on_pick_attach_folder(std::function<std::string()> handler);
+    void set_on_pick_attach_image(std::function<std::string()> handler);
+    void set_on_request_async_pick(std::function<void(const std::string& kind)> handler);
+    void set_on_attach_error(std::function<void(const std::string&)> handler);
+    void set_on_attachments_changed(std::function<void()> handler);
+    void set_async_image_attach(bool enabled) { async_image_attach_ = enabled; }
+    bool attach_file_path(const std::string& path);
+    bool attach_folder_path(const std::string& path);
+    bool attach_image_path(const std::string& path);
+    bool attach_image_path_async(const std::string& path);
+    bool poll_async_image_loads();
+    void add_image_attachment(tuinator::TerminalImage image, std::string label, std::string source_path = {},
+                              std::uint64_t size_bytes = 0);
     bool has_focused_descendant() const override;
     bool wants_initial_focus() const override { return true; }
     bool captures_keyboard() const override {
@@ -130,10 +162,17 @@ class MessageComposer : public tuinator::Widget {
     void rebuild_palette_rows(const std::string& filter);
     void handle_palette_select(const std::string& row_id);
     void add_chip(ComposerChip chip);
+    void toggle_tool_chip(ComposerChip chip);
     void remove_chip_at(std::size_t index);
+    std::vector<std::size_t> tool_chip_indices() const;
+    std::vector<std::size_t> attach_chip_indices() const;
+    int tool_pills_total_width() const;
+    int model_trigger_width_for(int max_avail) const;
+    bool has_chip(ComposerChipKind kind, const std::string& id) const;
     void paint_chips(tuinator::PaintContext& ctx, tuinator::Rect area) const;
+    void paint_tool_pills(tuinator::PaintContext& ctx, tuinator::Rect input_area, int toolbar_y,
+                          tuinator::Rgb surface_bg) const;
     void paint_image_attachments(tuinator::PaintContext& ctx, tuinator::Rect area) const;
-    void add_image_attachment(tuinator::TerminalImage image, std::string label, std::string source_path = {});
     bool try_import_clipboard_image();
     bool try_consume_pasted_text(const std::string& pasted);
     bool try_consume_paste_event(const std::string& pasted);
@@ -180,6 +219,27 @@ class MessageComposer : public tuinator::Widget {
     bool submit_hover_ = false;
     bool call_mute_hover_ = false;
     bool call_hangup_hover_ = false;
+    int hovered_tool_chip_ = -1;
+    int hovered_attach_chip_ = -1;
+    int hovered_image_index_ = -1;
+    std::function<std::string()> on_pick_attach_file_;
+    std::function<std::string()> on_pick_attach_folder_;
+    std::function<std::string()> on_pick_attach_image_;
+    std::function<void(const std::string&)> on_request_async_pick_;
+    std::function<void(const std::string&)> on_attach_error_;
+    std::function<void()> on_attachments_changed_;
+    bool async_image_attach_ = false;
+    struct PendingImageLoad {
+        std::string id;
+        std::string label;
+        bool ok = false;
+        std::optional<tuinator::TerminalImage> image;
+    };
+    struct AsyncImageQueue {
+        std::mutex mu;
+        std::vector<PendingImageLoad> completed;
+    };
+    std::shared_ptr<AsyncImageQueue> async_image_queue_ = std::make_shared<AsyncImageQueue>();
     std::function<void(bool)> on_palette_open_changed_;
     std::function<void(const std::string&)> on_theme_preview_;
     std::function<void(const std::string&)> on_theme_picked_;
@@ -194,10 +254,13 @@ class MessageComposer : public tuinator::Widget {
     VimKeyIntercept vim_key_intercept_;
     MessageComposerHostContext ctx_cache_;
     std::vector<WorkspaceFileEntry> file_index_;
+    std::string file_index_work_dir_;
     bool file_index_built_ = false;
     int plus_anim_ms_ = 0;
     std::string pending_cot_;
     std::vector<std::string> pending_mcp_enabled_;
+    bool overlay_hosted_externally_ = false;
+    tuinator::Rect frame_bounds_{};
     tuinator::Rect input_bounds_{};
     tuinator::Rect chips_bounds_{};
     tuinator::Rect image_attachments_bounds_{};

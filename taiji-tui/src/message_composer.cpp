@@ -6,10 +6,12 @@
 #include <tuinator/platform/clipboard.hpp>
 
 #include "skim_fuzzy.hpp"
+#include "settings_visual_tokens.hpp"
 #include "ui_chat_column.hpp"
 #include "ui_locale.hpp"
 #include "ui_theme.hpp"
 
+#include <tuinator/render/glyphs.hpp>
 #include <tuinator/render/text.hpp>
 
 #include <algorithm>
@@ -17,10 +19,149 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace {
 
 constexpr int kMaxComposerOverlayPrefHeight = 10;
+constexpr int kMaxComposerPalettePrefHeight = 14;
+
+std::string chip_icon_glyph(ComposerChipKind kind) {
+    switch (kind) {
+    case ComposerChipKind::File:
+        return kNfFile;
+    case ComposerChipKind::Context:
+        return kNfBook;
+    case ComposerChipKind::GitDiff:
+        return kNfGit;
+    case ComposerChipKind::Clipboard:
+        return kNfFile;
+    case ComposerChipKind::Terminal:
+        return ">_";
+    case ComposerChipKind::WebSearch:
+        return kNfWeb;
+    case ComposerChipKind::DeepResearch:
+        return kNfSearch;
+    case ComposerChipKind::CreateImage:
+        return kNfPalette;
+    case ComposerChipKind::Skill:
+        return kNfBolt;
+    case ComposerChipKind::Thinking:
+        return kNfModel;
+    case ComposerChipKind::AgentMode:
+        return kNfBolt;
+    case ComposerChipKind::McpFilter:
+        return kNfSettings;
+    }
+    return {};
+}
+
+std::string format_size_short(std::uint64_t bytes) {
+    if (bytes == 0) {
+        return {};
+    }
+    char buf[32];
+    if (bytes < 1024) {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+        return buf;
+    }
+    if (bytes < 1024 * 1024) {
+        const double kb = static_cast<double>(bytes) / 1024.0;
+        if (kb >= 10.0) {
+            std::snprintf(buf, sizeof(buf), "%.0f KB", kb);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%.1f KB", kb);
+        }
+        return buf;
+    }
+    const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+    std::snprintf(buf, sizeof(buf), "%.1f MB", mb);
+    return buf;
+}
+
+bool is_image_file_extension(const std::string& path) {
+    std::string ext = std::filesystem::path(path).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" || ext == ".bmp";
+}
+
+bool is_exclusive_composer_tool(ComposerChipKind kind) {
+    return kind == ComposerChipKind::WebSearch || kind == ComposerChipKind::DeepResearch ||
+           kind == ComposerChipKind::CreateImage;
+}
+
+std::string attachment_type_badge(const ComposerChip& chip) {
+    switch (chip.kind) {
+    case ComposerChipKind::File: {
+        std::string ext = std::filesystem::path(chip.label).extension().string();
+        if (!ext.empty() && ext.front() == '.') {
+            ext.erase(ext.begin());
+        }
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+        if (ext.empty() && !chip.label.empty() && chip.label.back() == '/') {
+            return std::string(kNfFolder) + " DIR";
+        }
+        if (ext.size() > 6) {
+            ext.resize(6);
+        }
+        return std::string(kNfFile) + " " + (ext.empty() ? "FILE" : ext);
+    }
+    case ComposerChipKind::Context:
+        return std::string(kNfBook) + " PACK";
+    case ComposerChipKind::GitDiff:
+        return std::string(kNfGit) + " DIFF";
+    case ComposerChipKind::Clipboard:
+        return std::string(kNfFile) + " CLIP";
+    case ComposerChipKind::Terminal:
+        return ">_ LOG";
+    default:
+        return chip_icon_glyph(chip.kind);
+    }
+}
+
+tuinator::Rgb solid_card_bg(tuinator::Rgb canvas_bg, bool hovered) {
+    const int luma = (static_cast<int>(canvas_bg.r) * 299 + static_cast<int>(canvas_bg.g) * 587 +
+                      static_cast<int>(canvas_bg.b) * 114) /
+                     1000;
+    if (luma < 128) {
+        return settings_ui::blend_rgb(canvas_bg, tuinator::Rgb{255, 255, 255}, hovered ? 0.14f : 0.08f);
+    }
+    return settings_ui::blend_rgb(canvas_bg, tuinator::Rgb{0, 0, 0}, hovered ? 0.11f : 0.06f);
+}
+
+std::string chip_pill_label(const ComposerChip& chip, bool hovered) {
+    const std::string icon = chip_icon_glyph(chip.kind);
+    std::string text;
+    if (!icon.empty()) {
+        text = icon + " " + chip.label;
+    } else {
+        text = chip.label;
+    }
+    if (chip.size_bytes > 0) {
+        const std::string sz = format_size_short(chip.size_bytes);
+        if (!sz.empty()) {
+            text += " · " + sz;
+        }
+    }
+    if (hovered) {
+        text += " ×";
+    }
+    return text;
+}
+
+std::string short_filename(const std::string& path) {
+    if (path.empty()) {
+        return path;
+    }
+    const std::filesystem::path p(path);
+    std::string name = p.filename().string();
+    if (name.empty()) {
+        name = p.parent_path().filename().string();
+    }
+    return name.empty() ? path : name;
+}
 
 void replace_agent_mode_chip(std::vector<ComposerChip>& chips, ComposerChip chip) {
     chips.erase(std::remove_if(chips.begin(), chips.end(),
@@ -218,6 +359,9 @@ void MessageComposer::clear_after_send() {
     image_attachments_.clear();
     pending_cot_.clear();
     pending_mcp_enabled_.clear();
+    hovered_tool_chip_ = -1;
+    hovered_attach_chip_ = -1;
+    hovered_image_index_ = -1;
     if (input_ != nullptr) {
         input_->set_value("");
         const int h = input_->preferred_size().height;
@@ -230,6 +374,7 @@ void MessageComposer::clear_after_send() {
 }
 
 void MessageComposer::tick(int dt_ms) {
+    poll_async_image_loads();
     plus_anim_ms_ += dt_ms;
     palette_.tick(dt_ms);
     if (input_ != nullptr) {
@@ -238,11 +383,11 @@ void MessageComposer::tick(int dt_ms) {
 }
 
 tuinator::Size MessageComposer::preferred_size() const {
+    const int attach_h = image_attachment_bar_height();
     int h = input_ != nullptr ? input_->preferred_size().height : 3;
-    h += image_attachment_bar_height();
-    if (!chips_.empty()) {
-        h += 1;
-    }
+    // Unified box: ALL attachments (images + files/packs) share one horizontal card row INSIDE the prompt frame.
+    h += attach_h;
+    // Floating + Attach & Tools menu does NOT contribute to preferred_size (zero layout jump!).
     if (theme_picker_.is_open()) {
         h += std::min(theme_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (model_picker_.is_open()) {
@@ -251,8 +396,6 @@ tuinator::Size MessageComposer::preferred_size() const {
         h += std::min(thinking_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (actor_picker_.is_open()) {
         h += std::min(actor_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
-    } else if (palette_.is_open()) {
-        h += std::min(palette_.preferred_size().height, kMaxComposerOverlayPrefHeight);
     }
     return {0, h};
 }
@@ -268,8 +411,7 @@ void MessageComposer::layout(tuinator::Rect bounds) {
     bounds_ = bounds;
     const tuinator::Rect stream = stream_bounds(bounds);
 
-    const int image_h = image_attachment_bar_height();
-    const int chips_h = chips_.empty() ? 0 : 1;
+    const int attach_h = image_attachment_bar_height();
     const int input_h = input_ != nullptr ? std::max(3, input_->preferred_size().height) : 3;
     layout_input_height_ = input_h;
 
@@ -282,17 +424,18 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         overlay_h = thinking_picker_.preferred_size(stream.width).height;
     } else if (actor_picker_.is_open()) {
         overlay_h = actor_picker_.preferred_size(stream.width).height;
-    } else if (palette_.is_open()) {
-        overlay_h = palette_.preferred_size().height;
     }
-
     overlay_h = std::min(overlay_h, kMaxComposerOverlayPrefHeight);
 
     const int stack_bottom = bounds.y + bounds.height;
     const int input_y = stack_bottom - input_h;
-    const int max_overlay_h = std::max(0, input_y - bounds.y - image_h - chips_h);
+    const int frame_y = input_y - attach_h;
+    const int frame_h = input_h + attach_h;
+    frame_bounds_ = {stream.x, frame_y, stream.width, frame_h};
+
+    const int max_overlay_h = std::max(0, frame_y - bounds.y);
     overlay_h = std::min(overlay_h, max_overlay_h);
-    const int overlay_y = input_y - chips_h - image_h - overlay_h;
+    const int overlay_y = frame_y - overlay_h;
     const int overlay_slot_h = overlay_h;
 
     theme_picker_bounds_ = {};
@@ -323,24 +466,27 @@ void MessageComposer::layout(tuinator::Rect bounds) {
     } else {
         thinking_picker_.layout({0, 0, 0, 0});
     }
-    if (palette_.is_open() && !actor_picker_.is_open() && overlay_slot_h > 0) {
-        palette_.layout({stream.x, overlay_y, stream.width, overlay_slot_h});
-    } else {
+    if (palette_.is_open() && !actor_picker_.is_open()) {
+        palette_.set_anchor_rect(frame_bounds_);
+        // Standalone fallback viewport (overridden by ChatInputBar / AppShell when painting overlay).
+        if (!overlay_hosted_externally_) {
+            palette_.set_viewport_bounds({0, 0, 0, 0});
+            palette_.layout(bounds);
+        }
+    } else if (!overlay_hosted_externally_) {
         palette_.layout({0, 0, 0, 0});
     }
 
+    // All attachments (images + files/packs) share ONE horizontal card row inside the unified frame.
     image_attachments_bounds_ = {};
-    if (image_h > 0) {
-        image_attachments_bounds_ = {stream.x, input_y - chips_h - image_h, stream.width, image_h};
-    }
-
     chips_bounds_ = {};
-    if (!chips_.empty()) {
-        chips_bounds_ = {stream.x, input_y - chips_h, stream.width, chips_h};
+    if (attach_h > 0) {
+        image_attachments_bounds_ = {stream.x + 1, frame_y + 1, std::max(0, stream.width - 2), attach_h};
     }
 
     input_bounds_ = {};
     if (input_ != nullptr) {
+        input_->set_suppress_frame_chrome(attach_h > 0);
         if (input_h > 0) {
             input_bounds_ = {stream.x, input_y, stream.width, input_h};
             input_->layout(input_bounds_);
@@ -377,6 +523,355 @@ void MessageComposer::trigger_submit_or_cancel() {
     }
 }
 
+std::vector<std::size_t> MessageComposer::tool_chip_indices() const {
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < chips_.size(); ++i) {
+        if (composer_chip_is_tool(chips_[i].kind)) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+std::vector<std::size_t> MessageComposer::attach_chip_indices() const {
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < chips_.size(); ++i) {
+        if (!composer_chip_is_tool(chips_[i].kind)) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+bool MessageComposer::has_chip(ComposerChipKind kind, const std::string& id) const {
+    for (const ComposerChip& c : chips_) {
+        if (c.kind == kind && (id.empty() || c.id == id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int MessageComposer::tool_pills_total_width() const {
+    const std::vector<std::size_t> tools = tool_chip_indices();
+    if (tools.empty()) {
+        return 0;
+    }
+    int total = 0;
+    for (std::size_t k = 0; k < tools.size(); ++k) {
+        if (k > 0) {
+            total += 1;
+        }
+        const bool hovered = (static_cast<int>(k) == hovered_tool_chip_);
+        total += settings_ui::pill_width(chip_pill_label(chips_[tools[k]], hovered));
+    }
+    return total;
+}
+
+int MessageComposer::model_trigger_width_for(int max_avail) const {
+    if (input_ == nullptr || input_->model_label().empty() || max_avail < 6) {
+        return 0;
+    }
+    std::string text = std::string(kNfModel) + " " + input_->model_label();
+    if (!input_->thinking_mode().empty()) {
+        text += " · " + input_->thinking_mode();
+    }
+    if (!input_->provider_label().empty()) {
+        text += " · " + input_->provider_label();
+    }
+    text += " ▾";
+    return std::min(max_avail, tuinator::text_display_width(text) + 2);
+}
+
+tuinator::Rect MessageComposer::tool_pill_bounds(std::size_t tool_index) const {
+    if (input_bounds_.width < 20 || input_bounds_.height < 4) {
+        return {};
+    }
+    const std::vector<std::size_t> tools = tool_chip_indices();
+    if (tool_index >= tools.size()) {
+        return {};
+    }
+    const tuinator::Rect send = submit_bounds();
+    const int right_limit = send.x - 9;
+    const tuinator::Rect model_b = model_trigger_bounds();
+    int x = (model_b.width > 0) ? (model_b.x + model_b.width + 1) : (plus_bounds().x + plus_bounds().width + 2);
+    const int y = input_bounds_.y + input_bounds_.height - 2;
+    for (std::size_t k = 0; k < tools.size(); ++k) {
+        const bool hovered = (static_cast<int>(k) == hovered_tool_chip_);
+        const int w = settings_ui::pill_width(chip_pill_label(chips_[tools[k]], hovered));
+        if (x + w > right_limit) {
+            return {};
+        }
+        if (k == tool_index) {
+            return {x, y, w, 1};
+        }
+        x += w + 1;
+    }
+    return {};
+}
+
+tuinator::Rect MessageComposer::attach_chip_bounds(std::size_t attach_index) const {
+    if (image_attachments_bounds_.height <= 0 || image_attachments_bounds_.width <= 0) {
+        return {};
+    }
+    const std::vector<std::size_t> attaches = attach_chip_indices();
+    if (attach_index >= attaches.size()) {
+        return {};
+    }
+    const std::size_t slot = image_attachments_.size() + attach_index;
+    const int x = image_attachments_bounds_.x + 1 + static_cast<int>(slot) * (kComposerImageChipWidth + 1);
+    return {x, image_attachments_bounds_.y, kComposerImageChipWidth, kComposerImageChipHeight};
+}
+
+tuinator::Rect MessageComposer::image_attachment_bounds(std::size_t index) const {
+    return image_attachment_chip_bounds(index);
+}
+
+tuinator::Rect MessageComposer::prompt_frame_bounds() const {
+    return frame_bounds_.width > 0 ? frame_bounds_ : input_bounds_;
+}
+
+tuinator::Rect MessageComposer::palette_panel_bounds() const {
+    return palette_.panel_bounds();
+}
+
+void MessageComposer::set_overlay_hosted_externally(bool hosted) {
+    overlay_hosted_externally_ = hosted;
+}
+
+void MessageComposer::paint_floating_overlay(tuinator::PaintContext& ctx, tuinator::Rect host_bounds) const {
+    if (!palette_.is_open() || actor_picker_.is_open()) {
+        return;
+    }
+    auto* mut_palette = const_cast<ComposerPalette*>(&palette_);
+    mut_palette->set_anchor_rect(prompt_frame_bounds());
+    mut_palette->set_viewport_bounds(host_bounds);
+    mut_palette->layout(host_bounds);
+    palette_.paint(ctx);
+}
+
+bool MessageComposer::handle_floating_overlay_event(const tuinator::Event& event) {
+    if (!palette_.is_open() || actor_picker_.is_open()) {
+        return false;
+    }
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
+        if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release &&
+            plus_hit(local)) {
+            close_palette();
+            return true;
+        }
+    }
+    if (palette_.handle_event(event)) {
+        mark_dirty();
+        return true;
+    }
+    return false;
+}
+
+tuinator::Widget* MessageComposer::floating_overlay_hit_test(tuinator::Point point) {
+    if (!palette_.is_open() || actor_picker_.is_open()) {
+        return nullptr;
+    }
+    return palette_.hit_test(point);
+}
+
+void MessageComposer::set_on_pick_attach_file(std::function<std::string()> handler) {
+    on_pick_attach_file_ = std::move(handler);
+}
+
+void MessageComposer::set_on_pick_attach_folder(std::function<std::string()> handler) {
+    on_pick_attach_folder_ = std::move(handler);
+}
+
+void MessageComposer::set_on_pick_attach_image(std::function<std::string()> handler) {
+    on_pick_attach_image_ = std::move(handler);
+}
+
+void MessageComposer::set_on_request_async_pick(std::function<void(const std::string& kind)> handler) {
+    on_request_async_pick_ = std::move(handler);
+}
+
+void MessageComposer::set_on_attach_error(std::function<void(const std::string&)> handler) {
+    on_attach_error_ = std::move(handler);
+}
+
+void MessageComposer::set_on_attachments_changed(std::function<void()> handler) {
+    on_attachments_changed_ = std::move(handler);
+}
+
+bool MessageComposer::attach_file_path(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path p(path);
+    if (!std::filesystem::exists(p, ec) || !std::filesystem::is_regular_file(p, ec)) {
+        if (on_attach_error_) {
+            on_attach_error_("Could not attach file: " + short_filename(path));
+        }
+        return false;
+    }
+    if (is_image_file_extension(path)) {
+        return async_image_attach_ ? attach_image_path_async(path) : attach_image_path(path);
+    }
+    const std::uint64_t fsize = std::filesystem::file_size(p, ec);
+    std::ifstream in(p);
+    if (!in) {
+        if (on_attach_error_) {
+            on_attach_error_("Could not read file: " + short_filename(path));
+        }
+        return false;
+    }
+    std::ostringstream out;
+    out << in.rdbuf();
+    std::string content = out.str();
+    if (content.size() > 80000) {
+        content.resize(80000);
+        content += "\n… (file truncated)";
+    }
+    const std::string label = short_filename(path);
+    ComposerChip chip{ComposerChipKind::File, path, label, std::move(content), ui_quick_action_code()};
+    chip.size_bytes = ec ? 0 : fsize;
+    add_chip(std::move(chip));
+    if (on_attachments_changed_) {
+        on_attachments_changed_();
+    }
+    return true;
+}
+
+bool MessageComposer::attach_folder_path(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path p(path);
+    if (!std::filesystem::exists(p, ec) || !std::filesystem::is_directory(p, ec)) {
+        return false;
+    }
+    std::ostringstream listing;
+    int count = 0;
+    for (auto it = std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec);
+         it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        if (ec) {
+            ec.clear();
+            continue;
+        }
+        listing << it->path().filename().string();
+        if (it->is_directory(ec)) {
+            listing << "/";
+        }
+        listing << "\n";
+        if (++count >= 200) {
+            listing << "… (truncated)\n";
+            break;
+        }
+    }
+    const std::string label = short_filename(path) + "/";
+    add_chip({ComposerChipKind::File, path, label, listing.str(), ui_quick_action_code()});
+    return true;
+}
+
+bool MessageComposer::attach_image_path(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    const std::optional<tuinator::TerminalImage> image = load_image_file(path);
+    if (!image.has_value()) {
+        if (on_attach_error_) {
+            on_attach_error_("Could not load image: " + short_filename(path));
+        }
+        return false;
+    }
+    std::error_code ec;
+    const std::uint64_t fsize = std::filesystem::file_size(std::filesystem::path(path), ec);
+    add_image_attachment(*image, short_filename(path), path, ec ? 0 : fsize);
+    if (on_attachments_changed_) {
+        on_attachments_changed_();
+    }
+    return true;
+}
+
+bool MessageComposer::attach_image_path_async(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path p(path);
+    if (!std::filesystem::is_regular_file(p, ec) || ec) {
+        if (on_attach_error_) {
+            on_attach_error_("Could not load image: " + short_filename(path));
+        }
+        return false;
+    }
+    const std::uint64_t fsize = std::filesystem::file_size(p, ec);
+    ComposerImageAttachment placeholder;
+    placeholder.id = "img-" + std::to_string(next_image_id_++);
+    placeholder.label = short_filename(path);
+    placeholder.source_path = path;
+    placeholder.size_bytes = ec ? 0 : fsize;
+    placeholder.loading = true;
+    const std::string id = placeholder.id;
+    const std::string label = placeholder.label;
+    image_attachments_.push_back(std::move(placeholder));
+    mark_layout_dirty();
+    mark_dirty();
+    if (on_attachments_changed_) {
+        on_attachments_changed_();
+    }
+
+    auto queue = async_image_queue_;
+    std::thread([queue, id, label, path]() {
+        PendingImageLoad done;
+        done.id = id;
+        done.label = label;
+        done.image = load_image_file(path);
+        done.ok = done.image.has_value() && !done.image->empty();
+        std::lock_guard<std::mutex> lock(queue->mu);
+        queue->completed.push_back(std::move(done));
+    }).detach();
+    return true;
+}
+
+bool MessageComposer::poll_async_image_loads() {
+    std::vector<PendingImageLoad> ready;
+    {
+        std::lock_guard<std::mutex> lock(async_image_queue_->mu);
+        if (async_image_queue_->completed.empty()) {
+            return false;
+        }
+        ready.swap(async_image_queue_->completed);
+    }
+
+    bool changed = false;
+    for (PendingImageLoad& item : ready) {
+        auto it = std::find_if(image_attachments_.begin(), image_attachments_.end(),
+                               [&](const ComposerImageAttachment& a) { return a.id == item.id; });
+        if (it == image_attachments_.end()) {
+            continue;
+        }
+        if (item.ok && item.image.has_value()) {
+            it->image = std::move(*item.image);
+            it->loading = false;
+            changed = true;
+        } else {
+            image_attachments_.erase(it);
+            changed = true;
+            if (on_attach_error_) {
+                on_attach_error_("Could not load image: " + item.label);
+            }
+        }
+    }
+    if (changed) {
+        mark_layout_dirty();
+        mark_dirty();
+        if (on_attachments_changed_) {
+            on_attachments_changed_();
+        }
+    }
+    return changed;
+}
+
 tuinator::Rect MessageComposer::plus_bounds() const {
     if (input_bounds_.width < 6 || input_bounds_.height < 4) {
         return {};
@@ -409,15 +904,17 @@ tuinator::Rect MessageComposer::model_trigger_bounds() const {
     if (avail < 6) {
         return {};
     }
-    std::string text = std::string(kNfModel) + " " + input_->model_label();
-    if (!input_->thinking_mode().empty()) {
-        text += " · " + input_->thinking_mode();
+    int model_max = avail;
+    const int pills_w = tool_pills_total_width();
+    if (pills_w > 0) {
+        // Reserve room for active tool pills right of the model trigger.
+        const int reserved = pills_w + 1;
+        model_max = std::max(std::min(avail, 14), avail - reserved);
     }
-    if (!input_->provider_label().empty()) {
-        text += " · " + input_->provider_label();
+    const int w = model_trigger_width_for(model_max);
+    if (w <= 0) {
+        return {};
     }
-    text += " ▾";
-    const int w = std::min(avail, tuinator::text_display_width(text) + 2);
     return {start_x, plus.y, w, 1};
 }
 
@@ -443,8 +940,8 @@ void MessageComposer::paint_plus_button(tuinator::PaintContext& ctx, tuinator::R
     const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
     tuinator::Style style;
     if (palette_.is_open()) {
-        style.background_rgb = ui_danger();
-        style.foreground_rgb = surface_bg;
+        style.background_rgb = settings_ui::blend_rgb(surface_bg, ui_accent(), 0.22f);
+        style.foreground_rgb = ui_accent();
         style.bold = true;
     } else if (plus_hover_) {
         style.background_rgb = ui_accent();
@@ -632,6 +1129,9 @@ void MessageComposer::paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect 
         draw_seg(suffix, caret_style);
     }
 
+    // Active tool pills (right of model trigger, left of call/mic/send buttons)
+    paint_tool_pills(ctx, input_area, toolbar_y, surface_bg);
+
     // Send / Stop button (right)
     const tuinator::Rect send_abs = submit_bounds();
     if (send_abs.width > 0 && input_ != nullptr) {
@@ -660,27 +1160,54 @@ void MessageComposer::paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect 
     }
 }
 
-void MessageComposer::paint_chips(tuinator::PaintContext& ctx, tuinator::Rect area) const {
-    if (area.width <= 0 || chips_.empty()) {
+void MessageComposer::paint_tool_pills(tuinator::PaintContext& ctx, tuinator::Rect input_area, int toolbar_y,
+                                       tuinator::Rgb surface_bg) const {
+    const std::vector<std::size_t> tools = tool_chip_indices();
+    if (tools.empty()) {
         return;
     }
-    tuinator::Style bg;
-    bg.background_rgb = ui_main_bg();
-    ctx.canvas.fill_rect({0, 0, area.width, area.height}, ' ', bg);
-
-    int x = 1;
-    for (std::size_t i = 0; i < chips_.size(); ++i) {
-        const ComposerChip& chip = chips_[i];
-        tuinator::Style pill = ui_resolve_main_text(theme_.label);
-        pill.background_rgb = ui_badge_bg();
-        pill.foreground_rgb = chip.color;
-        std::string text = " " + chip.label + " × ";
-        const int w = tuinator::text_display_width(text);
-        if (x + w > area.width) {
+    const settings_ui::Palette pal = settings_ui::palette();
+    for (std::size_t k = 0; k < tools.size(); ++k) {
+        const tuinator::Rect pill_abs = tool_pill_bounds(k);
+        if (pill_abs.width <= 0) {
             break;
         }
-        ctx.canvas.draw_text({x, 0}, text, pill);
-        x += w;
+        const bool hovered = (static_cast<int>(k) == hovered_tool_chip_);
+        const ComposerChip& chip = chips_[tools[k]];
+        const std::string label = chip_pill_label(chip, hovered);
+        const tuinator::Rgb pill_bg = hovered
+                                          ? settings_ui::blend_rgb(pal.bg_chip, pal.semantic_danger_fill, 0.25f)
+                                          : settings_ui::blend_rgb(pal.bg_chip, pal.accent_primary, 0.20f);
+        const tuinator::Rgb pill_fg = hovered ? pal.semantic_danger_fill : pal.accent_primary;
+        settings_ui::draw_pill(ctx.canvas, pill_abs.x - input_area.x, toolbar_y, label, pill_bg, pill_fg,
+                               surface_bg, hovered);
+    }
+}
+
+void MessageComposer::paint_chips(tuinator::PaintContext& ctx, tuinator::Rect area) const {
+    const std::vector<std::size_t> attaches = attach_chip_indices();
+    if (area.width <= 0 || attaches.empty()) {
+        return;
+    }
+    const tuinator::Rgb row_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+    tuinator::Style bg;
+    bg.background_rgb = row_bg;
+    ctx.canvas.fill_rect({0, 0, area.width, area.height}, ' ', bg);
+
+    const settings_ui::Palette pal = settings_ui::palette();
+    for (std::size_t k = 0; k < attaches.size(); ++k) {
+        const tuinator::Rect chip_abs = attach_chip_bounds(k);
+        if (chip_abs.width <= 0) {
+            break;
+        }
+        const bool hovered = (static_cast<int>(k) == hovered_attach_chip_);
+        const ComposerChip& chip = chips_[attaches[k]];
+        const std::string label = chip_pill_label(chip, hovered);
+        const tuinator::Rgb pill_bg =
+            hovered ? settings_ui::blend_rgb(pal.bg_chip, pal.semantic_danger_fill, 0.22f)
+                    : settings_ui::blend_rgb(row_bg, pal.accent_primary, 0.14f);
+        const tuinator::Rgb pill_fg = hovered ? pal.semantic_danger_fill : pal.text_primary;
+        settings_ui::draw_pill(ctx.canvas, chip_abs.x - area.x, 0, label, pill_bg, pill_fg, row_bg, hovered);
     }
 }
 
@@ -715,8 +1242,23 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
         paint_in_bounds(actor_picker_bounds_,
                         [&](tuinator::PaintContext& child_ctx) { actor_picker_.paint(child_ctx); });
     }
-    if (palette_.is_open() && !actor_picker_.is_open()) {
-        paint_in_bounds(palette_.bounds(), [&](tuinator::PaintContext& child_ctx) { palette_.paint(child_ctx); });
+
+    const bool has_inside_attachments = image_attachments_bounds_.height > 0 || chips_bounds_.height > 0;
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+
+    if (input_bounds_.width > 0 && input_bounds_.height > 0) {
+        paint_in_bounds(input_bounds_, [&](tuinator::PaintContext& child_ctx) {
+            if (input_ != nullptr) {
+                input_->paint(child_ctx);
+            }
+            if (has_inside_attachments) {
+                // Erase the inner top border row of TextInput so attachments merge seamlessly inside the frame.
+                tuinator::Style clear_st;
+                clear_st.background_rgb = surface_bg;
+                child_ctx.canvas.fill_rect({0, 0, input_bounds_.width, 1}, ' ', clear_st);
+            }
+            paint_toolbar(child_ctx, input_bounds_);
+        });
     }
     if (image_attachments_bounds_.height > 0) {
         paint_in_bounds(image_attachments_bounds_, [&](tuinator::PaintContext& child_ctx) {
@@ -727,12 +1269,12 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
         paint_in_bounds(chips_bounds_,
                         [&](tuinator::PaintContext& child_ctx) { paint_chips(child_ctx, chips_bounds_); });
     }
-    if (input_bounds_.width > 0 && input_bounds_.height > 0) {
-        paint_in_bounds(input_bounds_, [&](tuinator::PaintContext& child_ctx) {
-            if (input_ != nullptr) {
-                input_->paint(child_ctx);
-            }
-            paint_toolbar(child_ctx, input_bounds_);
+    if (has_inside_attachments && frame_bounds_.width > 2 && frame_bounds_.height > 2) {
+        const bool focused = input_ != nullptr && input_->is_focused();
+        const bool rec = input_ != nullptr && input_->is_recording();
+        const bool spk = input_ != nullptr && input_->is_speaking();
+        paint_in_bounds(frame_bounds_, [&](tuinator::PaintContext& child_ctx) {
+            paint_composer_frame_chrome(child_ctx, frame_bounds_.width, frame_bounds_.height, focused, rec, spk);
         });
     }
 }
@@ -953,9 +1495,20 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
         }
     }
 
-    if (palette_.is_open() && palette_.handle_event(event)) {
-        mark_dirty();
-        return true;
+    // Floating overlay event routing when hosted by ChatInputBar / AppShell runs before MessageComposer::handle_event.
+    if (!overlay_hosted_externally_ && palette_.is_open()) {
+        if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+            const tuinator::Point local{mouse->position.x - bounds_.x, mouse->position.y - bounds_.y};
+            if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release &&
+                plus_hit(local)) {
+                close_palette();
+                return true;
+            }
+        }
+        if (palette_.handle_event(event)) {
+            mark_dirty();
+            return true;
+        }
     }
 
     if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
@@ -974,11 +1527,42 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
                 const bool ph = plus_hit(local);
                 const bool mh = model_trigger_hit(local);
                 const bool sh = submit_hit(local);
+
+                int new_tool_hover = -1;
+                const std::vector<std::size_t> tools = tool_chip_indices();
+                for (std::size_t k = 0; k < tools.size(); ++k) {
+                    if (tool_pill_bounds(k).contains(mouse->position)) {
+                        new_tool_hover = static_cast<int>(k);
+                        break;
+                    }
+                }
+
+                int new_attach_hover = -1;
+                const std::vector<std::size_t> attaches = attach_chip_indices();
+                for (std::size_t k = 0; k < attaches.size(); ++k) {
+                    if (attach_chip_bounds(k).contains(mouse->position)) {
+                        new_attach_hover = static_cast<int>(k);
+                        break;
+                    }
+                }
+
+                int new_img_hover = -1;
+                for (std::size_t i = 0; i < image_attachments_.size(); ++i) {
+                    if (image_attachment_chip_bounds(i).contains(mouse->position)) {
+                        new_img_hover = static_cast<int>(i);
+                        break;
+                    }
+                }
+
                 if (ph != plus_hover_ || mh != model_hover_ || sh != submit_hover_ ||
-                    call_mute_hover_ || call_hangup_hover_) {
+                    new_tool_hover != hovered_tool_chip_ || new_attach_hover != hovered_attach_chip_ ||
+                    new_img_hover != hovered_image_index_ || call_mute_hover_ || call_hangup_hover_) {
                     plus_hover_ = ph;
                     model_hover_ = mh;
                     submit_hover_ = sh;
+                    hovered_tool_chip_ = new_tool_hover;
+                    hovered_attach_chip_ = new_attach_hover;
+                    hovered_image_index_ = new_img_hover;
                     call_mute_hover_ = false;
                     call_hangup_hover_ = false;
                     mark_dirty();
@@ -1025,30 +1609,48 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
                 trigger_submit_or_cancel();
                 return true;
             }
-            if (!image_attachments_.empty()) {
+            {
+                const std::vector<std::size_t> tools = tool_chip_indices();
+                for (std::size_t k = 0; k < tools.size(); ++k) {
+                    if (tool_pill_bounds(k).contains(mouse->position)) {
+                        remove_chip_at(tools[k]);
+                        return true;
+                    }
+                }
+            }
+            if (!image_attachments_.empty() || !attach_chip_indices().empty()) {
                 std::size_t index = 0;
                 bool remove_button = false;
                 if (image_attachment_hit(mouse->position, &index, &remove_button)) {
                     if (remove_button) {
                         image_attachments_.erase(image_attachments_.begin() + static_cast<std::ptrdiff_t>(index));
+                        hovered_image_index_ = -1;
                         mark_layout_dirty();
+                        if (on_attachments_changed_) {
+                            on_attachments_changed_();
+                        }
                     } else if (on_image_preview_) {
                         on_image_preview_(image_attachments_[index].image, image_attachments_[index].label);
                     }
                     mark_dirty();
                     return true;
                 }
-            }
-            if (chips_bounds_.contains(local) && !chips_.empty()) {
-                int x = chips_bounds_.x + 1;
-                for (std::size_t i = 0; i < chips_.size(); ++i) {
-                    std::string text = " " + chips_[i].label + " × ";
-                    const int w = tuinator::text_display_width(text);
-                    if (local.x >= x && local.x < x + w) {
-                        remove_chip_at(i);
+                const std::vector<std::size_t> attaches = attach_chip_indices();
+                for (std::size_t k = 0; k < attaches.size(); ++k) {
+                    const tuinator::Rect card = attach_chip_bounds(k);
+                    if (!card.contains(mouse->position)) {
+                        continue;
+                    }
+                    const int local_x = mouse->position.x - card.x;
+                    const int local_y = mouse->position.y - card.y;
+                    if (local_y == 0 && local_x >= card.width - 3) {
+                        remove_chip_at(attaches[k]);
+                        if (on_attachments_changed_) {
+                            on_attachments_changed_();
+                        }
                         return true;
                     }
-                    x += w;
+                    return true;
                 }
             }
         }
@@ -1118,8 +1720,9 @@ void MessageComposer::rebuild_actor_picker_entries() {
     if (host_context_) {
         ctx_cache_ = host_context_();
     }
-    if (!file_index_built_ && !ctx_cache_.work_dir.empty()) {
+    if ((!file_index_built_ || file_index_work_dir_ != ctx_cache_.work_dir) && !ctx_cache_.work_dir.empty()) {
         file_index_ = list_workspace_files(ctx_cache_.work_dir);
+        file_index_work_dir_ = ctx_cache_.work_dir;
         file_index_built_ = true;
     }
 
@@ -1245,6 +1848,8 @@ void MessageComposer::confirm_actor_picker_selection() {
     if (row_id.rfind("actor.", 0) == 0) {
         const std::string id = row_id.substr(6);
         input_->set_value(prefix + "@" + id + " ");
+    } else if (row_id == "pack.__none") {
+        return;
     } else if (row_id.rfind("pack.", 0) == 0) {
         const std::string id = row_id.substr(5);
         std::string label = id;
@@ -1384,8 +1989,9 @@ void MessageComposer::open_palette_with_trigger(const std::string& filter) {
     if (host_context_) {
         ctx_cache_ = host_context_();
     }
-    if (!file_index_built_ && !ctx_cache_.work_dir.empty()) {
+    if ((!file_index_built_ || file_index_work_dir_ != ctx_cache_.work_dir) && !ctx_cache_.work_dir.empty()) {
         file_index_ = list_workspace_files(ctx_cache_.work_dir);
+        file_index_work_dir_ = ctx_cache_.work_dir;
         file_index_built_ = true;
     }
     rebuild_palette_rows(filter);
@@ -1417,125 +2023,245 @@ void MessageComposer::close_palette() {
 
 void MessageComposer::rebuild_palette_rows(const std::string& filter) {
     std::vector<ComposerPaletteRow> rows;
-    rows.push_back({"mode.plan", "agent", "⚡", "Plan", "Architecture-first, no edits", "", false, false});
-    rows.push_back({"mode.debug", "agent", "🐞", "Debug", "Trace errors and root cause", "", false, false});
-    rows.push_back({"mode.ask", "agent", "💬", "Ask", "Read-only answers", "", false, false});
+
+    // ── ATTACH section (top) ────────────────────────────────────────────────
     {
-        const std::string skills = ui_shell("composer_menu.skills");
-        const std::string hint = ui_shell("composer_menu.skills_hint");
-        rows.push_back({"menu.skills", "agent", "⚡", skills.empty() ? "Skills" : skills,
-                        hint.empty() ? "Force a skill" : hint, "", true, false});
+        ComposerPaletteRow r;
+        r.id = "menu.attach_file";
+        r.section = "attach";
+        r.section_title = "ATTACH";
+        r.icon = kNfFile;
+        r.title = "File or Folder";
+        r.submenu = true;
+        rows.push_back(std::move(r));
     }
-
-    for (const std::string& skill : ctx_cache_.skills) {
-        rows.push_back({"skill." + skill, "menu.skills", "▪", skill, "", "", false, false});
+    {
+        ComposerPaletteRow r;
+        r.id = "attach.browse_file";
+        r.section = "menu.attach_file";
+        r.icon = kNfFile;
+        r.title = "Browse file…";
+        rows.push_back(std::move(r));
     }
-
-    rows.push_back({"menu.files", "context", "📎", "Files & Symbols", "Fuzzy workspace search", "[@]", true, false});
-
-    for (const std::string& packed : ctx_cache_.pack_mentions) {
-        const std::size_t tab = packed.find('\t');
-        if (tab == std::string::npos) {
-            continue;
-        }
-        const std::string id = packed.substr(0, tab);
-        const std::string label = packed.substr(tab + 1);
-        rows.push_back({"pack." + id, "menu.files", "📚", label, id, "", false, false});
+    {
+        ComposerPaletteRow r;
+        r.id = "attach.browse_folder";
+        r.section = "menu.attach_file";
+        r.icon = kNfFolder;
+        r.title = "Browse folder…";
+        rows.push_back(std::move(r));
     }
-
-    rows.push_back({"menu.templates", "agent", "🎭", "Templates", "/template", "", true, false});
-    rows.push_back({"menu.actors", "agent", "🎭", "Actors", "@", "", true, false});
-    for (const std::string& packed : ctx_cache_.template_mentions) {
-        const std::size_t tab = packed.find('\t');
-        if (tab == std::string::npos) {
-            continue;
-        }
-        const std::string id = packed.substr(0, tab);
-        const std::string label = packed.substr(tab + 1);
-        rows.push_back({"template." + id, "menu.templates", "🎭", label, id, "", false, false});
-        rows.push_back({"actor." + id, "menu.actors", "🎭", label, "@" + id, "", false, false});
-    }
-
-    rows.push_back({"menu.graph", "agent", "🗺️", "Guided graph", "/graph", "", true, false});
-    rows.push_back({"graph.list", "menu.graph", "", "List graphs", "/graph list", "", false, false});
-    rows.push_back({"graph.load.demo", "menu.graph", "", "Load demo-forge", "/graph load demo-forge", "", false, false});
-    rows.push_back({"graph.status", "menu.graph", "", "Graph status", "/graph status", "", false, false});
-    rows.push_back({"menu.council", "agent", "👥", "Council", "/council", "", true, false});
-    rows.push_back({"council.list", "menu.council", "", "List actors", "/council", "", false, false});
-    rows.push_back({"council.on", "menu.council", "", "Enable council", "/council on", "", false, false});
-    rows.push_back({"council.off", "menu.council", "", "Disable council", "/council off", "", false, false});
-    for (const std::string& packed : ctx_cache_.template_mentions) {
-        const std::size_t tab = packed.find('\t');
-        if (tab == std::string::npos) {
-            continue;
-        }
-        const std::string id = packed.substr(0, tab);
-        const std::string label = packed.substr(tab + 1);
-        rows.push_back({"council.add." + id, "menu.council", "➕", "Add " + label, id, "", false, false});
-    }
-
-    std::vector<std::string> file_lines;
-    std::vector<std::string> file_meta;
-    for (const WorkspaceFileEntry& entry : file_index_) {
-        file_lines.push_back(entry.display);
-        file_meta.push_back(entry.path);
-    }
-    std::vector<int> file_hits = skim_fuzzy_filter_indices(filter, file_lines, file_meta, file_meta);
     int shown = 0;
-    for (int idx : file_hits) {
-        if (idx < 0 || idx >= static_cast<int>(file_index_.size())) {
-            continue;
-        }
-        if (++shown > 40) {
+    for (const WorkspaceFileEntry& entry : file_index_) {
+        if (++shown > 24) {
             break;
         }
-        const WorkspaceFileEntry& entry = file_index_[static_cast<std::size_t>(idx)];
-        rows.push_back({"file." + entry.path, "menu.files", "📄", entry.display, "", "", false, false});
+        ComposerPaletteRow r;
+        r.id = "file." + entry.path;
+        r.section = "menu.attach_file";
+        r.icon = kNfFile;
+        r.title = entry.display;
+        rows.push_back(std::move(r));
     }
 
-    char git_sub[64];
-    if (ctx_cache_.git.valid && ctx_cache_.git.uncommitted > 0) {
-        std::snprintf(git_sub, sizeof(git_sub), "%d uncommitted change%s", ctx_cache_.git.uncommitted,
-                      ctx_cache_.git.uncommitted == 1 ? "" : "s");
-    } else {
-        std::snprintf(git_sub, sizeof(git_sub), "No local changes");
-    }
-    rows.push_back({"ctx.git", "context", "⑂", "Git diff", git_sub, "", false, false});
-    rows.push_back({"ctx.clipboard", "context", "📋", "Clipboard", "Paste as context", "", false, false});
-    rows.push_back({"ctx.terminal", "context", ">_", "Last build output", "TAIJI_LAST_BUILD_LOG", "", false, false});
-
-    rows.push_back({"menu.thinking", "runtime", "🧠", "Thinking / reasoning", pending_cot_.empty() ? "default" : pending_cot_,
-                    "", true, false});
-    rows.push_back({"thinking.off", "menu.thinking", "", "Off", "", "", false, false});
-    rows.push_back({"thinking.low", "menu.thinking", "", "Low", "", "", false, false});
-    rows.push_back({"thinking.high", "menu.thinking", "", "High", "", "", false, false});
-
-    const int mcp_active = static_cast<int>(ctx_cache_.mcp_enabled.size());
-    char mcp_sub[32];
-    std::snprintf(mcp_sub, sizeof(mcp_sub), "%d active", mcp_active);
     {
-        const std::string mcp_label = ui_shell("composer_menu.mcp_servers");
-        rows.push_back({"menu.mcp", "runtime", "🔌", mcp_label.empty() ? "MCP servers" : mcp_label, mcp_sub, "", true,
-                        false});
+        ComposerPaletteRow r;
+        r.id = "menu.attach_image";
+        r.section = "attach";
+        r.icon = kNfImage;
+        r.title = "Image";
+        r.submenu = true;
+        rows.push_back(std::move(r));
     }
-    for (const std::string& server : ctx_cache_.mcp_servers) {
-        const bool enabled =
-            std::find(ctx_cache_.mcp_enabled.begin(), ctx_cache_.mcp_enabled.end(), server) !=
-                ctx_cache_.mcp_enabled.end() ||
-            std::find(pending_mcp_enabled_.begin(), pending_mcp_enabled_.end(), server) != pending_mcp_enabled_.end();
-        rows.push_back({"mcp." + server, "menu.mcp", "", server, "", "", false, enabled});
+    {
+        ComposerPaletteRow r;
+        r.id = "attach.image_clipboard";
+        r.section = "menu.attach_image";
+        r.icon = kNfImage;
+        r.title = "Paste from clipboard";
+        if (ctx_cache_.clipboard_has_image) {
+            r.hint = "ready";
+        }
+        rows.push_back(std::move(r));
+    }
+    {
+        ComposerPaletteRow r;
+        r.id = "attach.image_browse";
+        r.section = "menu.attach_image";
+        r.icon = kNfFolder;
+        r.title = "Browse image…";
+        rows.push_back(std::move(r));
     }
 
-    std::string model_title = ctx_cache_.model.empty() ? "Model" : ctx_cache_.model;
-    rows.push_back({"menu.model", "runtime", "🤖", "Model switcher", model_title, "", true, false});
-    rows.push_back({"model.keep", "menu.model", "", "Keep current model", model_title, "", false, false});
+    {
+        ComposerPaletteRow r;
+        r.id = "menu.attach_pack";
+        r.section = "attach";
+        r.icon = kNfBook;
+        r.title = "Pack";
+        r.submenu = true;
+        rows.push_back(std::move(r));
+    }
+    std::vector<std::string> seen_packs;
+    auto push_pack_list = [&](const std::vector<std::string>& entries, const char* scope_hint) {
+        for (const std::string& packed : entries) {
+            const std::size_t tab = packed.find('\t');
+            if (tab == std::string::npos) {
+                continue;
+            }
+            const std::string id = packed.substr(0, tab);
+            const std::string label = packed.substr(tab + 1);
+            if (id.empty() || std::find(seen_packs.begin(), seen_packs.end(), id) != seen_packs.end()) {
+                continue;
+            }
+            seen_packs.push_back(id);
+            ComposerPaletteRow r;
+            r.id = "pack." + id;
+            r.section = "menu.attach_pack";
+            r.icon = kNfBook;
+            r.title = label;
+            r.subtitle = id;
+            if (scope_hint != nullptr) {
+                r.hint = scope_hint;
+            }
+            rows.push_back(std::move(r));
+        }
+    };
+    push_pack_list(ctx_cache_.local_packs, "local");
+    push_pack_list(ctx_cache_.global_packs, "global");
+    if (seen_packs.empty()) {
+        push_pack_list(ctx_cache_.pack_mentions, nullptr);
+    }
+    if (seen_packs.empty()) {
+        ComposerPaletteRow r;
+        r.id = "pack.__none";
+        r.section = "menu.attach_pack";
+        r.title = "No packs";
+        rows.push_back(std::move(r));
+    }
+
+    // ── TOOLS section (bottom, mutually exclusive) ──────────────────────────
+    {
+        ComposerPaletteRow r;
+        r.id = "tool.web_search";
+        r.section = "tools";
+        r.section_title = "TOOLS";
+        r.icon = kNfWeb;
+        r.title = "Web Search";
+        r.active = has_chip(ComposerChipKind::WebSearch, "web_search");
+        r.separator_before = true;
+        rows.push_back(std::move(r));
+    }
+    {
+        ComposerPaletteRow r;
+        r.id = "tool.deep_research";
+        r.section = "tools";
+        r.icon = kNfSearch;
+        r.title = "Deep Research";
+        r.active = has_chip(ComposerChipKind::DeepResearch, "deep_research");
+        rows.push_back(std::move(r));
+    }
+    {
+        ComposerPaletteRow r;
+        r.id = "tool.create_image";
+        r.section = "tools";
+        r.icon = kNfPalette;
+        r.title = "Create Image";
+        r.active = has_chip(ComposerChipKind::CreateImage, "create_image");
+        rows.push_back(std::move(r));
+    }
 
     palette_.set_rows(std::move(rows));
     palette_.set_filter(filter);
 }
 
+void MessageComposer::toggle_tool_chip(ComposerChip chip) {
+    const bool already_active = has_chip(chip.kind, chip.id);
+    if (is_exclusive_composer_tool(chip.kind)) {
+        // TOOLS are mutually exclusive: selecting one clears any other active tool.
+        chips_.erase(std::remove_if(chips_.begin(), chips_.end(),
+                                    [](const ComposerChip& c) { return is_exclusive_composer_tool(c.kind); }),
+                     chips_.end());
+        hovered_tool_chip_ = -1;
+        if (!already_active) {
+            chips_.push_back(std::move(chip));
+        }
+    } else {
+        auto it = std::find_if(chips_.begin(), chips_.end(),
+                               [&](const ComposerChip& c) { return c.kind == chip.kind && c.id == chip.id; });
+        if (it != chips_.end()) {
+            chips_.erase(it);
+            hovered_tool_chip_ = -1;
+        } else {
+            chips_.push_back(std::move(chip));
+        }
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
 void MessageComposer::handle_palette_select(const std::string& row_id) {
-    if (row_id == "mode.plan") {
+    if (row_id == "attach.browse_file") {
+        close_palette();
+        if (on_request_async_pick_) {
+            on_request_async_pick_("file");
+            return;
+        }
+        if (on_pick_attach_file_) {
+            const std::string path = on_pick_attach_file_();
+            if (!path.empty()) {
+                attach_file_path(path);
+            }
+        }
+        return;
+    } else if (row_id == "attach.browse_folder") {
+        close_palette();
+        if (on_request_async_pick_) {
+            on_request_async_pick_("folder");
+            return;
+        }
+        if (on_pick_attach_folder_) {
+            const std::string path = on_pick_attach_folder_();
+            if (!path.empty()) {
+                attach_folder_path(path);
+            }
+        }
+        return;
+    } else if (row_id == "attach.image_clipboard") {
+        const bool ok = try_import_clipboard_image();
+        close_palette();
+        if (ok && on_attachments_changed_) {
+            on_attachments_changed_();
+        } else if (!ok && on_attach_error_) {
+            on_attach_error_("No image found in clipboard");
+        }
+        return;
+    } else if (row_id == "attach.image_browse") {
+        close_palette();
+        if (on_request_async_pick_) {
+            on_request_async_pick_("image");
+            return;
+        }
+        if (on_pick_attach_image_) {
+            const std::string path = on_pick_attach_image_();
+            if (!path.empty()) {
+                attach_image_path(path);
+            }
+        }
+        return;
+    } else if (row_id == "tool.web_search") {
+        toggle_tool_chip({ComposerChipKind::WebSearch, "web_search", "Web Search", "", ui_accent()});
+        close_palette();
+        return;
+    } else if (row_id == "tool.deep_research") {
+        toggle_tool_chip({ComposerChipKind::DeepResearch, "deep_research", "Deep Research", "", ui_accent()});
+        close_palette();
+        return;
+    } else if (row_id == "tool.create_image") {
+        toggle_tool_chip({ComposerChipKind::CreateImage, "create_image", "Create Image", "", ui_accent()});
+        close_palette();
+        return;
+    } else if (row_id == "mode.plan") {
         replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "plan", "Plan", "", ui_accent()});
     } else if (row_id == "mode.debug") {
         replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "debug", "Debug", "", ui_accent()});
@@ -1543,7 +2269,9 @@ void MessageComposer::handle_palette_select(const std::string& row_id) {
         replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "ask", "Ask", "", ui_accent()});
     } else if (row_id.rfind("skill.", 0) == 0) {
         const std::string name = row_id.substr(6);
-        add_chip({ComposerChipKind::Skill, name, name, "", ui_status_warn()});
+        toggle_tool_chip({ComposerChipKind::Skill, name, name, "", ui_accent()});
+        close_palette();
+        return;
     } else if (row_id.rfind("template.", 0) == 0) {
         const std::string id = row_id.substr(9);
         if (on_submit_) {
@@ -1567,6 +2295,8 @@ void MessageComposer::handle_palette_select(const std::string& row_id) {
                 on_submit_("/council add " + id);
             }
         }
+    } else if (row_id == "pack.__none") {
+        return;
     } else if (row_id.rfind("pack.", 0) == 0) {
         const std::string id = row_id.substr(5);
         std::string label = id;
@@ -1577,8 +2307,21 @@ void MessageComposer::handle_palette_select(const std::string& row_id) {
         add_chip({ComposerChipKind::Context, id, label, "", ui_status_warn()});
     } else if (row_id.rfind("file.", 0) == 0) {
         const std::string path = row_id.substr(5);
+        const std::string full = ctx_cache_.work_dir.empty() ? path : (ctx_cache_.work_dir + "/" + path);
+        if (is_image_file_extension(full)) {
+            const bool started = async_image_attach_ ? attach_image_path_async(full) : attach_image_path(full);
+            if (started) {
+                close_palette();
+                return;
+            }
+        }
+        std::error_code ec;
+        const std::uint64_t fsize = std::filesystem::file_size(std::filesystem::path(full), ec);
         const std::string snippet = read_file_snippet(path);
-        add_chip({ComposerChipKind::File, path, path, snippet, ui_quick_action_code()});
+        const std::string label = short_filename(path);
+        ComposerChip chip{ComposerChipKind::File, path, label, snippet, ui_quick_action_code()};
+        chip.size_bytes = ec ? 0 : fsize;
+        add_chip(std::move(chip));
     } else if (row_id == "ctx.git") {
         const std::string diff = capture_git_diff(ctx_cache_.work_dir);
         add_chip({ComposerChipKind::GitDiff, "git", "Git diff", diff, ui_quick_action_git()});
@@ -1640,6 +2383,8 @@ void MessageComposer::remove_chip_at(std::size_t index) {
     }
     const ComposerChip removed = chips_[index];
     chips_.erase(chips_.begin() + static_cast<std::ptrdiff_t>(index));
+    hovered_tool_chip_ = -1;
+    hovered_attach_chip_ = -1;
     if (removed.kind == ComposerChipKind::McpFilter) {
         pending_mcp_enabled_.erase(
             std::remove(pending_mcp_enabled_.begin(), pending_mcp_enabled_.end(), removed.id),
@@ -1962,7 +2707,7 @@ std::string MessageComposer::read_file_snippet(const std::string& rel_path) cons
 }
 
 int MessageComposer::image_attachment_bar_height() const {
-    return image_attachments_.empty() ? 0 : kComposerImageChipHeight;
+    return (image_attachments_.empty() && attach_chip_indices().empty()) ? 0 : kComposerImageChipHeight;
 }
 
 tuinator::Rect MessageComposer::image_attachment_chip_bounds(std::size_t index) const {
@@ -1984,59 +2729,127 @@ bool MessageComposer::image_attachment_hit(tuinator::Point global, std::size_t* 
         }
         *index = i;
         const tuinator::Point local{global.x - chip.x, global.y - chip.y};
-        *remove_button = local.y == 0 && local.x >= chip.width - 2;
+        *remove_button = local.y == 0 && local.x >= chip.width - 3;
         return true;
     }
     return false;
 }
 
 void MessageComposer::paint_image_attachments(tuinator::PaintContext& ctx, tuinator::Rect area) const {
-    if (area.width <= 0 || area.height <= 0 || image_attachments_.empty()) {
+    const std::vector<std::size_t> attaches = attach_chip_indices();
+    if (area.width <= 0 || area.height <= 0 || (image_attachments_.empty() && attaches.empty())) {
         return;
     }
 
+    const tuinator::Rgb canvas_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
+    const tuinator::Rgb accent = ui_accent();
     tuinator::Style bg;
-    bg.background_rgb = ui_main_bg();
+    bg.background_rgb = canvas_bg;
     ctx.canvas.fill_rect({0, 0, area.width, area.height}, ' ', bg);
 
-    tuinator::Style frame;
-    frame.foreground_rgb = ui_border_chrome();
-    frame.background_rgb = ui_main_bg();
-    tuinator::Style label = ui_resolve_main_text(theme_.label);
-    label.background_rgb = ui_main_bg();
-    label.foreground_rgb = ui_secondary_text();
-    tuinator::Style close = label;
-    close.foreground_rgb = ui_danger();
-    close.bold = true;
+    auto draw_card_chrome = [&](const tuinator::Rect& chip, bool hovered, const std::string& icon,
+                                const std::string& name, const std::string& meta) {
+        const tuinator::Rgb fill_rgb = solid_card_bg(canvas_bg, hovered);
+        tuinator::Style fill;
+        fill.background_rgb = fill_rgb;
+        fill.foreground_rgb = ui_text();
+        // Solid borderless card (no draw_box!).
+        ctx.canvas.fill_rect(chip, ' ', fill);
+
+        tuinator::Style icon_st = fill;
+        icon_st.foreground_rgb = accent;
+        tuinator::Style label_st = fill;
+        label_st.foreground_rgb = ui_text();
+        tuinator::Style meta_st = fill;
+        meta_st.foreground_rgb = ui_secondary_text();
+        meta_st.dim = true;
+        tuinator::Style trash_st = fill;
+        trash_st.foreground_rgb = ui_danger();
+        trash_st.bold = true;
+
+        const std::string icon_prefix = icon.empty() ? std::string{} : (icon + " ");
+        const int icon_w = tuinator::text_display_width(icon_prefix);
+        const int reserve_right = hovered ? 3 : 1;
+        const int max_label_w = std::max(0, chip.width - 2 - icon_w - reserve_right);
+        std::string caption = name;
+        if (tuinator::text_display_width(caption) > max_label_w && max_label_w > 1) {
+            const std::size_t bytes = tuinator::text_byte_length_for_width(caption, max_label_w - 1);
+            caption = caption.substr(0, bytes) + "…";
+        }
+        if (!icon_prefix.empty()) {
+            ctx.canvas.draw_text({chip.x + 1, chip.y}, icon_prefix, icon_st);
+        }
+        if (!caption.empty() && max_label_w > 0) {
+            ctx.canvas.draw_text({chip.x + 1 + icon_w, chip.y}, caption, label_st);
+        }
+        if (hovered) {
+            ctx.canvas.draw_text({chip.x + chip.width - 2, chip.y}, kNfTrash, trash_st);
+        }
+        if (!meta.empty()) {
+            const int meta_max = std::max(0, chip.width - 2);
+            std::string m = meta;
+            if (tuinator::text_display_width(m) > meta_max && meta_max > 1) {
+                const std::size_t bytes = tuinator::text_byte_length_for_width(m, meta_max - 1);
+                m = m.substr(0, bytes) + "…";
+            }
+            ctx.canvas.draw_text({chip.x + 1, chip.y + chip.height - 1}, m, meta_st);
+        }
+        return fill;
+    };
 
     int x = 1;
-    for (const ComposerImageAttachment& attachment : image_attachments_) {
+    // 1. Image cards
+    for (std::size_t i = 0; i < image_attachments_.size(); ++i) {
+        const ComposerImageAttachment& attachment = image_attachments_[i];
         if (x + kComposerImageChipWidth > area.width) {
             break;
         }
-
+        const bool hovered = (static_cast<int>(i) == hovered_image_index_);
         const tuinator::Rect chip{x, 0, kComposerImageChipWidth, kComposerImageChipHeight};
-        ctx.canvas.draw_text({chip.x + chip.width - 2, chip.y}, "×", close);
+        const std::string meta = attachment.size_bytes > 0 ? format_size_short(attachment.size_bytes) : std::string{};
+        const tuinator::Style fill = draw_card_chrome(chip, hovered, kNfImage, attachment.label, meta);
 
-        std::string caption = attachment.label;
-        const int max_label_w = chip.width - 3;
-        while (!caption.empty() && tuinator::text_display_width(caption) > max_label_w) {
-            caption.pop_back();
-        }
-        if (!caption.empty()) {
-            ctx.canvas.draw_text({chip.x + 1, chip.y}, caption, label);
-        }
-
-        if (!attachment.image.empty()) {
-            ctx.canvas.draw_image({chip.x + 1, chip.y + 1}, {kComposerImageThumbCols, kComposerImageThumbRows},
+        if (attachment.loading) {
+            const std::string msg = "Loading…";
+            const int msg_w = tuinator::text_display_width(msg);
+            const int mx = chip.x + std::max(1, (chip.width - msg_w) / 2);
+            tuinator::Style load_st = fill;
+            load_st.foreground_rgb = ui_secondary_text();
+            load_st.dim = true;
+            ctx.canvas.draw_text({mx, chip.y + 2}, msg, load_st);
+        } else if (!attachment.image.empty()) {
+            const int img_x = chip.x + std::max(1, (chip.width - kComposerImageThumbCols) / 2);
+            ctx.canvas.draw_image({img_x, chip.y + 1}, {kComposerImageThumbCols, kComposerImageThumbRows},
                                   attachment.image);
         }
+        x += kComposerImageChipWidth + 1;
+    }
+
+    // 2. File / Pack / Context cards side-by-side on the exact same row
+    for (std::size_t k = 0; k < attaches.size(); ++k) {
+        const ComposerChip& c = chips_[attaches[k]];
+        if (x + kComposerImageChipWidth > area.width) {
+            break;
+        }
+        const bool hovered = (static_cast<int>(k) == hovered_attach_chip_);
+        const tuinator::Rect chip{x, 0, kComposerImageChipWidth, kComposerImageChipHeight};
+        const std::string meta = c.size_bytes > 0 ? format_size_short(c.size_bytes) : std::string{};
+        const tuinator::Style fill = draw_card_chrome(chip, hovered, chip_icon_glyph(c.kind), c.label, meta);
+
+        const std::string badge = attachment_type_badge(c);
+        const int badge_w = tuinator::text_display_width(badge);
+        const int bx = chip.x + std::max(1, (chip.width - badge_w) / 2);
+        tuinator::Style badge_st = fill;
+        badge_st.foreground_rgb = accent;
+        badge_st.bold = true;
+        ctx.canvas.draw_text({bx, chip.y + 2}, badge, badge_st);
 
         x += kComposerImageChipWidth + 1;
     }
 }
 
-void MessageComposer::add_image_attachment(tuinator::TerminalImage image, std::string label, std::string source_path) {
+void MessageComposer::add_image_attachment(tuinator::TerminalImage image, std::string label, std::string source_path,
+                                           std::uint64_t size_bytes) {
     if (image.empty()) {
         return;
     }
@@ -2047,7 +2860,15 @@ void MessageComposer::add_image_attachment(tuinator::TerminalImage image, std::s
     ComposerImageAttachment attachment;
     attachment.id = "img-" + std::to_string(next_image_id_++);
     attachment.label = std::move(label);
+    if (size_bytes == 0 && !source_path.empty()) {
+        std::error_code ec;
+        const std::uint64_t fsize = std::filesystem::file_size(std::filesystem::path(source_path), ec);
+        if (!ec) {
+            size_bytes = fsize;
+        }
+    }
     attachment.source_path = std::move(source_path);
+    attachment.size_bytes = size_bytes;
     attachment.image = std::move(image);
     image_attachments_.push_back(std::move(attachment));
     mark_layout_dirty();

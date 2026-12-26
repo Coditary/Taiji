@@ -261,6 +261,14 @@ void ChatTextInput::set_bottom_toolbar_rows(int rows) {
     mark_dirty();
 }
 
+void ChatTextInput::set_suppress_frame_chrome(bool suppress) {
+    if (suppress_frame_chrome_ == suppress) {
+        return;
+    }
+    suppress_frame_chrome_ = suppress;
+    mark_dirty();
+}
+
 void ChatTextInput::tick_chrome(int dt_ms) {
     chrome_anim_ms_ = (chrome_anim_ms_ + dt_ms) % 600000;
     if (chrome_busy_ || call_active_) {
@@ -511,8 +519,8 @@ void ChatTextInput::paint_chrome_animation(tuinator::PaintContext& ctx) const {
 }
 
 void paint_composer_frame_chrome(tuinator::PaintContext& ctx, int w, int h, bool focused,
-                                 bool recording = false, bool speaking = false,
-                                 std::optional<tuinator::Rgb> border_override = std::nullopt) {
+                                 bool recording, bool speaking,
+                                 std::optional<tuinator::Rgb> border_override) {
     if (w < 3 || h < 3) {
         return;
     }
@@ -817,15 +825,17 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
 
     tuinator::TextInput::paint(input_ctx);
     paint_border_label(ctx);
-    if (composer_mode) {
+    if (composer_mode && !suppress_frame_chrome_) {
         paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_);
     }
     if (composer_mode && recording_) {
         paint_recording_border_label(ctx);
     }
-    paint_chrome_animation(ctx);
-    if (composer_mode && ui_corners_rounded() && top_junction_left_ > 0 && top_junction_right_ > top_junction_left_ &&
-        top_junction_right_ < bounds_.width - 1) {
+    if (!suppress_frame_chrome_) {
+        paint_chrome_animation(ctx);
+    }
+    if (composer_mode && !suppress_frame_chrome_ && ui_corners_rounded() && top_junction_left_ > 0 &&
+        top_junction_right_ > top_junction_left_ && top_junction_right_ < bounds_.width - 1) {
         tuinator::Style tee;
         tee.background_rgb = ui_main_bg();
         tee.foreground_rgb = (recording_ && speaking_) ? ui_danger() : (recording_ ? ui_accent() : ui_border_chrome());

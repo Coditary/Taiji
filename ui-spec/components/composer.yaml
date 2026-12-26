@@ -48,18 +48,29 @@ message_composer:
         - id: composer_palette
           test_id: composer.palette
           trigger: "plus_button"
-          sections: [mode, skills, files_and_symbols, templates, actors, guided_graph, council, git_diff, clipboard, terminal_output, thinking, mcp_servers, model_switcher]
+          show_title: false
+          alignment: floating_overlay_flush_above_input_left
+          submenu_alignment: docked_flush_right_aligned_to_parent_or_bottom
+          style: native_bg_amber_border_accent_bar_no_title
+          padding: { top: 0, bottom: 0, left: 2, right: 2 }
+          no_layout_shift: true
+          sections:
+            attach: [file_or_folder, image, pack]
+            tools: [web_search, deep_research, create_image]
+          tools_exclusive: true
 
     - id: image_attachments_bar
       optional: true
-      visible_when: "image_attachments.length > 0"
-      item_anatomy: [thumbnail, filename, remove_button("×")]
+      placement: inside_prompt_frame_top
+      visible_when: "image_attachments.length > 0 || attachment_chips.length > 0"
+      item_anatomy: [borderless_solid_card, icon, filename, thumbnail_or_type_badge, size_meta, hover_trash_button]
       on_thumbnail_click: open_composer_image_modal
 
     - id: chips_bar
       optional: true
-      visible_when: "context_chips.length > 0"
-      item_anatomy: "[label, remove_button('×')]"
+      placement: inside_prompt_frame_top_same_row
+      visible_when: "attachment_chips.length > 0"
+      item_anatomy: "[borderless_solid_card(icon, filename, type_badge, size_meta), hover_trash_button]"
 
     - id: prompt_frame
       framed: true
@@ -79,12 +90,21 @@ message_composer:
 
       row:
         # Exact left-to-right control order inside the prompt frame
-        order: [plus_button, model_trigger, text_input, call_button, speech_mic_button, submit_button]
+        order: [plus_button, model_trigger, active_tool_pills, text_input, call_button, speech_mic_button, submit_button]
+
+        active_tool_pills:
+          optional: true
+          visible_when: "tool_chips.length > 0"
+          placement: right_of_model_trigger_left_of_call_button
+          style: settings_rounded_pill
+          item_anatomy: "[pill(icon, label), hover_remove_button('×')]"
+          action: remove_tool_on_click
 
         plus_button:
           test_id: composer.prompt.plus
           label_closed: "+"
           label_open: "×"
+          open_tone: accent_tint
           action: toggle_composer_palette
           invariants:
             - "Must either open a palette/menu or be hidden until wired — never a dead button."

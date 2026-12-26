@@ -253,11 +253,36 @@ void ChatInputBar::paint(tuinator::PaintContext& ctx) const {
         };
         ctx.with_clip(local, [&](tuinator::PaintContext& mic_ctx) { mic_->paint(mic_ctx); });
     }
+    if (column_ != nullptr) {
+        MessageComposer* mc = nullptr;
+        column_->for_each_descendant([&](tuinator::Widget* w) {
+            if (mc == nullptr) {
+                mc = dynamic_cast<MessageComposer*>(w);
+            }
+        });
+        if (mc != nullptr && !mc->overlay_hosted_externally() && mc->has_floating_overlay_open()) {
+            mc->paint_floating_overlay(ctx, bounds_);
+        }
+    }
 }
 
 bool ChatInputBar::handle_event(const tuinator::Event& event) {
     if (read_only_) {
         return false;
+    }
+    if (column_ != nullptr) {
+        MessageComposer* mc = nullptr;
+        column_->for_each_descendant([&](tuinator::Widget* w) {
+            if (mc == nullptr) {
+                mc = dynamic_cast<MessageComposer*>(w);
+            }
+        });
+        if (mc != nullptr && !mc->overlay_hosted_externally() && mc->has_floating_overlay_open()) {
+            if (mc->handle_floating_overlay_event(event)) {
+                mark_dirty();
+                return true;
+            }
+        }
     }
     if (call_button_ != nullptr && call_button_->handle_event(event)) {
         return true;
@@ -274,6 +299,19 @@ bool ChatInputBar::handle_event(const tuinator::Event& event) {
 tuinator::Widget* ChatInputBar::hit_test(tuinator::Point point) {
     if (read_only_) {
         return bounds_.contains(point) ? this : nullptr;
+    }
+    if (column_ != nullptr) {
+        MessageComposer* mc = nullptr;
+        column_->for_each_descendant([&](tuinator::Widget* w) {
+            if (mc == nullptr) {
+                mc = dynamic_cast<MessageComposer*>(w);
+            }
+        });
+        if (mc != nullptr && !mc->overlay_hosted_externally() && mc->has_floating_overlay_open()) {
+            if (tuinator::Widget* hit = mc->floating_overlay_hit_test(point)) {
+                return hit;
+            }
+        }
     }
     if (call_button_ != nullptr) {
         if (tuinator::Widget* hit = call_button_->hit_test(point)) {

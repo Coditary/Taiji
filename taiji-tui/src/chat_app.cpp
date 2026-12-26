@@ -46,6 +46,7 @@
 #include <ctime>
 #include <filesystem>
 #include <sstream>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -159,6 +160,9 @@ class AppShell : public tuinator::Widget {
     void set_artifact_preview_overlay(taiji::ui::TextPreviewOverlay* overlay) {
         artifact_preview_overlay_ = overlay;
     }
+    void set_message_composer(MessageComposer* composer) {
+        message_composer_ = composer;
+    }
 
     bool wants_full_screen() const override { return true; }
 
@@ -242,6 +246,11 @@ class AppShell : public tuinator::Widget {
                 return hit;
             }
         }
+        if (message_composer_ != nullptr && message_composer_->has_floating_overlay_open()) {
+            if (tuinator::Widget* hit = message_composer_->floating_overlay_hit_test(point)) {
+                return hit;
+            }
+        }
         if (!children_.empty()) {
             return children_.front()->hit_test(point);
         }
@@ -264,7 +273,10 @@ class AppShell : public tuinator::Widget {
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             return true;
         }
-        return context_menu_ != nullptr && context_menu_->is_open();
+        if (context_menu_ != nullptr && context_menu_->is_open()) {
+            return true;
+        }
+        return message_composer_ != nullptr && message_composer_->has_floating_overlay_open();
     }
 
     void paint(tuinator::PaintContext& ctx) const override {
@@ -299,6 +311,9 @@ class AppShell : public tuinator::Widget {
         }
         if (context_menu_ != nullptr && context_menu_->is_open()) {
             context_menu_->paint(ctx);
+        }
+        if (message_composer_ != nullptr && message_composer_->has_floating_overlay_open()) {
+            message_composer_->paint_floating_overlay(ctx, bounds_);
         }
     }
 
@@ -338,6 +353,12 @@ class AppShell : public tuinator::Widget {
         }
         if (context_menu_ != nullptr && context_menu_->is_open()) {
             if (context_menu_->handle_event(event)) {
+                mark_dirty();
+                return true;
+            }
+        }
+        if (message_composer_ != nullptr && message_composer_->has_floating_overlay_open()) {
+            if (message_composer_->handle_floating_overlay_event(event)) {
                 mark_dirty();
                 return true;
             }
@@ -389,6 +410,7 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<ComposerImageModal> image_modal_;
     std::unique_ptr<NewProjectModal> new_project_modal_;
     taiji::ui::TextPreviewOverlay* artifact_preview_overlay_ = nullptr;
+    MessageComposer* message_composer_ = nullptr;
     std::function<bool(const tuinator::Event&)> preprocess_event_;
 };
 
@@ -1328,6 +1350,8 @@ void ChatApp::set_root() {
     auto message_composer =
         std::make_unique<MessageComposer>(input_options, input_style_, input_focused_style_, theme_);
     message_composer_ = message_composer.get();
+    message_composer_->set_overlay_hosted_externally(true);
+    shell->set_message_composer(message_composer_);
     message_composer_->set_theme_picker_shortcut(key_open_theme_picker_);
     input_ = message_composer_->text_input();
     input_->set_on_change([this](const std::string& value) {
@@ -1346,8 +1370,92 @@ void ChatApp::set_root() {
         app_.invalidate();
     });
     message_composer_->set_host_context([this]() { return build_message_composer_context(); });
-    message_composer_->set_on_palette_open_changed([this](bool /*open*/) {
+    message_composer_->set_async_image_attach(true);
+    message_composer_->set_on_request_async_pick([this](const std::string& kind) {
+        launch_async_attach_picker(kind);
+    });
+    message_composer_->set_on_pick_attach_folder([this]() -> std::string {
+        const auto picked = pick_repo_directory();
+        return picked.has_value() ? *picked : std::string{};
+    });
+    message_composer_->set_on_pick_attach_file([]() -> std::string {
+        auto run_cmd = [](const char* command, int* exit_code) -> std::string {
+            FILE* pipe = popen(command, "r");
+            if (pipe == nullptr) {
+                if (exit_code != nullptr) {
+                    *exit_code = -1;
+                }
+                return {};
+            }
+            std::string line;
+            char buffer[4096];
+            while (const char* chunk = std::fgets(buffer, static_cast<int>(sizeof(buffer)), pipe)) {
+                line += chunk;
+            }
+            const int status = pclose(pipe);
+            if (exit_code != nullptr) {
+                *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            }
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            return line;
+        };
+        int rc = 0;
+        std::string path = run_cmd("zenity --file-selection </dev/null 2>/dev/null", &rc);
+        if (!path.empty() || rc == 1) {
+            return path;
+        }
+        return run_cmd("kdialog --getopenfilename . </dev/null 2>/dev/null", nullptr);
+    });
+    message_composer_->set_on_pick_attach_image([]() -> std::string {
+        auto run_cmd = [](const char* command, int* exit_code) -> std::string {
+            FILE* pipe = popen(command, "r");
+            if (pipe == nullptr) {
+                if (exit_code != nullptr) {
+                    *exit_code = -1;
+                }
+                return {};
+            }
+            std::string line;
+            char buffer[4096];
+            while (const char* chunk = std::fgets(buffer, static_cast<int>(sizeof(buffer)), pipe)) {
+                line += chunk;
+            }
+            const int status = pclose(pipe);
+            if (exit_code != nullptr) {
+                *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            }
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            return line;
+        };
+        int rc = 0;
+        std::string path = run_cmd(
+            "zenity --file-selection --file-filter='Images | *.png *.jpg *.jpeg *.webp *.gif *.bmp' </dev/null 2>/dev/null",
+            &rc);
+        if (!path.empty() || rc == 1) {
+            return path;
+        }
+        return run_cmd("kdialog --getopenfilename . '*.png *.jpg *.jpeg *.webp *.gif *.bmp' </dev/null 2>/dev/null",
+                       nullptr);
+    });
+    message_composer_->set_on_attach_error([this](const std::string& msg) {
+        set_footer_status(msg);
+        app_.repaint_all();
+    });
+    message_composer_->set_on_attachments_changed([this]() {
         sync_prompt_and_chat_layout();
+        app_.repaint_all();
+    });
+    message_composer_->set_on_palette_open_changed([this](bool /*open*/) {
+        // Floating + Attach & Tools menu does NOT shift or resize the chat feed / TAIJI splash.
+        if (message_composer_ != nullptr &&
+            (message_composer_->is_theme_picker_open() || message_composer_->is_model_picker_open() ||
+             message_composer_->is_thinking_picker_open() || message_composer_->is_actor_picker_open())) {
+            sync_prompt_and_chat_layout();
+        }
         if (message_composer_ != nullptr && !message_composer_->is_theme_picker_open()) {
             refresh_input_model_info();
             focus_input();
@@ -2173,6 +2281,8 @@ void ChatApp::poll_updates() {
 
     const bool had_pending_updates = apply_pending_updates();
     const bool had_typing_release = tick_natural_stream_pacing(kPollIntervalMs);
+    const bool had_attach_picks = poll_async_attach_picks();
+    const bool had_async_images = (message_composer_ != nullptr) && message_composer_->poll_async_image_loads();
 
     if (worker_busy_ && has_active_turn_) {
         refresh_turn_view(active_turn_index_);
@@ -2186,8 +2296,8 @@ void ChatApp::poll_updates() {
 
     // Widget mark_dirty() alone does not always reach the terminal backend while
     // idle. Force frames for chat updates and for continuous UI animations (logo shimmer, etc.).
-    if (had_pending_updates || had_typing_release || worker_busy_ || chat_layout_dirty_ ||
-        ui_needs_animation_frame() || settings_open) {
+    if (had_pending_updates || had_typing_release || had_attach_picks || had_async_images || worker_busy_ ||
+        chat_layout_dirty_ || ui_needs_animation_frame() || settings_open) {
         app_.invalidate();
     }
 
@@ -6908,12 +7018,27 @@ MessageComposerHostContext ChatApp::build_message_composer_context() const {
         }
     }
     ctx.git = read_git_workspace_status(ctx.work_dir);
+    ctx.clipboard_has_image = has_clipboard_image();
     ctx.mcp_servers = fetch_mcp_server_names(taiji_handle_);
     ctx.mcp_enabled = ctx.mcp_servers;
     if (taiji_handle_ != 0) {
         ctx.skills = fetch_line_list(taiji_handle_, taiji_skills_list);
         for (const auto& entry : fetch_tab_pairs(taiji_handle_, taiji_pack_mentions)) {
             ctx.pack_mentions.push_back(entry.first + "\t" + entry.second);
+        }
+        if (char* raw_sources = taiji_sources_list(taiji_handle_)) {
+            const auto snap = taiji::sources_ui::parse_sources_list_json(std::string(raw_sources));
+            std::free(raw_sources);
+            for (const auto& p : snap.project_packs) {
+                if (!p.name.empty()) {
+                    ctx.local_packs.push_back(p.name + "\t" + p.name);
+                }
+            }
+            for (const auto& p : snap.global_packs) {
+                if (!p.name.empty()) {
+                    ctx.global_packs.push_back(p.name + "\t" + p.name);
+                }
+            }
         }
         for (const auto& entry : fetch_tab_pairs(taiji_handle_, taiji_template_mentions)) {
             ctx.template_mentions.push_back(entry.first + "\t" + entry.second);
@@ -8970,16 +9095,142 @@ std::optional<std::string> read_picker_line(const char* command) {
 }
 
 std::optional<std::string> pick_directory_dialog() {
-    if (auto path = read_picker_line("zenity --file-selection --directory 2>/dev/null")) {
+    auto run_cmd = [](const char* command, int* exit_code) -> std::string {
+        FILE* pipe = popen(command, "r");
+        if (pipe == nullptr) {
+            if (exit_code != nullptr) {
+                *exit_code = -1;
+            }
+            return {};
+        }
+        std::string line;
+        char buffer[4096];
+        while (const char* chunk = std::fgets(buffer, static_cast<int>(sizeof(buffer)), pipe)) {
+            line += chunk;
+        }
+        const int status = pclose(pipe);
+        if (exit_code != nullptr) {
+            *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        }
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+            line.pop_back();
+        }
+        return line;
+    };
+    int rc = 0;
+    std::string path = run_cmd("zenity --file-selection --directory </dev/null 2>/dev/null", &rc);
+    if (!path.empty()) {
         return path;
     }
-    if (auto path = read_picker_line("kdialog --getexistingdirectory . 2>/dev/null")) {
-        return path;
+    if (rc == 1) {
+        return std::nullopt;
+    }
+    if (auto fallback = read_picker_line("kdialog --getexistingdirectory . </dev/null 2>/dev/null")) {
+        return fallback;
     }
     return std::nullopt;
 }
 
 } // namespace
+
+void ChatApp::launch_async_attach_picker(const std::string& kind) {
+    auto state = async_attach_pick_;
+    bool expected = false;
+    if (!state->busy.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    std::thread([state, kind]() {
+        auto run_cmd = [](const char* command, int* exit_code) -> std::string {
+            FILE* pipe = popen(command, "r");
+            if (pipe == nullptr) {
+                if (exit_code != nullptr) {
+                    *exit_code = -1;
+                }
+                return {};
+            }
+            std::string line;
+            char buffer[4096];
+            while (const char* chunk = std::fgets(buffer, static_cast<int>(sizeof(buffer)), pipe)) {
+                line += chunk;
+            }
+            const int status = pclose(pipe);
+            if (exit_code != nullptr) {
+                *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            }
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            return line;
+        };
+
+        std::string path;
+        int rc = 0;
+        if (kind == "folder") {
+            path = run_cmd("zenity --file-selection --directory </dev/null 2>/dev/null", &rc);
+            if (path.empty() && rc != 1) {
+                path = run_cmd("kdialog --getexistingdirectory . </dev/null 2>/dev/null", nullptr);
+            }
+        } else if (kind == "image") {
+            path = run_cmd(
+                "zenity --file-selection --file-filter='Images | *.png *.jpg *.jpeg *.webp *.gif *.bmp' </dev/null 2>/dev/null",
+                &rc);
+            if (path.empty() && rc != 1) {
+                path = run_cmd(
+                    "kdialog --getopenfilename . '*.png *.jpg *.jpeg *.webp *.gif *.bmp' </dev/null 2>/dev/null",
+                    nullptr);
+            }
+        } else {
+            path = run_cmd("zenity --file-selection </dev/null 2>/dev/null", &rc);
+            if (path.empty() && rc != 1) {
+                path = run_cmd("kdialog --getopenfilename . </dev/null 2>/dev/null", nullptr);
+            }
+        }
+
+        if (!path.empty()) {
+            std::lock_guard<std::mutex> lock(state->mu);
+            state->completed.push_back({kind, std::move(path)});
+        }
+        state->busy.store(false);
+    }).detach();
+}
+
+bool ChatApp::poll_async_attach_picks() {
+    std::vector<PendingAttachPick> picks;
+    {
+        std::lock_guard<std::mutex> lock(async_attach_pick_->mu);
+        if (async_attach_pick_->completed.empty()) {
+            return false;
+        }
+        picks.swap(async_attach_pick_->completed);
+    }
+    if (message_composer_ == nullptr) {
+        return false;
+    }
+    bool changed = false;
+    for (const PendingAttachPick& pick : picks) {
+        if (pick.path.empty()) {
+            continue;
+        }
+        if (pick.kind == "folder") {
+            if (message_composer_->attach_folder_path(pick.path)) {
+                changed = true;
+            }
+        } else if (pick.kind == "image") {
+            if (message_composer_->attach_image_path_async(pick.path)) {
+                changed = true;
+            }
+        } else {
+            if (message_composer_->attach_file_path(pick.path)) {
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        sync_prompt_and_chat_layout();
+        app_.repaint_all();
+    }
+    return changed;
+}
 
 void ChatApp::prompt_create_project() {
     if (taiji_handle_ == 0 || new_project_modal_ == nullptr) {

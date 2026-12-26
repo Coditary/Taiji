@@ -8,6 +8,11 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 namespace taiji::external_editor {
 
@@ -109,8 +114,21 @@ inline LaunchResult launch_with_suspend(tuinator::Application& app, const std::s
     const std::string cmd = editor + " " + shell_single_quote(path);
 
     auto& backend = app.backend();
+#if defined(__unix__) || defined(__APPLE__)
+    // Disable mouse capture cleanly before suspending so SGR fragments cannot leak on resume.
+    if (const int tty = ::open("/dev/tty", O_WRONLY | O_NOCTTY); tty >= 0) {
+        constexpr char kDisableMouse[] = "\033[?1000l\033[?1002l\033[?1003l\033[?1006l";
+        const auto ignored = ::write(tty, kDisableMouse, sizeof(kDisableMouse) - 1);
+        (void)ignored;
+        ::close(tty);
+    }
+#endif
     backend.shutdown();
     const int rc = std::system(cmd.c_str());
+#if defined(__unix__) || defined(__APPLE__)
+    // Drain any orphaned stdin bytes / escape fragments before re-enabling raw mode & mouse tracking.
+    ::tcflush(STDIN_FILENO, TCIFLUSH);
+#endif
     backend.init();
     backend.invalidate_graphics();
     app.repaint_all();

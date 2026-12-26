@@ -738,4 +738,17 @@ class ChatApp {
     };
     bool has_pending_compact_ = false;
     PendingCompactUpdate pending_compact_{};
+
+    struct PendingAttachPick {
+        std::string kind;
+        std::string path;
+    };
+    struct AsyncAttachPickState {
+        std::atomic<bool> busy{false};
+        std::mutex mu;
+        std::vector<PendingAttachPick> completed;
+    };
+    std::shared_ptr<AsyncAttachPickState> async_attach_pick_ = std::make_shared<AsyncAttachPickState>();
+    void launch_async_attach_picker(const std::string& kind);
+    bool poll_async_attach_picks();
 };

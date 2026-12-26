@@ -1,4 +1,5 @@
 #include "composer_image_clipboard.hpp"
+#include "ui_theme.hpp"
 
 #include <tuinator/render/graphics_encode.hpp>
 
@@ -82,14 +83,12 @@ std::optional<tuinator::TerminalImage> load_png_bytes(const std::vector<std::uin
 
 std::optional<tuinator::TerminalImage> convert_to_png_via_ffmpeg(const std::string& input_path, bool delete_input) {
     const std::string out_path = temp_image_path(".png");
-    std::ostringstream cmd;
-    cmd << "ffmpeg -loglevel error -y -i \"" << input_path << "\" \"" << out_path << "\" 2>/dev/null";
-    if (std::system(cmd.str().c_str()) != 0) {
-        std::error_code ec;
-        std::filesystem::remove(out_path, ec);
-        return std::nullopt;
+    const std::string cmd = build_ffmpeg_convert_command(input_path, out_path, 1024);
+    const int rc = std::system(cmd.c_str());
+    std::optional<tuinator::TerminalImage> image;
+    if (rc == 0) {
+        image = tuinator::TerminalImage::load_png(out_path);
     }
-    auto image = tuinator::TerminalImage::load_png(out_path);
     std::error_code ec;
     std::filesystem::remove(out_path, ec);
     if (delete_input) {
@@ -127,7 +126,7 @@ bool clipboard_lists_type(const std::string& types_text, const char* needle) {
 
 std::optional<ClipboardImagePayload> read_wayland_clipboard_image() {
     std::string types;
-    if (!read_text_from_command("wl-paste --list-types 2>/dev/null", types)) {
+    if (!read_text_from_command("wl-paste --list-types </dev/null 2>/dev/null", types)) {
         return std::nullopt;
     }
 
@@ -143,7 +142,7 @@ std::optional<ClipboardImagePayload> read_wayland_clipboard_image() {
     }
 
     std::ostringstream cmd;
-    cmd << "wl-paste --type " << mime << " 2>/dev/null";
+    cmd << "wl-paste --type " << mime << " </dev/null 2>/dev/null";
     ClipboardImagePayload payload;
     payload.mime = mime;
     if (!read_binary_from_command(cmd.str().c_str(), payload.bytes)) {
@@ -155,12 +154,12 @@ std::optional<ClipboardImagePayload> read_wayland_clipboard_image() {
 std::optional<ClipboardImagePayload> read_x11_clipboard_image() {
     ClipboardImagePayload payload;
     payload.mime = "image/png";
-    if (read_binary_from_command("xclip -selection clipboard -t image/png -o 2>/dev/null", payload.bytes)) {
+    if (read_binary_from_command("xclip -selection clipboard -t image/png -o </dev/null 2>/dev/null", payload.bytes)) {
         return payload;
     }
     payload.mime = "image/jpeg";
     payload.bytes.clear();
-    if (read_binary_from_command("xclip -selection clipboard -t image/jpeg -o 2>/dev/null", payload.bytes)) {
+    if (read_binary_from_command("xclip -selection clipboard -t image/jpeg -o </dev/null 2>/dev/null", payload.bytes)) {
         return payload;
     }
     return std::nullopt;
@@ -195,10 +194,45 @@ bool path_looks_like_image(const std::filesystem::path& path) {
     for (char& ch : lower) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
-    return lower == ".png" || lower == ".jpg" || lower == ".jpeg" || lower == ".webp" || lower == ".ppm";
+    return lower == ".png" || lower == ".jpg" || lower == ".jpeg" || lower == ".webp" || lower == ".gif" ||
+           lower == ".bmp" || lower == ".ppm";
 }
 
 } // namespace
+
+std::string build_ffmpeg_convert_command(const std::string& input_path, const std::string& out_path, int max_dim) {
+    std::ostringstream cmd;
+    // -nostdin and </dev/null are critical inside a raw-mode TUI: otherwise ffmpeg reads
+    // bytes from stdin and strips ESC+[ from SGR mouse events, leaking "<35;71;32M".
+    // Force single frame + 8-bit RGBA PNG so Tuinator's minimal PNG loader accepts grayscale,
+    // indexed/palette, 16-bit, animated GIF/APNG, JPEG, WebP, BMP, and misnamed files.
+    cmd << "ffmpeg -nostdin -loglevel error -y -i " << shell_quote_single(input_path) << " -frames:v 1";
+    if (max_dim > 0) {
+        cmd << " -vf \"scale='min(" << max_dim << ",iw)':'min(" << max_dim
+            << ",ih)':force_original_aspect_ratio=decrease\"";
+    }
+    cmd << " -pix_fmt rgba " << shell_quote_single(out_path) << " </dev/null 2>/dev/null";
+    return cmd.str();
+}
+
+bool has_clipboard_image() {
+    std::string types;
+    if (std::getenv("WAYLAND_DISPLAY") != nullptr &&
+        read_text_from_command("wl-paste --list-types </dev/null 2>/dev/null", types)) {
+        if (clipboard_lists_type(types, "image/png") || clipboard_lists_type(types, "image/jpeg") ||
+            clipboard_lists_type(types, "image/webp")) {
+            return true;
+        }
+    }
+    if (std::getenv("DISPLAY") != nullptr &&
+        read_text_from_command("xclip -selection clipboard -t TARGETS -o </dev/null 2>/dev/null", types)) {
+        if (clipboard_lists_type(types, "image/png") || clipboard_lists_type(types, "image/jpeg") ||
+            clipboard_lists_type(types, "image/webp")) {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::optional<ClipboardImagePayload> read_clipboard_image() {
     if (std::getenv("WAYLAND_DISPLAY") != nullptr) {
@@ -218,7 +252,9 @@ std::optional<tuinator::TerminalImage> decode_image_bytes(const ClipboardImagePa
     }
 
     if (payload.mime.find("png") != std::string::npos) {
-        return load_png_bytes(payload.bytes);
+        if (auto direct = load_png_bytes(payload.bytes)) {
+            return direct;
+        }
     }
 
     const std::string path = temp_image_path(extension_for_mime(payload.mime).c_str());
@@ -236,7 +272,8 @@ std::optional<tuinator::TerminalImage> decode_image_bytes(const ClipboardImagePa
 }
 
 std::optional<tuinator::TerminalImage> load_image_file(const std::string& path) {
-    if (path.empty() || !std::filesystem::is_regular_file(path)) {
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::is_regular_file(path, ec) || ec) {
         return std::nullopt;
     }
 
@@ -248,15 +285,21 @@ std::optional<tuinator::TerminalImage> load_image_file(const std::string& path) 
     }
 
     if (lower == ".png") {
-        return tuinator::TerminalImage::load_png(path);
-    }
-    if (lower == ".ppm") {
-        return tuinator::TerminalImage::load_ppm(path);
-    }
-    if (lower == ".jpg" || lower == ".jpeg" || lower == ".webp") {
+        if (auto direct = tuinator::TerminalImage::load_png(path)) {
+            return direct;
+        }
         return convert_to_png_via_ffmpeg(path, false);
     }
-    return std::nullopt;
+    if (lower == ".ppm") {
+        if (auto direct = tuinator::TerminalImage::load_ppm(path)) {
+            return direct;
+        }
+        return convert_to_png_via_ffmpeg(path, false);
+    }
+    if (lower == ".jpg" || lower == ".jpeg" || lower == ".webp" || lower == ".gif" || lower == ".bmp") {
+        return convert_to_png_via_ffmpeg(path, false);
+    }
+    return convert_to_png_via_ffmpeg(path, false);
 }
 
 bool path_component_too_long(const std::filesystem::path& path) {

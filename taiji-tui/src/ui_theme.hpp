@@ -53,6 +53,12 @@ inline constexpr const char kNfTrash[] = u8"\U000F01B4";
 inline constexpr const char kNfChat[] = u8"\U000F0361";
 inline constexpr const char kNfFilePlus[] = u8"\U000F0752";
 inline constexpr const char kNfClose[] = u8"\U000F0156";
+inline constexpr const char kNfSearch[] = u8"\U000F0349";
+inline constexpr const char kNfWeb[] = u8"\U000F059F";
+inline constexpr const char kNfImage[] = u8"\U000F02E9";
+inline constexpr const char kNfBook[] = u8"\U000F00BA";
+inline constexpr const char kNfPalette[] = u8"\U000F03D8";
+inline constexpr const char kNfBolt[] = u8"\U000F140B";
 inline constexpr const char kNfChevronRight[] = u8"󰅂";
 inline constexpr const char kNfChevronDown[] = u8"󰅁";
 
