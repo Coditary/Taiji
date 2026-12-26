@@ -113,19 +113,28 @@ func (idx *Index) Assemble(ctx context.Context, req AssembleRequest) (AssembleRe
 		}
 	}
 
-	// 4. Semantic RAG
+	// 4. Semantic RAG (namespaced per pack root; read-only repos queried silently if present)
 	if idx.rag != nil && idx.cfg.SemanticOrDefault() {
+		idx.ensureRAGMigrated(ctx)
 		semanticNodes := filterMode(nodes, ModeSemantic)
 		if len(semanticNodes) > 0 && used < budget {
-			hits, err := idx.rag.Query(ctx, rag.QueryRequest{
-				Collection: idx.Collection(),
-				Query:      strings.TrimSpace(req.Goal),
-				TopK:       idx.cfg.SemanticTopKOrDefault(),
-				MinScore:   idx.cfg.MinSemanticScoreOrDefault(),
-			})
-			if err == nil {
+			query := strings.TrimSpace(req.Goal)
+			for _, target := range idx.recallCollectionTargets() {
+				if used >= budget && budget > 0 {
+					break
+				}
+				hits, err := idx.rag.Query(ctx, rag.QueryRequest{
+					Collection: target.collection,
+					Query:      query,
+					TopK:       idx.cfg.SemanticTopKOrDefault(),
+					MinScore:   idx.cfg.MinSemanticScoreOrDefault(),
+				})
+				if err != nil {
+					// Skip missing/unavailable collections (e.g. unindexed read-only repo tier).
+					continue
+				}
 				for _, hit := range hits {
-					n, ok := nodeFromRAGHit(semanticNodes, hit.Source)
+					n, ok := nodeFromRAGHit(semanticNodes, target.rootDir, hit.Source)
 					if !ok {
 						continue
 					}
@@ -321,40 +330,21 @@ func findNode(nodes []PackNode, ref string) (PackNode, bool) {
 	return PackNode{}, false
 }
 
-func nodeFromRAGHit(nodes []PackNode, source string) (PackNode, bool) {
-	source = strings.TrimSpace(source)
-	if source == "" {
+func nodeFromRAGHit(nodes []PackNode, expectedRoot, source string) (PackNode, bool) {
+	canonSource := canonicalPath(source)
+	canonRoot := canonicalPath(expectedRoot)
+	if canonSource == "" || canonRoot == "" {
 		return PackNode{}, false
 	}
 	for _, n := range nodes {
-		if n.Path == source {
-			return n, true
+		if canonicalPath(n.RootDir) != canonRoot {
+			continue
 		}
-		if strings.HasSuffix(n.Path, source) {
-			return n, true
-		}
-	}
-	base := strings.TrimSuffix(filepathBase(source), filepathExt(source))
-	for _, n := range nodes {
-		if strings.EqualFold(n.DisplayName(), base) {
+		if canonicalPath(n.Path) == canonSource {
 			return n, true
 		}
 	}
 	return PackNode{}, false
-}
-
-func filepathBase(path string) string {
-	if i := strings.LastIndex(path, "/"); i >= 0 {
-		return path[i+1:]
-	}
-	return path
-}
-
-func filepathExt(path string) string {
-	if i := strings.LastIndex(path, "."); i >= 0 {
-		return path[i:]
-	}
-	return ""
 }
 
 // FormatInjectSummary is a one-line TUI status (⚡ Injected: …).

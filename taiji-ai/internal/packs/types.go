@@ -28,6 +28,8 @@ type PackNode struct {
 	PackName string
 	RelPath  string
 	Path     string
+	RootDir  string
+	ReadOnly bool
 	Body     string
 	Meta     NodeFrontmatter
 	Legacy   LegacyKind

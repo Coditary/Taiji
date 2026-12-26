@@ -127,8 +127,10 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 	if len(cfg.Packs.Dirs) == 0 {
 		cfg.Packs.Dirs = taijicfg.DefaultPacksDirsForConfig(cfg)
 	}
-	writablePackDirs := filterOutDirs(cfg.Packs.Dirs, taijicfg.RepoPacksDirs(cfg.Repos))
+	repoPackDirs := taijicfg.RepoPacksDirs(cfg.Repos)
+	writablePackDirs := filterOutDirs(cfg.Packs.Dirs, repoPackDirs)
 	packLoader := packs.NewLoader(cfg.Packs.Dirs)
+	packLoader.SetReadOnlyDirs(repoPackDirs)
 	packIndex := packs.NewIndex(packLoader, ragSvc, cfg, cfg.Root)
 	if packIndex != nil {
 		if err := packIndex.Reload(); err != nil {
@@ -146,9 +148,14 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 		} else {
 			indexPacks()
 		}
-		builtin.EnablePackRemember(toolReg, writablePackDirs, func() error {
+		builtin.EnablePackRememberWithReindex(toolReg, writablePackDirs, func() error {
 			if packIndex != nil {
 				return packIndex.Reload()
+			}
+			return nil
+		}, func(ctx context.Context, path string) error {
+			if packIndex != nil {
+				return packIndex.ReindexNode(ctx, path)
 			}
 			return nil
 		})

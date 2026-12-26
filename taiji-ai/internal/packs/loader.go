@@ -9,12 +9,47 @@ import (
 
 // Loader scans configured pack roots.
 type Loader struct {
-	dirs []string
+	dirs         []string
+	readOnlyDirs map[string]bool
 }
 
 // NewLoader creates a pack loader.
 func NewLoader(dirs []string) *Loader {
 	return &Loader{dirs: dirs}
+}
+
+// SetReadOnlyDirs marks pack root directories (e.g. repo .taiji/packs) as strictly read-only.
+func (l *Loader) SetReadOnlyDirs(dirs []string) {
+	if l == nil {
+		return
+	}
+	if len(dirs) == 0 {
+		l.readOnlyDirs = nil
+		return
+	}
+	ro := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		if canon := canonicalPath(d); canon != "" {
+			ro[canon] = true
+		}
+	}
+	l.readOnlyDirs = ro
+}
+
+// IsReadOnlyDir reports whether dir is marked read-only on this loader.
+func (l *Loader) IsReadOnlyDir(dir string) bool {
+	if l == nil || len(l.readOnlyDirs) == 0 {
+		return false
+	}
+	return l.readOnlyDirs[canonicalPath(dir)]
+}
+
+// Dirs returns a copy of the configured pack root directories.
+func (l *Loader) Dirs() []string {
+	if l == nil {
+		return nil
+	}
+	return append([]string(nil), l.dirs...)
 }
 
 // LoadAll returns packs and standalone legacy nodes (AGENTS.md) from all roots.
@@ -28,6 +63,8 @@ func (l *Loader) LoadAll(workDir string) ([]Pack, []PackNode, error) {
 		if root == "" {
 			continue
 		}
+		canonRoot := canonicalPath(root)
+		readOnly := l.IsReadOnlyDir(root)
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -45,7 +82,7 @@ func (l *Loader) LoadAll(workDir string) ([]Pack, []PackNode, error) {
 				continue
 			}
 			seenPack[key] = true
-			nodes, err := loadPackDir(e.Name(), packDir)
+			nodes, err := loadPackDir(e.Name(), packDir, canonRoot, readOnly)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -63,7 +100,7 @@ func (l *Loader) LoadAll(workDir string) ([]Pack, []PackNode, error) {
 	return packs, legacy, nil
 }
 
-func loadPackDir(packName, dir string) ([]PackNode, error) {
+func loadPackDir(packName, dir, rootDir string, readOnly bool) ([]PackNode, error) {
 	var nodes []PackNode
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -79,6 +116,8 @@ func loadPackDir(packName, dir string) ([]PackNode, error) {
 		if err != nil {
 			return err
 		}
+		node.RootDir = rootDir
+		node.ReadOnly = readOnly
 		nodes = append(nodes, node)
 		return nil
 	})

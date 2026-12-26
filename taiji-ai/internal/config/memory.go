@@ -155,7 +155,7 @@ func MemorySynonymsPath(cfg *Config) string {
 //   - Other roots:                     <RuntimeDir(root)>/memory
 func ProjectMemoryDir(root string) string {
 	if IsProjectNotebookDir(root) {
-		return filepath.Join(cleanProjectRoot(root), memorySubdir)
+		return ProjectNotebookMemoryDir(root)
 	}
 	return filepath.Join(RuntimeDir(root), memorySubdir)
 }

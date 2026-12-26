@@ -99,7 +99,7 @@ func (p PacksConfig) MinSemanticScoreOrDefault() float32 {
 	return p.MinSemanticScore
 }
 
-// GlobalPacksDir returns ~/.taiji/packs (or XDG).
+// GlobalPacksDir returns $XDG_CONFIG_HOME/taiji/packs (default ~/.config/taiji/packs).
 func GlobalPacksDir() string {
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
 		return filepath.Join(xdg, "taiji", packsSubdir)
@@ -111,9 +111,28 @@ func GlobalPacksDir() string {
 	return filepath.Join(home, ".config", "taiji", packsSubdir)
 }
 
-// ProjectPacksDir returns the project packs directory (managed or local runtime).
+// ProjectPacksDir returns the project packs directory:
+//   - Project Mode (notebooks/<slug>): <notebook>/packs
+//   - Folder Mode (local: true):       <folder>/.taiji/packs
+//   - Other roots:                     <RuntimeDir(root)>/packs
 func ProjectPacksDir(root string) string {
+	if IsProjectNotebookDir(root) {
+		return ProjectNotebookPacksDir(root)
+	}
 	return filepath.Join(RuntimeDir(root), packsSubdir)
+}
+
+// ProjectPacksLegacyDir returns the old managed-hash packs directory for notebook projects
+// so existing packs can be migrated once to <notebook>/packs.
+func ProjectPacksLegacyDir(root string) string {
+	if !IsProjectNotebookDir(root) {
+		return ""
+	}
+	managed := ManagedRuntimeDir(root)
+	if managed == "" {
+		return ""
+	}
+	return filepath.Join(managed, packsSubdir)
 }
 
 // RepoPacksDirs returns existing .taiji/packs directories from enabled project repos (read-only tier).

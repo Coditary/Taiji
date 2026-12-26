@@ -10,10 +10,12 @@ import (
 
 func TestIndexCollectionDefault(t *testing.T) {
 	root := t.TempDir()
-	cfg := &taijicfg.Config{Root: root, Packs: taijicfg.PacksConfig{Dirs: []string{filepath.Join(root, "packs")}}}
+	packsDir := filepath.Join(root, "packs")
+	cfg := &taijicfg.Config{Root: root, Packs: taijicfg.PacksConfig{Dirs: []string{packsDir}}}
 	idx := NewIndex(NewLoader(cfg.Packs.Dirs), nil, cfg, root)
-	if idx.Collection() != "context-packs" {
-		t.Fatalf("collection=%q", idx.Collection())
+	want := ProjectRAGCollection(packsDir)
+	if idx.Collection() != want {
+		t.Fatalf("collection=%q, want %q", idx.Collection(), want)
 	}
 }
 

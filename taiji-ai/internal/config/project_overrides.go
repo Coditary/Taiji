@@ -115,18 +115,55 @@ func IsProjectNotebookDir(root string) bool {
 	return filepath.Dir(clean) == cleanNB && clean != cleanNB
 }
 
-// ProjectInstructionsPath returns ~/.config/taiji/notebooks/<project>/instructions.md
-// (honoring XDG_CONFIG_HOME).
-func ProjectInstructionsPath(projectRoot string) string {
+// ProjectNotebookDir returns ~/.config/taiji/notebooks/<slug> (honoring XDG_CONFIG_HOME).
+// If root is already directly under NotebooksDir(), it is returned cleaned.
+func ProjectNotebookDir(root string) string {
 	nb := NotebooksDir()
 	if nb == "" {
 		return ""
 	}
-	name := strings.TrimSpace(filepath.Base(cleanProjectRoot(projectRoot)))
+	if IsProjectNotebookDir(root) {
+		return cleanProjectRoot(root)
+	}
+	name := strings.TrimSpace(filepath.Base(cleanProjectRoot(root)))
 	if name == "" || name == "." || name == string(filepath.Separator) {
 		name = "default"
 	}
-	return filepath.Join(nb, name, "instructions.md")
+	return filepath.Join(nb, name)
+}
+
+// ProjectNotebookSubdir returns a named subdirectory inside ProjectNotebookDir(root).
+func ProjectNotebookSubdir(root, subdir string) string {
+	dir := ProjectNotebookDir(root)
+	if dir == "" || strings.TrimSpace(subdir) == "" {
+		return ""
+	}
+	return filepath.Join(dir, strings.TrimSpace(subdir))
+}
+
+// ProjectNotebookMemoryDir returns ~/.config/taiji/notebooks/<slug>/memory.
+func ProjectNotebookMemoryDir(root string) string {
+	return ProjectNotebookSubdir(root, memorySubdir)
+}
+
+// ProjectNotebookPacksDir returns ~/.config/taiji/notebooks/<slug>/packs.
+func ProjectNotebookPacksDir(root string) string {
+	return ProjectNotebookSubdir(root, packsSubdir)
+}
+
+// ProjectNotebookArtifactsDir returns ~/.config/taiji/notebooks/<slug>/artifacts.
+func ProjectNotebookArtifactsDir(root string) string {
+	return ProjectNotebookSubdir(root, "artifacts")
+}
+
+// ProjectInstructionsPath returns ~/.config/taiji/notebooks/<project>/instructions.md
+// (honoring XDG_CONFIG_HOME).
+func ProjectInstructionsPath(projectRoot string) string {
+	dir := ProjectNotebookDir(projectRoot)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "instructions.md")
 }
 
 // LoadProjectInstructions reads the project's multi-line instructions.md when present.

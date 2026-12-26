@@ -56,6 +56,9 @@ func (idx *Index) ReloadAt(workDir string) error {
 	if workDir != "" {
 		idx.workDir = workDir
 	}
+	if legacy := taijicfg.ProjectPacksLegacyDir(idx.workDir); legacy != "" {
+		_ = MigrateProjectPacks(legacy, taijicfg.ProjectPacksDir(idx.workDir))
+	}
 	packs, legacy, err := idx.loader.LoadAll(idx.workDir)
 	if err != nil {
 		return err
@@ -77,35 +80,84 @@ func (idx *Index) Nodes() []PackNode {
 	return append([]PackNode(nil), idx.nodes...)
 }
 
-// Collection returns the Wuji RAG collection name for semantic pack nodes.
+// Collection returns the Wuji RAG collection name for the primary (project or global) packs scope.
+// Explicit custom overrides (other than the legacy default "context-packs") are preserved.
 func (idx *Index) Collection() string {
-	if idx == nil || strings.TrimSpace(idx.cfg.RAGCollection) == "" {
-		return "context-packs"
+	if idx == nil {
+		return legacyDefaultRAGCollection
 	}
-	return strings.TrimSpace(idx.cfg.RAGCollection)
+	if custom := idx.customRAGCollection(); custom != "" {
+		return custom
+	}
+	if primary := idx.primaryPacksDir(); primary != "" {
+		return ProjectRAGCollection(primary)
+	}
+	return GlobalRAGCollection
 }
 
-// EnsureSemanticIndexed indexes semantic-mode pack files into Wuji.
+// EnsureSemanticIndexed indexes writable semantic-mode pack files into their
+// namespaced Wuji collections. Read-only repo packs are strictly skipped.
 func (idx *Index) EnsureSemanticIndexed(ctx context.Context) error {
 	if idx == nil || idx.rag == nil {
 		return nil
 	}
-	paths := make([]string, 0)
+	byColl := map[string][]string{}
+	order := make([]string, 0)
 	for _, n := range idx.Nodes() {
-		if n.EffectiveInjection() != ModeSemantic {
+		if n.ReadOnly || n.EffectiveInjection() != ModeSemantic {
 			continue
 		}
-		if path := strings.TrimSpace(n.Path); path != "" {
-			paths = append(paths, path)
+		path := canonicalPath(n.Path)
+		if path == "" {
+			continue
+		}
+		coll := idx.collectionForDir(n.RootDir)
+		if coll == "" {
+			continue
+		}
+		if _, exists := byColl[coll]; !exists {
+			order = append(order, coll)
+		}
+		byColl[coll] = append(byColl[coll], path)
+	}
+	for _, coll := range order {
+		if _, err := idx.rag.Index(ctx, rag.IndexRequest{
+			Collection:  coll,
+			SourcePaths: byColl[coll],
+		}); err != nil {
+			return err
 		}
 	}
-	if len(paths) == 0 {
+	return nil
+}
+
+// ReindexNode indexes a single writable semantic-mode pack file after an update
+// (e.g. remember_in_pack). Non-semantic and read-only nodes are skipped.
+func (idx *Index) ReindexNode(ctx context.Context, path string) error {
+	if idx == nil || idx.rag == nil {
 		return nil
 	}
-	_, err := idx.rag.Index(ctx, rag.IndexRequest{
-		Collection:  idx.Collection(),
-		SourcePaths: paths,
-	})
-	return err
+	target := canonicalPath(path)
+	if target == "" {
+		return nil
+	}
+	for _, n := range idx.Nodes() {
+		if canonicalPath(n.Path) != target {
+			continue
+		}
+		if n.ReadOnly || n.EffectiveInjection() != ModeSemantic {
+			return nil
+		}
+		coll := idx.collectionForDir(n.RootDir)
+		if coll == "" {
+			return nil
+		}
+		_, err := idx.rag.Index(ctx, rag.IndexRequest{
+			Collection:  coll,
+			SourcePaths: []string{target},
+		})
+		return err
+	}
+	return nil
 }
 
