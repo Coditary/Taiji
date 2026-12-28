@@ -3844,6 +3844,15 @@ void ChatApp::submit_message(const std::string& text) {
         return text.substr(begin, end - begin + 1);
     }();
 
+    if (trimmed == "/quit" || trimmed == "/exit") {
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        quit_requested_ = true;
+        app_.quit();
+        return;
+    }
+
     if (trimmed.empty() || taiji_handle_ == 0 || question_prompt_active_) {
         return;
     }

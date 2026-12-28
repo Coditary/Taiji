@@ -466,6 +466,8 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                                     }
                                     return out;
                                 }});
+        register_slash_command({"/quit", "", "", "Quit Taiji", "built-in", "quit exit leave close", {}});
+        register_slash_command({"/exit", "", "", "Quit Taiji", "built-in", "exit quit leave close", {}});
         slash_picker_.set_on_commit([this](const std::string&) { confirm_slash_picker_selection(); });
     }
     default_input_placeholder_ = input_options.placeholder;

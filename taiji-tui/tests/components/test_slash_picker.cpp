@@ -89,7 +89,7 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Commands") != std::string::npos);
-    TAIJI_TUI_CHECK(snap.find("1/10") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("▸ /compact") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -346,7 +346,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     driver.present();
     {
         const std::string snap = driver.snapshot_text();
-        TAIJI_TUI_CHECK(snap.find("1/10") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/compact") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -365,7 +365,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     {
         const std::string snap = driver.snapshot_text();
         TAIJI_TUI_CHECK(snap.find("1/2") != std::string::npos);
-        TAIJI_TUI_CHECK(snap.find("1/10") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/12") == std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         // Must not pull in /compact ("Summarize") or /decisions ("s" in middle).
@@ -2715,4 +2715,75 @@ TAIJI_TUI_TEST(chat_app_slash_provider_row_shows_display_name_without_key) {
     TAIJI_TUI_CHECK(provider_row.find("302.AI") != std::string::npos);
     TAIJI_TUI_CHECK(provider_row.find("302ai") == std::string::npos);
     TAIJI_TUI_CHECK(provider_row.find("provider") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_lists_quit_and_exit_commands) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({80, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/");
+    driver.step_frame();
+    driver.present();
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
+
+    set_prompt_and_notify(driver, mc, "/quit");
+    driver.step_frame();
+    driver.present();
+    const std::string quit_snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(quit_snap.find("/quit") != std::string::npos);
+    TAIJI_TUI_CHECK(quit_snap.find("Quit Taiji") != std::string::npos);
+    TAIJI_TUI_CHECK(quit_snap.find("/compact") == std::string::npos);
+
+    set_prompt_and_notify(driver, mc, "/exit");
+    driver.step_frame();
+    driver.present();
+    const std::string exit_snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(exit_snap.find("/exit") != std::string::npos);
+    TAIJI_TUI_CHECK(exit_snap.find("Quit Taiji") != std::string::npos);
+    TAIJI_TUI_CHECK(exit_snap.find("/compact") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(quit_command_closes_the_program) {
+    auto backend_ptr = tuinator::MemoryTerminalBackend::create({120, 36});
+    tuinator::Application app(std::move(backend_ptr));
+    ChatApp chat(app);
+    chat.set_root();
+
+    TAIJI_TUI_CHECK(!chat.quit_requested_for_test());
+    chat.submit_message_for_test("/quit");
+    TAIJI_TUI_CHECK(chat.quit_requested_for_test());
+    TAIJI_TUI_CHECK(chat.queued_items_for_test().empty());
+}
+
+TAIJI_TUI_TEST(exit_command_closes_the_program) {
+    auto backend_ptr = tuinator::MemoryTerminalBackend::create({120, 36});
+    tuinator::Application app(std::move(backend_ptr));
+    ChatApp chat(app);
+    chat.set_root();
+
+    TAIJI_TUI_CHECK(!chat.quit_requested_for_test());
+    chat.submit_message_for_test("/exit");
+    TAIJI_TUI_CHECK(chat.quit_requested_for_test());
+    TAIJI_TUI_CHECK(chat.queued_items_for_test().empty());
+}
+
+TAIJI_TUI_TEST(quit_and_exit_aliases_do_not_close_on_partial_or_extra_args) {
+    IsolatedChatHarness env(
+        "slash-quit-negative",
+        "default_provider: dummy_a\nproviders:\n  dummy_a:\n    type: dummy\n    model: alpha\n");
+    TAIJI_TUI_CHECK(!env.chat->quit_requested_for_test());
+
+    env.chat->submit_message_for_test("/quitter");
+    TAIJI_TUI_CHECK(!env.chat->quit_requested_for_test());
+
+    env.chat->submit_message_for_test("/quit now");
+    TAIJI_TUI_CHECK(!env.chat->quit_requested_for_test());
+
+    env.chat->submit_message_for_test("/exit please");
+    TAIJI_TUI_CHECK(!env.chat->quit_requested_for_test());
 }

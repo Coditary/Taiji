@@ -94,7 +94,7 @@ TAIJI_TUI_TEST(skills_slash_picker_two_stage_divider_and_direct_jump) {
     // Bare `/` stays strictly top-level (no individual skills).
     set_prompt(driver, mc, "/");
     std::string snap = driver.snapshot_text();
-    TAIJI_TUI_CHECK(snap.find("1/10") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("go-audit") == std::string::npos);
 
     // `/s` matches command prefix only (/skills, /settings).

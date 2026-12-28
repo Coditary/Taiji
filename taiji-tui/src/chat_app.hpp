@@ -77,6 +77,7 @@ class ChatApp {
     void set_worker_busy_for_test(bool busy);
     void set_runtime_ready_for_test(bool ready);
     void submit_message_for_test(const std::string& text);
+    bool quit_requested_for_test() const { return quit_requested_; }
     void pump_worker_for_test() { pump_worker(); }
     std::vector<std::string> queued_items_for_test() const;
     bool is_compact_live_divider_visible_for_test() const;
@@ -469,6 +470,7 @@ class ChatApp {
     void apply_tool_event(const ToolEventUpdate& update, bool update_live_agent_status = true);
 
     tuinator::Application& app_;
+    bool quit_requested_ = false;
     tuinator::Theme theme_;
     int chat_max_width_cols_ = 0;
     bool message_timestamps_enabled_ = true;
