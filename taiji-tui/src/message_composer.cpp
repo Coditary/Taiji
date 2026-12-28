@@ -23,7 +23,7 @@
 
 namespace {
 
-constexpr int kMaxComposerOverlayPrefHeight = 11;
+constexpr int kMaxComposerOverlayPrefHeight = 12;
 constexpr int kMaxComposerPalettePrefHeight = 14;
 
 std::string chip_icon_glyph(ComposerChipKind kind) {
@@ -398,6 +398,8 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                                 "new fresh session chat title", {}});
         register_slash_command({"/fork", "[name]", "", "Branch from latest turn", "built-in",
                                 "fork branch session clone copy name", {}});
+        register_slash_command({"/branch", "[name]", "", "Branch from latest turn", "built-in",
+                                "branch fork session clone copy name", {}});
         register_slash_command({"/model", "[ref]", "ref", "Switch chat model", "built-in",
                                 "model switch ref", [this]() -> std::vector<SlashCommandArgOption> {
                                     std::vector<SlashCommandArgOption> out;

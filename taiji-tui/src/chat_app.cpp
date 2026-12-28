@@ -3760,17 +3760,6 @@ static std::optional<std::string> parse_new_command_title(const std::string& tex
     return std::nullopt;
 }
 
-static std::optional<std::string> parse_fork_command_name(const std::string& text) {
-    if (text == "/fork") {
-        return std::string{};
-    }
-    if (text.rfind("/fork ", 0) == 0 || text.rfind("/fork\t", 0) == 0) {
-        const std::size_t start = text.find_first_not_of(" \t\r\n", 5);
-        return start == std::string::npos ? std::string{} : text.substr(start);
-    }
-    return std::nullopt;
-}
-
 static std::optional<std::string> parse_slash_command_arg(const std::string& text, const std::string& command) {
     if (text == command) {
         return std::string{};
@@ -3780,6 +3769,13 @@ static std::optional<std::string> parse_slash_command_arg(const std::string& tex
         return start == std::string::npos ? std::string{} : text.substr(start);
     }
     return std::nullopt;
+}
+
+static std::optional<std::string> parse_fork_command_name(const std::string& text) {
+    if (const auto name = parse_slash_command_arg(text, "/fork"); name.has_value()) {
+        return name;
+    }
+    return parse_slash_command_arg(text, "/branch");
 }
 
 static std::string ascii_lower_copy(std::string value) {

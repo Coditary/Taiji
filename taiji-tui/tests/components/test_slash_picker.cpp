@@ -89,7 +89,7 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Commands") != std::string::npos);
-    TAIJI_TUI_CHECK(snap.find("1/9") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/10") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("▸ /compact") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -98,6 +98,7 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(snap.find("/new") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("[title]") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/fork") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/branch") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("[name]") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/model") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("[ref]") != std::string::npos);
@@ -345,13 +346,14 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     driver.present();
     {
         const std::string snap = driver.snapshot_text();
-        TAIJI_TUI_CHECK(snap.find("1/9") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/10") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/compact") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/new") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/fork") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/branch") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/model") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/provider") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/think") != std::string::npos);
@@ -363,7 +365,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     {
         const std::string snap = driver.snapshot_text();
         TAIJI_TUI_CHECK(snap.find("1/2") != std::string::npos);
-        TAIJI_TUI_CHECK(snap.find("1/9") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/10") == std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         // Must not pull in /compact ("Summarize") or /decisions ("s" in middle).
@@ -507,6 +509,46 @@ TAIJI_TUI_TEST(slash_picker_hidden_prefs_alias_matches_settings) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
     TAIJI_TUI_CHECK(submitted == "/settings");
+}
+
+TAIJI_TUI_TEST(slash_picker_lists_branch_as_own_command) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({80, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    {
+        const std::string snap = driver.snapshot_text();
+        TAIJI_TUI_CHECK(snap.find("/fork") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/branch") != std::string::npos);
+    }
+
+    set_prompt_and_notify(driver, mc, "/branch");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    {
+        const std::string snap = driver.snapshot_text();
+        TAIJI_TUI_CHECK(snap.find("▸ /branch") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("[name]") != std::string::npos);
+    }
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/branch");
+
+    submitted.clear();
+    set_prompt_and_notify(driver, mc, "/fork");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("▸ /fork") != std::string::npos);
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/fork");
+
+    // Free-text argument `/branch risky-idea` closes the picker (no Stage 2 enum).
+    set_prompt_and_notify(driver, mc, "/branch risky-idea");
+    TAIJI_TUI_CHECK(!mc->is_slash_picker_open());
 }
 
 TAIJI_TUI_TEST(model_and_theme_pickers_use_main_bg) {
@@ -1487,6 +1529,124 @@ TAIJI_TUI_TEST(fork_command_branches_latest_turn_with_optional_name) {
     const std::string second_fork_json =
         read_file_str(work / ".taiji" / "sessions" / second_fork_id / "state.json");
     TAIJI_TUI_CHECK(second_fork_json.find("risky-idea (branch)") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(branch_command_aliases_fork_for_latest_turn) {
+    setenv("TAIJI_LOCAL", "1", 1);
+    const std::filesystem::path xdg = std::filesystem::temp_directory_path() / "taiji-branch-cmd-xdg";
+    const std::filesystem::path work = std::filesystem::temp_directory_path() / "taiji-branch-cmd-work";
+    std::filesystem::remove_all(xdg);
+    std::filesystem::remove_all(work);
+    std::filesystem::create_directories(xdg);
+    std::filesystem::create_directories(work);
+    const std::filesystem::path prev_cwd = std::filesystem::current_path();
+    std::filesystem::current_path(work);
+    char* prev_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    const std::string xdg_str = xdg.string();
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_str.c_str()));
+    struct RestoreXdg {
+        char* prev;
+        std::filesystem::path cwd;
+        std::filesystem::path dir;
+        std::filesystem::path wdir;
+        ~RestoreXdg() {
+            std::error_code ec;
+            std::filesystem::current_path(cwd, ec);
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                         (prev != nullptr && prev[0] != '\0') ? prev : nullptr);
+            std::free(prev);
+            std::filesystem::remove_all(dir, ec);
+            std::filesystem::remove_all(wdir, ec);
+        }
+    } restore{prev_xdg, prev_cwd, xdg, work};
+
+    const std::filesystem::path seed_dir = work / ".taiji" / "sessions" / "seed-session";
+    std::filesystem::create_directories(seed_dir);
+    {
+        std::ofstream out(seed_dir / "state.json");
+        out << R"({"id":"seed-session","name":"main-thread","name_manual":true,"created_at":"2026-01-01T00:00:00Z","provider":"p","goal":"tui-chat","messages":[{"role":"user","content":"first question"},{"role":"assistant","content":"first answer"},{"role":"user","content":"second question"},{"role":"assistant","content":"second answer"}]})";
+    }
+
+    auto backend_ptr = tuinator::MemoryTerminalBackend::create({120, 36});
+    tuinator::MemoryTerminalBackend* backend = backend_ptr.get();
+    tuinator::Application app(std::move(backend_ptr));
+    ChatApp chat(app);
+    chat.set_root();
+
+    for (int i = 0; i < 60; ++i) {
+        chat.poll_updates();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    chat.set_runtime_ready_for_test(true);
+
+    auto dump_screen = [&]() {
+        app.step_frame();
+        std::string out;
+        for (const auto& row : backend->cells()) {
+            for (const auto& cell : row) {
+                out += cell.glyph.empty() ? " " : cell.glyph;
+            }
+            out.push_back('\n');
+        }
+        return out;
+    };
+
+    // Empty session: `/branch` is the `/fork` alias and reports no turns to branch.
+    const std::string empty_id = chat.current_session_id_for_test();
+    chat.submit_message_for_test("/branch");
+    TAIJI_TUI_CHECK(chat.current_session_id_for_test() == empty_id);
+    const std::string empty_screen = dump_screen();
+    TAIJI_TUI_CHECK(empty_screen.find("session has no turns to branch") != std::string::npos);
+
+    chat.switch_to_session_for_test(work.string(), "seed-session");
+    TAIJI_TUI_CHECK(chat.current_session_id_for_test() == "seed-session");
+
+    // Busy session: `/branch` must not branch while worker is running.
+    chat.set_worker_busy_for_test(true);
+    chat.submit_message_for_test("/branch busy-branch");
+    TAIJI_TUI_CHECK(chat.current_session_id_for_test() == "seed-session");
+    chat.set_worker_busy_for_test(false);
+
+    // `/branch risky-idea` creates a new session copied from the latest turn with name `risky-idea`.
+    chat.submit_message_for_test("/branch risky-idea");
+    const std::string branched_id = chat.current_session_id_for_test();
+    TAIJI_TUI_CHECK(!branched_id.empty());
+    TAIJI_TUI_CHECK(branched_id != "seed-session");
+
+    const std::string branched_screen = dump_screen();
+    TAIJI_TUI_CHECK(branched_screen.find("risky-idea") != std::string::npos);
+    TAIJI_TUI_CHECK(branched_screen.find("second answer") != std::string::npos);
+    TAIJI_TUI_CHECK(branched_screen.find("/branch risky-idea") == std::string::npos);
+
+    auto read_file_str = [](const std::filesystem::path& p) {
+        std::ifstream in(p);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string src_json = read_file_str(seed_dir / "state.json");
+    TAIJI_TUI_CHECK(src_json.find("\"name\": \"main-thread\"") != std::string::npos ||
+                    src_json.find("\"name\":\"main-thread\"") != std::string::npos);
+    const std::string branched_json =
+        read_file_str(work / ".taiji" / "sessions" / branched_id / "state.json");
+    TAIJI_TUI_CHECK(branched_json.find("\"name\": \"risky-idea\"") != std::string::npos ||
+                    branched_json.find("\"name\":\"risky-idea\"") != std::string::npos);
+    TAIJI_TUI_CHECK(branched_json.find("first question") != std::string::npos);
+    TAIJI_TUI_CHECK(branched_json.find("second answer") != std::string::npos);
+
+    // Bare `/branch` creates another branch session using default `<name> (branch)` naming.
+    chat.submit_message_for_test("/branch");
+    const std::string second_branch_id = chat.current_session_id_for_test();
+    TAIJI_TUI_CHECK(!second_branch_id.empty());
+    TAIJI_TUI_CHECK(second_branch_id != branched_id);
+    TAIJI_TUI_CHECK(second_branch_id != "seed-session");
+    const std::string second_branch_json =
+        read_file_str(work / ".taiji" / "sessions" / second_branch_id / "state.json");
+    TAIJI_TUI_CHECK(second_branch_json.find("risky-idea (branch)") != std::string::npos);
+
+    // A longer token must not be treated as the alias.
+    chat.switch_to_session_for_test(work.string(), "seed-session");
+    TAIJI_TUI_CHECK(chat.current_session_id_for_test() == "seed-session");
+    chat.submit_message_for_test("/branchy");
+    TAIJI_TUI_CHECK(chat.current_session_id_for_test() == "seed-session");
 }
 
 namespace {
