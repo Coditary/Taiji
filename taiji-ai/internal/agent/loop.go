@@ -49,6 +49,7 @@ type RunRequest struct {
 	ExtraSystemPrompt    string
 	ProviderID           string
 	SkillNames           []string
+	ManualSkills         []string
 	Session              *session.Session
 	Providers            *provider.Registry
 	Tools                *tools.Registry
@@ -268,17 +269,18 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				}
 			}
 			if req.Skills != nil {
-				if appendix, err := skills.SystemPromptAppendix(req.Skills); err != nil {
+				if appendix, err := skills.SystemPromptAppendixFiltered(req.Skills, agentRT.SkillAllowed); err != nil {
 					return nil, err
 				} else if appendix != "" {
 					systemPrompt += "\n\n" + appendix
 				}
-				if len(req.SkillNames) > 0 {
+				effectiveSkills := mergeAllowedSkillNames(agentRT.SkillsPinned, req.SkillNames, agentRT.SkillAllowed)
+				if len(effectiveSkills) > 0 {
 					all, err := req.Skills.LoadAll()
 					if err != nil {
 						return nil, err
 					}
-					appendix := skills.BuildSystemAppendix(all, req.SkillNames)
+					appendix := skills.BuildSystemAppendix(all, effectiveSkills)
 					if appendix != "" {
 						systemPrompt += "\n\n" + appendix
 					}
@@ -677,6 +679,23 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				return &RunResult{Steps: step, Messages: messages, Metrics: runMetrics}, hookErr
 			}
 			stepMessages = attachStepContext(stepMessages, ctxData.AdditionalSystem)
+		}
+		if step == 1 && len(req.ManualSkills) > 0 {
+			beforeLen := len(stepMessages)
+			var skillErr error
+			stepMessages, skillErr = runManualSkills(ctx, req.Hooks, req.Skills, toolReg, agentRT, hookEnvFor(req, step, goal), step, req.ManualSkills, emit, stepMessages)
+			if skillErr != nil {
+				runMetrics := metrics.Finalize("")
+				runMetrics.Steps = step
+				runMetrics.Provider = providerID
+				runMetrics.Model = activeModelNameForPrompt(req, p, providerID, agentRT)
+				runMetrics.ThinkingLevel = strings.TrimSpace(req.Think)
+				emit(events.Event{Type: events.TypeDone, Step: step, Text: ""})
+				return &RunResult{Answer: "", Steps: step, Messages: messages, Metrics: runMetrics}, nil
+			}
+			if len(stepMessages) > beforeLen {
+				messages = append(messages, stepMessages[beforeLen:]...)
+			}
 		}
 
 		interactionMode := sessionInteractionMode(req.Session, agentRT)

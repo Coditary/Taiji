@@ -254,6 +254,46 @@ std::string question_answer_summary(const std::string& text) {
     return trim_copy(rest);
 }
 
+std::pair<std::string, std::string> skill_failure_parts(const std::string& raw_body) {
+    std::string body = trim_copy(raw_body);
+    if (body.rfind("error: ", 0) == 0 || body.rfind("Error: ", 0) == 0) {
+        body = trim_copy(body.substr(7));
+    }
+    const std::size_t nl = body.find('\n');
+    if (nl != std::string::npos) {
+        body = trim_copy(body.substr(0, nl));
+    }
+    std::string lower = body;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+    if (lower.rfind("permission deny:", 0) == 0) {
+        const std::string rest = trim_copy(body.substr(std::string("permission deny:").size()));
+        return {"denied", rest.empty() ? std::string{} : ("rule: deny " + rest)};
+    }
+    if (lower.rfind("permission ask:", 0) == 0) {
+        const std::string rest = trim_copy(body.substr(std::string("permission ask:").size()));
+        return {"approval required", rest.empty() ? std::string{} : ("rule: ask " + rest)};
+    }
+    if (lower.find("unknown skill") != std::string::npos) {
+        return {"not found", body};
+    }
+    if (lower.find("disabled for this session") != std::string::npos ||
+        lower.find("not allowed in this chat") != std::string::npos) {
+        return {"disabled", body};
+    }
+    if (lower.find("parse error") != std::string::npos) {
+        return {"parse error", body};
+    }
+    if (body.empty()) {
+        return {"failed", {}};
+    }
+    if (body.size() > 36) {
+        return {body.substr(0, 33) + "...", body};
+    }
+    return {body, body};
+}
+
 std::string skill_name_from_args(const std::string& args) {
     if (args.empty()) {
         return {};
@@ -1655,7 +1695,7 @@ void ActivityLog::finish_all() {
 
 void ActivityLog::start_tool(const std::string& tool_name, const std::string& args, bool is_mcp, bool is_skill,
                              const std::string& skill_name, const std::string& mcp_server, bool is_decision,
-                             const std::string& decision_driver, bool is_ask_user) {
+                             const std::string& decision_driver, bool is_ask_user, bool is_manual) {
     // A tool call ends any ongoing thinking phase.
     end_thinking();
     if (is_ask_user || tool_name == "ask_user") {
@@ -1690,6 +1730,7 @@ void ActivityLog::start_tool(const std::string& tool_name, const std::string& ar
         entry.skill_name.clear();
     }
     entry.decision_driver = decision_driver;
+    entry.is_manual = is_manual;
     entry.args = args;
     entry.started_at = std::chrono::steady_clock::now();
     if (decision_call) {
@@ -2499,6 +2540,15 @@ std::string ActivityLog::entry_title(const Entry& entry) const {
         if (!skill.empty() && !is_invoke_skill_tool_name(skill)) {
             text += " · " + skill;
         }
+        if (entry.failed) {
+            const auto [reason, detail] = skill_failure_parts(entry.body);
+            (void)detail;
+            if (!reason.empty()) {
+                text += " · " + reason;
+            }
+        } else if (entry.is_manual) {
+            text += " (manual)";
+        }
         return text;
     }
     if (entry.scope == Scope::Decision) {
@@ -2553,6 +2603,11 @@ bool ActivityLog::entry_has_expandable_body(const Entry& entry) const {
     }
     if (entry.scope == Scope::AgentMessage) {
         return has_non_blank_text(entry.body);
+    }
+    if (entry.scope == Scope::Skill && entry.failed) {
+        const auto [reason, detail] = skill_failure_parts(entry.body);
+        (void)reason;
+        return !detail.empty();
     }
     if (entry.scope == Scope::Thinking || entry.scope == Scope::Decision || entry.scope == Scope::Question) {
         return true;
@@ -2754,6 +2809,17 @@ std::vector<ActivityLog::BodyLine> ActivityLog::tool_body_lines(const Entry& ent
     const tuinator::Style& text_style = entry.failed ? failed_body_style_ : body_style_;
     const tuinator::Style& title_style = entry.failed ? failed_style_ : heading_style_;
     const tuinator::Style& hint_style = entry.failed ? failed_body_style_ : muted_style_;
+
+    if (entry.scope == Scope::Skill && entry.failed) {
+        const auto [reason, detail] = skill_failure_parts(entry.body);
+        (void)reason;
+        if (!detail.empty()) {
+            tuinator::Style detail_style = muted_style_;
+            detail_style.dim = true;
+            lines.push_back(BodyLine{.text = detail, .style = detail_style, .bar = true});
+        }
+        return lines;
+    }
 
     const bool compact_file_diff = entry.file_diff_view && !entry.diff.empty();
     if (!compact_file_diff) {
@@ -3105,11 +3171,12 @@ bool ActivityLog::entry_is_prominent(const Entry& entry) const {
     case Scope::FileDiff:
     case Scope::Question:
     case Scope::Decision:
-    case Scope::Skill:
     case Scope::Thinking:
     case Scope::SubAgent:
     case Scope::AgentMessage:
         return true;
+    case Scope::Skill:
+        return !entry.failed;
     case Scope::Tool:
     case Scope::MCP:
         break;
@@ -3339,13 +3406,19 @@ void ActivityLog::paint_entry_block(tuinator::PaintContext& ctx, int y, std::siz
         chrome_draw.dim = true;
     }
 
+    const bool skill_error = entry.scope == Scope::Skill && entry.failed;
     const std::string status =
         entry.running ? ui_braille_spinner_frame(spinner_ms_, static_cast<int>(entry_index))
-                      : (entry.failed ? "✗" : "✓");
+                      : (skill_error ? "!" : (entry.failed ? "✗" : "✓"));
     tuinator::Style status_style = entry.running ? active_style_ : (entry.failed ? failed_style_ : done_style_);
     if (entry.running) {
         status_style.background_rgb = ui_badge_bg();
         status_style.foreground_rgb = ui_session_active_bar();
+        status_style.bold = false;
+    } else if (skill_error) {
+        status_style.background_rgb = row_bg;
+        status_style.foreground_rgb = ui_status_warn();
+        status_style.dim = true;
         status_style.bold = false;
     } else if (entry.failed) {
         status_style.background_rgb = row_bg;
@@ -3379,6 +3452,12 @@ void ActivityLog::paint_entry_block(tuinator::PaintContext& ctx, int y, std::siz
         header_style.background_rgb = ui_main_bg();
         header_style.foreground_rgb = ui_section_heading();
         header_style.bold = false;
+    } else if (skill_error) {
+        header_style = activity_on_panel(body_style_);
+        header_style.background_rgb = row_bg;
+        header_style.foreground_rgb = ui_status_warn();
+        header_style.dim = true;
+        header_style.bold = false;
     } else if (entry.failed) {
         header_style = activity_on_panel(body_style_);
         header_style.background_rgb = row_bg;
@@ -3402,7 +3481,58 @@ void ActivityLog::paint_entry_block(tuinator::PaintContext& ctx, int y, std::siz
     const int max_columns = std::max(0, header_right - header_left - affordance_reserve);
     const std::size_t bytes = tuinator::text_byte_length_for_width(header, max_columns);
     int chevron_x = header_left;
-    if (bytes > 0) {
+    if (skill_error) {
+        tuinator::Style dim_style = activity_on_panel(muted_style_);
+        dim_style.background_rgb = row_bg;
+        dim_style.foreground_rgb = ui_secondary_text();
+        dim_style.dim = true;
+        dim_style.bold = false;
+
+        tuinator::Style name_style = activity_on_panel(body_style_);
+        name_style.background_rgb = row_bg;
+        name_style.foreground_rgb = ui_text();
+        name_style.bold = false;
+
+        tuinator::Style warn_style = activity_on_panel(body_style_);
+        warn_style.background_rgb = row_bg;
+        warn_style.foreground_rgb = ui_status_warn();
+        warn_style.bold = false;
+
+        const std::string lbl = scope_label(entry.scope);
+        std::string skill = entry.skill_name;
+        if (skill.empty()) {
+            skill = skill_name_from_args(entry.args);
+        }
+        const auto [reason, detail] = skill_failure_parts(entry.body);
+        (void)detail;
+
+        int cx = header_left;
+        auto draw_seg = [&](const std::string& seg, const tuinator::Style& st) {
+            if (seg.empty() || cx >= header_right - affordance_reserve) {
+                return;
+            }
+            const int avail = header_right - affordance_reserve - cx;
+            const std::size_t seg_bytes = tuinator::text_byte_length_for_width(seg, avail);
+            if (seg_bytes == 0) {
+                return;
+            }
+            const std::string part = seg.substr(0, seg_bytes);
+            paint_text_with_background(ctx, cx, row, part, st);
+            cx += tuinator::text_display_width(part);
+        };
+        draw_seg(lbl, dim_style);
+        if (!skill.empty() && !is_invoke_skill_tool_name(skill)) {
+            draw_seg(" · ", dim_style);
+            draw_seg(skill, name_style);
+        }
+        if (!reason.empty()) {
+            draw_seg(" · ", dim_style);
+            draw_seg(reason, warn_style);
+        }
+        if (show_affordance) {
+            chevron_x = cx + 1;
+        }
+    } else if (bytes > 0) {
         const std::string clipped = header.substr(0, bytes);
         paint_text_with_background(ctx, header_left, row, clipped, header_style);
         if (show_affordance) {

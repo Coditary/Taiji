@@ -729,6 +729,16 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 	if h.isCallActive() && h.cfg != nil && h.cfg.ResolvedCall().VoicePromptOrDefault() {
 		callPrompt = tts.VoiceCallSystemPrompt(h.cfg.ResolvedTTS().Language)
 	}
+	var manualSkills []string
+	effectiveGoal := runGoal
+	if skillName, skillPrompt, ok := parseManualSkillCommand(goalText); ok {
+		manualSkills = []string{skillName}
+		if strings.TrimSpace(skillPrompt) != "" {
+			effectiveGoal = skillPrompt
+		} else {
+			effectiveGoal = "Apply skill: " + skillName
+		}
+	}
 	var result *agent.RunResult
 	var err error
 	if actors := session.CouncilActorsForGoal(h.session, h.cfg.Root, goalText); len(actors) > 1 {
@@ -787,11 +797,12 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		ctx = agent.WithAgentBus(ctx, bus)
 		ctx = agent.WithAgentID(ctx, h.session.State.Settings.ActiveAgentID())
 		result, err = agent.Run(ctx, agent.RunRequest{
-			Goal:              runGoal,
+			Goal:              effectiveGoal,
 			Think:             h.thinkingLevel(),
 			DisplayGoal:       goalText,
 			ExtraSystemPrompt: callPrompt,
 			ProviderID:        providerID,
+			ManualSkills:      manualSkills,
 			Session:          h.session,
 			Providers:        rt.Providers,
 			Tools:            rt.Tools,

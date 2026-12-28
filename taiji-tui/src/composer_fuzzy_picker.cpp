@@ -88,6 +88,14 @@ void ComposerFuzzyPicker::rebuild_filter(bool preview) {
     if (selected_ >= static_cast<int>(filtered_.size())) {
         selected_ = std::max(0, static_cast<int>(filtered_.size()) - 1);
     }
+    if (!filtered_.empty() && items_[static_cast<std::size_t>(filtered_[selected_])].is_divider) {
+        for (int i = 0; i < static_cast<int>(filtered_.size()); ++i) {
+            if (!items_[static_cast<std::size_t>(filtered_[i])].is_divider) {
+                selected_ = i;
+                break;
+            }
+        }
+    }
     sync_scroll_to_selection();
     if (preview) {
         preview_selection();
@@ -164,7 +172,16 @@ const std::string& ComposerFuzzyPicker::selected_id() const {
     if (!open_ || filtered_.empty() || selected_ < 0 || selected_ >= static_cast<int>(filtered_.size())) {
         return kEmpty;
     }
-    return items_[static_cast<std::size_t>(filtered_[selected_])].id;
+    const auto& item = items_[static_cast<std::size_t>(filtered_[selected_])];
+    return item.is_divider ? kEmpty : item.id;
+}
+
+const ComposerFuzzyPickerItem* ComposerFuzzyPicker::selected_item() const {
+    if (!open_ || filtered_.empty() || selected_ < 0 || selected_ >= static_cast<int>(filtered_.size())) {
+        return nullptr;
+    }
+    const auto& item = items_[static_cast<std::size_t>(filtered_[selected_])];
+    return item.is_divider ? nullptr : &item;
 }
 
 std::string ComposerFuzzyPicker::selected_label() const {
@@ -323,7 +340,18 @@ void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
                            selected_, static_cast<int>(filtered_.size()));
     }
 
-    const std::string count_text = std::to_string(selected_ + 1) + "/" + std::to_string(filtered_.size());
+    int selectable_total = 0;
+    int selectable_pos = 0;
+    for (int i = 0; i < static_cast<int>(filtered_.size()); ++i) {
+        if (!items_[static_cast<std::size_t>(filtered_[i])].is_divider) {
+            ++selectable_total;
+            if (i <= selected_) {
+                selectable_pos = selectable_total;
+            }
+        }
+    }
+    const std::string count_text =
+        std::to_string(selectable_total > 0 ? selectable_pos : 0) + "/" + std::to_string(selectable_total);
     if (view_.show_border_footer) {
         std::string scroll_text = count_text;
         if (static_cast<int>(filtered_.size()) > max_rows) {
@@ -348,7 +376,15 @@ bool ComposerFuzzyPicker::move_selection(int delta) {
         return false;
     }
     const int n = static_cast<int>(filtered_.size());
-    selected_ = std::clamp(selected_ + delta, 0, n - 1);
+    const int dir = delta < 0 ? -1 : 1;
+    int next = std::clamp(selected_ + delta, 0, n - 1);
+    while (next >= 0 && next < n && items_[static_cast<std::size_t>(filtered_[next])].is_divider) {
+        next += dir;
+    }
+    if (next < 0 || next >= n || items_[static_cast<std::size_t>(filtered_[next])].is_divider) {
+        return false;
+    }
+    selected_ = next;
     sync_scroll_to_selection();
     preview_selection();
     return true;
@@ -362,7 +398,16 @@ bool ComposerFuzzyPicker::jump_selection(bool to_end) {
     if (!open_ || filtered_.empty()) {
         return false;
     }
-    selected_ = to_end ? static_cast<int>(filtered_.size()) - 1 : 0;
+    const int n = static_cast<int>(filtered_.size());
+    int next = to_end ? n - 1 : 0;
+    const int dir = to_end ? -1 : 1;
+    while (next >= 0 && next < n && items_[static_cast<std::size_t>(filtered_[next])].is_divider) {
+        next += dir;
+    }
+    if (next < 0 || next >= n) {
+        return false;
+    }
+    selected_ = next;
     sync_scroll_to_selection();
     preview_selection();
     return true;
@@ -374,6 +419,9 @@ bool ComposerFuzzyPicker::select_visible_row(int visible_index) {
     }
     const int idx = list_scroll_ + visible_index;
     if (idx < 0 || idx >= static_cast<int>(filtered_.size())) {
+        return false;
+    }
+    if (items_[static_cast<std::size_t>(filtered_[idx])].is_divider) {
         return false;
     }
     selected_ = idx;

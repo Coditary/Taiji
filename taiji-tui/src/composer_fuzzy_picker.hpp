@@ -17,6 +17,12 @@ struct ComposerFuzzyPickerItem {
     std::string args;
     std::string description;
     std::string source_tag;
+    /// Non-selectable visual separator row inside a picker list.
+    bool is_divider = false;
+    /// Hidden when query is empty (used for direct-jump indexing like `/go-a` -> `/skills go-audit`).
+    bool hidden_unless_query = false;
+    /// Optional text inserted into composer on Tab (falls back to `id`).
+    std::string insert_value;
 };
 
 struct ComposerFuzzyPickerView {
@@ -59,6 +65,7 @@ class ComposerFuzzyPicker {
     void set_initial_selection_id(const std::string& id);
 
     const std::string& selected_id() const;
+    const ComposerFuzzyPickerItem* selected_item() const;
     std::string selected_label() const;
 
     tuinator::Size preferred_size(int width, int max_rows = 10) const;

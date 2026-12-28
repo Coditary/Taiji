@@ -192,6 +192,9 @@ tuinator::Rgb status_color_for(const SidebarListItem& item) {
     if (item.status_kind == "waiting" || item.status_kind == "warn") {
         return ui_status_warn();
     }
+    if (item.status_kind == "pinned") {
+        return ui_accent();
+    }
     if (item.status_kind == "done" || item.status_kind == "ok") {
         return ui_status_ok();
     }
@@ -676,6 +679,8 @@ void SidebarSectionList::paint(tuinator::PaintContext& ctx) const {
                 row_label.background_rgb = row_bg;
                 if (item.dimmed) {
                     row_label.foreground_rgb = ui_status_idle();
+                } else if (item.status_kind == "pinned") {
+                    row_label.foreground_rgb = ui_accent();
                 } else if (item.status_kind == "deny") {
                     row_label.foreground_rgb = ui_lerp_rgb(ui_text(), ui_danger(), 0.45);
                 } else {

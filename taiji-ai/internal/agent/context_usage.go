@@ -243,12 +243,12 @@ func collectPromptParts(req RunRequest, agentRT session.AgentRuntime, activeSkil
 	}
 	if req.Skills != nil {
 		var skillParts []string
-		if appendix, err := skills.SystemPromptAppendix(req.Skills); err == nil && appendix != "" {
+		if appendix, err := skills.SystemPromptAppendixFiltered(req.Skills, agentRT.SkillAllowed); err == nil && appendix != "" {
 			skillParts = append(skillParts, appendix)
 		}
-		names := activeSkillNames
+		names := mergeAllowedSkillNames(agentRT.SkillsPinned, activeSkillNames, agentRT.SkillAllowed)
 		if len(names) == 0 {
-			names = req.SkillNames
+			names = mergeAllowedSkillNames(agentRT.SkillsPinned, req.SkillNames, agentRT.SkillAllowed)
 		}
 		if all, err := req.Skills.LoadAll(); err == nil {
 			if len(names) > 0 {

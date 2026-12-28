@@ -54,6 +54,7 @@
 class SpeechMicButton;
 class ComposerImageModal;
 class NewProjectModal;
+class SkillsModal;
 
 class ChatApp {
   public:
@@ -195,6 +196,7 @@ class ChatApp {
         std::string diff;
         bool is_mcp = false;
         bool is_skill = false;
+        bool is_manual = false;
         bool is_decision = false;
         bool is_ask_user = false;
         std::string skill_name;
@@ -219,7 +221,10 @@ class ChatApp {
 
     void submit_message(const std::string& text);
     void append_local_reply(const std::string& user, const std::string& assistant);
-    void handle_skills_command();
+    void handle_skills_command(const std::string& args = "");
+    void open_skills_modal(const std::string& info_skill = "");
+    void refresh_skills_modal();
+    void handle_skills_reload_command();
     void handle_decisions_command();
     void handle_compact_command(const std::string& focus = "");
     void enqueue_message(const std::string& text);
@@ -483,6 +488,7 @@ class ChatApp {
     SessionContextMenu* session_context_menu_ = nullptr;
     SettingsModal* settings_modal_ = nullptr;
     SearchModal* search_modal_ = nullptr;
+    SkillsModal* skills_modal_ = nullptr;
     std::optional<SettingsModal::Draft> preview_layout_baseline_;
     ComposerImageModal* image_preview_modal_ = nullptr;
     NewProjectModal* new_project_modal_ = nullptr;

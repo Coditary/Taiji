@@ -33,6 +33,7 @@ func CopySettings(src Settings) Settings {
 	}
 	out.SkillsAllow = append([]string(nil), src.SkillsAllow...)
 	out.SkillsDeny = append([]string(nil), src.SkillsDeny...)
+	out.SkillsPinned = append([]string(nil), src.SkillsPinned...)
 	out.PacksAllow = append([]string(nil), src.PacksAllow...)
 	out.DefaultPacks = append([]string(nil), src.DefaultPacks...)
 	out.MCPServers = append([]string(nil), src.MCPServers...)

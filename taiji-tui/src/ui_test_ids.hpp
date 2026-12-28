@@ -37,6 +37,10 @@ inline constexpr const char* kSessionSidebarSearch = "session.sidebar.search";
 inline constexpr const char* kSearchModal = "search.modal";
 inline constexpr const char* kSearchModalInput = "search.modal.input";
 inline constexpr const char* kSearchModalResults = "search.modal.results";
+inline constexpr const char* kSkillsModal = "skills.modal";
+inline constexpr const char* kSkillsModalFilter = "skills.modal.filter";
+inline constexpr const char* kSkillsModalList = "skills.modal.list";
+inline constexpr const char* kSkillsModalInfo = "skills.modal.info";
 
 inline constexpr const char* kContextPanel = "context.panel";
 inline constexpr const char* kContextBreakdown = "context.breakdown";

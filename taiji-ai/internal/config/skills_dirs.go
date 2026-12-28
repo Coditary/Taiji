@@ -27,17 +27,53 @@ func ProjectSkillsDir(root string) string {
 
 // DefaultSkillsDirs returns skill search paths: project-local first, then global, then bundled.
 func DefaultSkillsDirs(root string) []string {
-	var out []string
+	dirs, _ := DefaultSkillsDirsWithScopes(root)
+	return dirs
+}
+
+// DefaultSkillsDirsWithScopes returns skill search paths alongside their scope labels
+// ("project", "user", "global").
+func DefaultSkillsDirsWithScopes(root string) ([]string, []string) {
+	var dirs []string
+	var scopes []string
 	if dir := ProjectSkillsDir(root); dir != "" {
-		out = append(out, dir)
+		dirs = append(dirs, dir)
+		scopes = append(scopes, "project")
 	}
 	if dir := GlobalSkillsDir(); dir != "" {
-		out = append(out, dir)
+		dirs = append(dirs, dir)
+		scopes = append(scopes, "user")
 	}
 	if dir := BundledSkillsDir(root); dir != "" {
-		out = append(out, dir)
+		dirs = append(dirs, dir)
+		scopes = append(scopes, "global")
 	}
-	return out
+	return dirs, scopes
+}
+
+// InferSkillScopes returns matching scope tags for configured skill directories.
+func InferSkillScopes(root string, dirs []string) []string {
+	proj := filepath.Clean(ProjectSkillsDir(root))
+	user := filepath.Clean(GlobalSkillsDir())
+	bundled := BundledSkillsDir(root)
+	if bundled != "" {
+		bundled = filepath.Clean(bundled)
+	}
+	scopes := make([]string, len(dirs))
+	for i, d := range dirs {
+		clean := filepath.Clean(strings.TrimSpace(d))
+		switch {
+		case proj != "" && clean == proj:
+			scopes[i] = "project"
+		case user != "" && clean == user:
+			scopes[i] = "user"
+		case bundled != "" && clean == bundled:
+			scopes[i] = "global"
+		default:
+			scopes[i] = "custom"
+		}
+	}
+	return scopes
 }
 
 // BundledSkillsDir returns taiji-ai/global/skills when present (shipped skills).

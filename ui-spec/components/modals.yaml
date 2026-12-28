@@ -27,6 +27,17 @@ search_modal:
     results: search.modal.results
   close_keys: ["Escape", "click_outside"]
 
+skills_modal:
+  test_id: skills.modal
+  scrim: true
+  trigger: ["/skills", "/skills list", "/skills info <name>"]
+  sub_ids:
+    filter: skills.modal.filter
+    list: skills.modal.list
+    info: skills.modal.info
+  actions: [invoke, insert, pin, toggle, info, reload]
+  close_keys: ["Escape", "click_outside"]
+
 agent_transcript_modal:
   test_id: agent.transcript-modal
   read_only: sync_subagents_only

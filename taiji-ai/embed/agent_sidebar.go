@@ -27,6 +27,8 @@ type agentSidebarSnapshot struct {
 	MCPServers       []string                   `json:"mcp_servers"`
 	SkillsActive     []string                   `json:"skills_active"`
 	SkillsAvailable  []string                   `json:"skills_available"`
+	SkillsPinned     []string                   `json:"skills_pinned"`
+	SkillsDisabled   []string                   `json:"skills_disabled"`
 	Decisions        []string                   `json:"decisions"`
 	Todos            string                     `json:"todos"`
 	ActorState       string                     `json:"actor_state"`
@@ -65,6 +67,8 @@ func buildAgentSidebarSnapshot(h *runtimeHandle, agentID string) agentSidebarSna
 		MCPServers:      []string{},
 		SkillsActive:    []string{},
 		SkillsAvailable: []string{},
+		SkillsPinned:    []string{},
+		SkillsDisabled:  []string{},
 		Decisions:       []string{},
 	}
 	if h == nil || h.session == nil {
@@ -214,6 +218,14 @@ func buildAgentSidebarSnapshot(h *runtimeHandle, agentID string) agentSidebarSna
 	snap.Breakdown = session.BreakdownItems(br, ctxSnap.ContextTokens)
 	snap.ToolCounts = countToolCallsInMessages(rootMessages)
 	snap.SkillsActive = activeSkills
+	if len(st.SkillsPinned) > 0 {
+		snap.SkillsPinned = append([]string(nil), st.SkillsPinned...)
+		sort.Strings(snap.SkillsPinned)
+	}
+	if len(st.SkillsDeny) > 0 {
+		snap.SkillsDisabled = append([]string(nil), st.SkillsDeny...)
+		sort.Strings(snap.SkillsDisabled)
+	}
 	if rt != nil && rt.Tools != nil {
 		for _, t := range rt.Tools.List() {
 			name := t.Name()

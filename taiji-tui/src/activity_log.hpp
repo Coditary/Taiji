@@ -42,7 +42,7 @@ class ActivityLog : public tuinator::Widget {
 
     void start_tool(const std::string& tool_name, const std::string& args, bool is_mcp, bool is_skill,
                     const std::string& skill_name, const std::string& mcp_server, bool is_decision = false,
-                    const std::string& decision_driver = "", bool is_ask_user = false);
+                    const std::string& decision_driver = "", bool is_ask_user = false, bool is_manual = false);
     void finish_tool(const std::string& tool_name, const std::string& text, const std::string& diff,
                      int64_t duration_ms, const std::string& skill_name = "", bool is_decision = false,
                      const std::string& decision_driver = "", bool is_ask_user = false);
@@ -108,6 +108,7 @@ class ActivityLog : public tuinator::Widget {
         Scope scope = Scope::Tool;
         bool running = false;
         bool failed = false;
+        bool is_manual = false;
         bool expanded = false;
         bool streamed = false;
         std::string name;

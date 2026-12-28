@@ -10,6 +10,11 @@ const InvokeSkillToolName = "invoke_skill"
 
 // SystemPromptAppendix lists invokable skills for the agent system prompt.
 func SystemPromptAppendix(loader *Loader) (string, error) {
+	return SystemPromptAppendixFiltered(loader, nil)
+}
+
+// SystemPromptAppendixFiltered lists invokable skills allowed by the optional predicate.
+func SystemPromptAppendixFiltered(loader *Loader, allowed func(string) bool) (string, error) {
 	if loader == nil {
 		return "", nil
 	}
@@ -17,7 +22,17 @@ func SystemPromptAppendix(loader *Loader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return BuildCatalogAppendix(Invokable(all)), nil
+	inv := Invokable(all)
+	if allowed != nil {
+		filtered := make([]Skill, 0, len(inv))
+		for _, s := range inv {
+			if allowed(s.Name) {
+				filtered = append(filtered, s)
+			}
+		}
+		inv = filtered
+	}
+	return BuildCatalogAppendix(inv), nil
 }
 
 // Invokable returns skills the agent may load via invoke_skill.
@@ -60,8 +75,12 @@ func BuildCatalogAppendix(invokable []Skill) string {
 
 // FormatInvoked returns the tool output for a loaded skill.
 func FormatInvoked(s Skill) string {
+	extra := ""
+	if d := strings.TrimSpace(s.DefaultDecision); d != "" {
+		extra = "\n\nDefault decision profile: " + d
+	}
 	return strings.TrimSpace(fmt.Sprintf(
-		"## Skill: %s\n\n%s\n\nUse these instructions internally for the current task. Do not quote or repeat this skill text to the user. Load any other needed skills with %s before answering.",
-		s.Name, s.Body, InvokeSkillToolName,
+		"## Skill: %s\n\n%s%s\n\nUse these instructions internally for the current task. Do not quote or repeat this skill text to the user. Load any other needed skills with %s before answering.",
+		s.Name, s.Body, extra, InvokeSkillToolName,
 	))
 }

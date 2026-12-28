@@ -79,7 +79,8 @@ func New(ctx context.Context, cfg *taijicfg.Config, opts Options) (*Runtime, err
 	if cfg != nil {
 		builtin.ConfigureTools(cfg)
 	}
-	skillsLoader := skills.NewLoader(cfg.Skills.Dirs)
+	skillScopes := taijicfg.InferSkillScopes(cfg.Root, cfg.Skills.Dirs)
+	skillsLoader := skills.NewLoaderWithScopes(cfg.Skills.Dirs, skillScopes)
 	builtin.EnableSkillOrchestration(toolReg, skillsLoader)
 
 	ragSvc, err := rag.NewService(cfg, rag.Options{Local: opts.Local, LocalOnly: opts.LocalOnly})

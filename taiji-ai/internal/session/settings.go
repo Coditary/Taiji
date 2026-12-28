@@ -45,6 +45,7 @@ type Settings struct {
 	SystemPromptExtra string   `json:"system_prompt_extra,omitempty" yaml:"system_prompt_extra,omitempty"`
 	SkillsAllow       []string `json:"skills_allow,omitempty" yaml:"skills_allow,omitempty"`
 	SkillsDeny        []string `json:"skills_deny,omitempty" yaml:"skills_deny,omitempty"`
+	SkillsPinned      []string `json:"skills_pinned,omitempty" yaml:"skills_pinned,omitempty"`
 	PacksAllow        []string `json:"packs_allow,omitempty" yaml:"packs_allow,omitempty"`
 	DefaultPacks      []string `json:"default_packs,omitempty" yaml:"default_packs,omitempty"`
 	MCPServers        []string `json:"mcp_servers,omitempty" yaml:"mcp_servers,omitempty"`
@@ -95,6 +96,7 @@ type AgentRuntime struct {
 	Temperature       float64
 	SkillsAllow       []string
 	SkillsDeny        []string
+	SkillsPinned      []string
 	PacksAllow        []string
 	MCPServers        []string
 	MCPToolsDeny      []string
@@ -234,6 +236,9 @@ func (s *Session) AgentRuntimeForRun(cfg *taijicfg.Config) AgentRuntime {
 	if len(st.SkillsDeny) > 0 {
 		out.SkillsDeny = append([]string(nil), st.SkillsDeny...)
 	}
+	if len(st.SkillsPinned) > 0 {
+		out.SkillsPinned = append([]string(nil), st.SkillsPinned...)
+	}
 	if len(st.PacksAllow) > 0 {
 		out.PacksAllow = append([]string(nil), st.PacksAllow...)
 	}
@@ -309,6 +314,101 @@ func (s *Session) PresentationMode() string {
 		return "markdown"
 	}
 	return mode
+}
+
+// IsSkillPinned reports whether name is pinned for this session.
+func (s *Session) IsSkillPinned(name string) bool {
+	if s == nil {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, p := range s.State.Settings.SkillsPinned {
+		if strings.EqualFold(strings.TrimSpace(p), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSkillDisabled reports whether name is disabled for this session.
+func (s *Session) IsSkillDisabled(name string) bool {
+	if s == nil {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, d := range s.State.Settings.SkillsDeny {
+		if strings.EqualFold(strings.TrimSpace(d), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetSkillPinned pins or unpins name for this session only. Returns true if changed.
+func (s *Session) SetSkillPinned(name string, pinned bool) bool {
+	if s == nil {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	next, changed := toggleSkillName(s.State.Settings.SkillsPinned, name, pinned)
+	if changed {
+		s.State.Settings.SkillsPinned = next
+	}
+	return changed
+}
+
+// SetSkillDisabled disables or re-enables name for this session only. Returns true if changed.
+func (s *Session) SetSkillDisabled(name string, disabled bool) bool {
+	if s == nil {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	next, changed := toggleSkillName(s.State.Settings.SkillsDeny, name, disabled)
+	if changed {
+		s.State.Settings.SkillsDeny = next
+	}
+	return changed
+}
+
+func toggleSkillName(list []string, name string, add bool) ([]string, bool) {
+	idx := -1
+	for i, item := range list {
+		if strings.EqualFold(strings.TrimSpace(item), name) {
+			idx = i
+			break
+		}
+	}
+	if add {
+		if idx >= 0 {
+			return list, false
+		}
+		out := append([]string(nil), list...)
+		out = append(out, name)
+		sort.Strings(out)
+		return out, true
+	}
+	if idx < 0 {
+		return list, false
+	}
+	out := make([]string, 0, len(list)-1)
+	for i, item := range list {
+		if i != idx {
+			out = append(out, item)
+		}
+	}
+	return out, true
 }
 
 // SkillAllowed reports whether a skill name may be used in this session.

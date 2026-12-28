@@ -27,6 +27,16 @@ struct SlashCommandArgOption {
     std::string description;
     std::string source_tag;
     std::string meta;
+    bool is_divider = false;
+    std::string insert_value;
+};
+
+/// Lightweight skill metadata passed from host context for `/skills` autocomplete.
+struct SkillCompletionEntry {
+    std::string name;
+    std::string description;
+    std::string scope;
+    bool disabled = false;
 };
 
 /// Declarative command spec powering Stage 1 (commands) and Stage 2 (argument) autocomplete.
@@ -45,6 +55,7 @@ struct MessageComposerHostContext {
     std::string work_dir;
     GitWorkspaceStatus git{};
     std::vector<std::string> skills;
+    std::vector<SkillCompletionEntry> skill_entries;
     std::vector<std::string> pack_mentions;
     std::vector<std::string> local_packs;
     std::vector<std::string> global_packs;

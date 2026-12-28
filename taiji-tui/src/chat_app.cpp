@@ -9,6 +9,7 @@
 #include "model_display.hpp"
 #include "settings_modal.hpp"
 #include "search_modal.hpp"
+#include "skills_modal.hpp"
 #include "composer_image_modal.hpp"
 #include "new_project_modal.hpp"
 #include "chat_input_bar.hpp"
@@ -145,6 +146,7 @@ class AppShell : public tuinator::Widget {
         context_menu_ = std::make_unique<SessionContextMenu>(theme);
         settings_modal_ = std::make_unique<SettingsModal>(theme);
         search_modal_ = std::make_unique<SearchModal>(theme);
+        skills_modal_ = std::make_unique<SkillsModal>(theme);
         image_modal_ = std::make_unique<ComposerImageModal>(theme);
         new_project_modal_ = std::make_unique<NewProjectModal>(theme);
     }
@@ -152,6 +154,7 @@ class AppShell : public tuinator::Widget {
     SessionContextMenu* context_menu() { return context_menu_.get(); }
     SettingsModal* settings_modal() { return settings_modal_.get(); }
     SearchModal* search_modal() { return search_modal_.get(); }
+    SkillsModal* skills_modal() { return skills_modal_.get(); }
     ComposerImageModal* image_modal() { return image_modal_.get(); }
     NewProjectModal* new_project_modal() { return new_project_modal_.get(); }
 
@@ -191,6 +194,9 @@ class AppShell : public tuinator::Widget {
         if (search_modal_ != nullptr) {
             search_modal_->layout(bounds_);
         }
+        if (skills_modal_ != nullptr) {
+            skills_modal_->layout(bounds_);
+        }
         if (image_modal_ != nullptr) {
             image_modal_->layout(bounds_);
         }
@@ -209,6 +215,9 @@ class AppShell : public tuinator::Widget {
         }
         if (search_modal_ != nullptr) {
             search_modal_->set_on_dirty(on_dirty_);
+        }
+        if (skills_modal_ != nullptr) {
+            skills_modal_->set_on_dirty(on_dirty_);
         }
         if (image_modal_ != nullptr) {
             image_modal_->set_on_dirty(on_dirty_);
@@ -234,6 +243,11 @@ class AppShell : public tuinator::Widget {
         }
         if (search_modal_ != nullptr && search_modal_->is_open()) {
             if (tuinator::Widget* hit = search_modal_->hit_test(point)) {
+                return hit;
+            }
+        }
+        if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+            if (tuinator::Widget* hit = skills_modal_->hit_test(point)) {
                 return hit;
             }
         }
@@ -271,6 +285,9 @@ class AppShell : public tuinator::Widget {
         if (search_modal_ != nullptr && search_modal_->is_open()) {
             return true;
         }
+        if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+            return true;
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             return true;
         }
@@ -297,6 +314,13 @@ class AppShell : public tuinator::Widget {
                                                exclude_abs.height};
             ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
             search_modal_->paint(ctx);
+        }
+        if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+            const tuinator::Rect exclude_abs = skills_modal_->panel_bounds();
+            const tuinator::Rect exclude_local{exclude_abs.x - bounds_.x, exclude_abs.y - bounds_.y, exclude_abs.width,
+                                               exclude_abs.height};
+            ctx.canvas.apply_dimming_scrim(bounds_, exclude_local, 0.78f);
+            skills_modal_->paint(ctx);
         }
         if (new_project_modal_ != nullptr && new_project_modal_->is_open()) {
             new_project_modal_->paint(ctx);
@@ -346,6 +370,12 @@ class AppShell : public tuinator::Widget {
                 return true;
             }
         }
+        if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+            if (skills_modal_->handle_event(event)) {
+                mark_dirty();
+                return true;
+            }
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             if (settings_modal_->handle_event(event)) {
                 mark_dirty();
@@ -390,6 +420,9 @@ class AppShell : public tuinator::Widget {
         if (search_modal_ != nullptr && search_modal_->is_open()) {
             return search_modal_->hit_test_focusable(point);
         }
+        if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+            return skills_modal_->hit_test_focusable(point);
+        }
         if (settings_modal_ != nullptr && settings_modal_->is_open()) {
             return settings_modal_->hit_test_focusable(point);
         }
@@ -408,6 +441,7 @@ class AppShell : public tuinator::Widget {
     std::unique_ptr<SessionContextMenu> context_menu_;
     std::unique_ptr<SettingsModal> settings_modal_;
     std::unique_ptr<SearchModal> search_modal_;
+    std::unique_ptr<SkillsModal> skills_modal_;
     std::unique_ptr<ComposerImageModal> image_modal_;
     std::unique_ptr<NewProjectModal> new_project_modal_;
     taiji::ui::TextPreviewOverlay* artifact_preview_overlay_ = nullptr;
@@ -972,6 +1006,7 @@ bool ChatApp::parse_tool_event(const std::string& json, std::size_t turn_index, 
         const std::string data_json = json_extract_value(json, "data");
         if (!data_json.empty()) {
             update.subagent_id = json_extract_string(data_json, "subagent_id");
+            update.is_manual = json_extract_bool(data_json, "manual");
         }
         return true;
     }
@@ -1156,6 +1191,62 @@ void ChatApp::set_root() {
             switch_to_session(project_root, session_id);
         });
         search_modal_->set_on_close([this]() {
+            app_.repaint_all();
+        });
+    }
+    skills_modal_ = shell->skills_modal();
+    if (skills_modal_ != nullptr) {
+        skills_modal_->set_on_invoke([this](const std::string& name) {
+            refresh_status_footer();
+            submit_message("/skills " + name);
+            app_.repaint_all();
+        });
+        skills_modal_->set_on_insert([this](const std::string& name) {
+            if (input_ != nullptr) {
+                input_->set_value("/skills " + name + " ");
+            }
+            focus_input();
+            refresh_status_footer();
+            app_.repaint_all();
+        });
+        skills_modal_->set_on_pin([this](const std::string& name, bool pinned) {
+            if (taiji_handle_ != 0) {
+                char* err = nullptr;
+                taiji_skill_set_pinned(taiji_handle_, const_cast<char*>(name.c_str()), pinned ? 1 : 0, &err);
+                if (err != nullptr) {
+                    set_footer_status(std::string("Pin failed: ") + err);
+                    std::free(err);
+                } else {
+                    set_footer_status(pinned ? ("Pinned skill · " + name) : ("Unpinned skill · " + name));
+                }
+            }
+            refresh_skills_modal();
+            refresh_skills_sidebar();
+            app_.repaint_all();
+        });
+        skills_modal_->set_on_toggle_disabled([this](const std::string& name, bool disabled) {
+            if (taiji_handle_ != 0) {
+                char* err = nullptr;
+                taiji_skill_set_disabled(taiji_handle_, const_cast<char*>(name.c_str()), disabled ? 1 : 0, &err);
+                if (err != nullptr) {
+                    set_footer_status(std::string("Toggle failed: ") + err);
+                    std::free(err);
+                } else {
+                    set_footer_status(disabled ? ("Disabled skill · " + name) : ("Enabled skill · " + name));
+                }
+            }
+            refresh_skills_modal();
+            refresh_skills_sidebar();
+            app_.repaint_all();
+        });
+        skills_modal_->set_on_reload([this]() {
+            handle_skills_reload_command();
+            refresh_skills_modal();
+            refresh_skills_sidebar();
+            app_.repaint_all();
+        });
+        skills_modal_->set_on_close([this]() {
+            refresh_status_footer();
             app_.repaint_all();
         });
     }
@@ -1637,8 +1728,9 @@ void ChatApp::set_root() {
         }
         const bool settings_open = settings_modal_ != nullptr && settings_modal_->is_open();
         const bool search_open = search_modal_ != nullptr && search_modal_->is_open();
+        const bool skills_open = skills_modal_ != nullptr && skills_modal_->is_open();
         const bool new_project_open = new_project_modal_ != nullptr && new_project_modal_->is_open();
-        if (settings_open || search_open || new_project_open) {
+        if (settings_open || search_open || skills_open || new_project_open) {
             return false;
         }
         if (ui_key_ctrl_char(*key, 'f')) {
@@ -3690,8 +3782,39 @@ void ChatApp::submit_message(const std::string& text) {
         }
         return;
     }
-    if (trimmed == "/skills") {
-        handle_skills_command();
+    if (trimmed == "/skills" || trimmed.rfind("/skills ", 0) == 0 || trimmed.rfind("/skills\t", 0) == 0) {
+        const std::string rest = trimmed.size() > 7 ? trimmed.substr(7) : std::string{};
+        const std::size_t beg = rest.find_first_not_of(" \t");
+        const std::string arg = beg == std::string::npos ? std::string{} : rest.substr(beg);
+        if (arg.empty() || arg == "list") {
+            if (input_ != nullptr) {
+                input_->set_value("");
+            }
+            open_skills_modal();
+            return;
+        }
+        if (arg == "reload") {
+            if (input_ != nullptr) {
+                input_->set_value("");
+            }
+            handle_skills_reload_command();
+            return;
+        }
+        if (arg == "info" || arg.rfind("info ", 0) == 0) {
+            if (input_ != nullptr) {
+                input_->set_value("");
+            }
+            const std::string name = arg.size() > 5 ? arg.substr(5) : std::string{};
+            const std::size_t nb = name.find_first_not_of(" \t");
+            open_skills_modal(nb == std::string::npos ? std::string{} : name.substr(nb));
+            return;
+        }
+        // `/skills <name> [optional prompt]` routes through the normal AI queue.
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        enqueue_message(trimmed);
+        pump_worker();
         return;
     }
     if (trimmed == "/decisions") {
@@ -3788,13 +3911,72 @@ void ChatApp::submit_message(const std::string& text) {
     pump_worker();
 }
 
-void ChatApp::handle_skills_command() {
-    char* raw = taiji_skills_list(taiji_handle_);
-    std::string reply = raw != nullptr ? std::string(raw) : ui_shell("status.could_not_load_skills").empty() ? "Could not load skills." : ui_shell("status.could_not_load_skills");
+void ChatApp::handle_skills_command(const std::string& args) {
+    if (args == "reload") {
+        handle_skills_reload_command();
+        return;
+    }
+    if (args.rfind("info ", 0) == 0) {
+        open_skills_modal(args.substr(5));
+        return;
+    }
+    open_skills_modal();
+}
+
+void ChatApp::refresh_skills_modal() {
+    if (skills_modal_ == nullptr || taiji_handle_ == 0) {
+        return;
+    }
+    char* raw = taiji_skills_catalog_json(taiji_handle_);
+    std::vector<SkillsModal::Entry> entries;
+    std::vector<SkillsModal::LoadError> errors;
+    if (raw != nullptr) {
+        SkillsModal::parse_catalog_json(std::string(raw), entries, errors);
+        std::free(raw);
+    }
+    skills_modal_->set_entries(std::move(entries), std::move(errors));
+}
+
+void ChatApp::open_skills_modal(const std::string& info_skill) {
+    if (skills_modal_ == nullptr) {
+        return;
+    }
+    refresh_skills_modal();
+    if (!info_skill.empty()) {
+        skills_modal_->open_info_for(info_skill);
+    } else {
+        skills_modal_->open();
+    }
+    refresh_status_footer();
+    app_.repaint_all();
+}
+
+void ChatApp::handle_skills_reload_command() {
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    char* raw = taiji_skills_reload_json(taiji_handle_);
+    std::string json = raw != nullptr ? std::string(raw) : std::string{};
     if (raw != nullptr) {
         std::free(raw);
     }
-    append_local_reply("/skills", reply);
+    const int loaded = static_cast<int>(json_extract_int(json, "loaded", 0));
+    const int updated = static_cast<int>(json_extract_int(json, "updated", 0));
+    const int added = static_cast<int>(json_extract_int(json, "added", 0));
+    const int errors = static_cast<int>(json_extract_int(json, "errors", 0));
+    std::string toast = "Reloaded " + std::to_string(loaded) + " skills";
+    if (updated > 0) {
+        toast += " · " + std::to_string(updated) + " updated";
+    }
+    if (added > 0) {
+        toast += " · " + std::to_string(added) + " added";
+    }
+    if (errors > 0) {
+        toast += " · " + std::to_string(errors) + " err (press i in /skills)";
+    }
+    set_footer_status(toast);
+    refresh_skills_sidebar();
+    app_.repaint_all();
 }
 
 void ChatApp::handle_decisions_command() {
@@ -5375,39 +5557,53 @@ void ChatApp::refresh_skills_sidebar() {
         }
     }
     const std::vector<std::string> active = fetch_active_skill_names(taiji_handle_);
-    std::vector<std::string> all;
+    std::vector<SkillsModal::Entry> entries;
+    std::vector<SkillsModal::LoadError> errors;
     if (taiji_handle_ != 0) {
-        char* raw = taiji_skills_list(taiji_handle_);
+        char* raw = taiji_skills_catalog_json(taiji_handle_);
         if (raw != nullptr) {
-            all = parse_bullet_item_names(raw);
+            SkillsModal::parse_catalog_json(std::string(raw), entries, errors);
             std::free(raw);
         }
     }
     std::vector<SidebarListItem> rich;
-    for (const std::string& name : active) {
-        SidebarListItem item;
-        item.id = name;
-        item.label = name;
-        item.status_text = "●";
-        item.status_kind = "ok";
-        rich.push_back(std::move(item));
-    }
-    for (const std::string& name : all) {
-        if (std::find(active.begin(), active.end(), name) != active.end()) {
-            continue;
+    int enabled_count = 0;
+    for (const SkillsModal::Entry& e : entries) {
+        if (!e.disabled) {
+            ++enabled_count;
         }
         SidebarListItem item;
-        item.id = name;
-        item.label = name;
-        item.status_text = "○";
-        item.status_kind = "idle";
+        item.id = e.name;
+        item.label = e.name;
+        const bool is_active = e.active || std::find(active.begin(), active.end(), e.name) != active.end();
+        if (e.disabled) {
+            item.status_text = "○";
+            item.status_kind = "idle";
+            item.dimmed = true;
+        } else if (e.pinned) {
+            item.status_text = "●";
+            item.status_kind = "pinned";
+        } else if (is_active) {
+            item.status_text = "●";
+            item.status_kind = "ok";
+        } else {
+            item.status_text = "○";
+            item.status_kind = "idle";
+        }
         rich.push_back(std::move(item));
     }
     skills_section_->set_rich_items(std::move(rich));
-    if (!all.empty()) {
+    if (!entries.empty()) {
+        int highlighted = 0;
+        for (const SkillsModal::Entry& e : entries) {
+            if (!e.disabled && (e.pinned || e.active || std::find(active.begin(), active.end(), e.name) != active.end())) {
+                ++highlighted;
+            }
+        }
+        (void)enabled_count;
         skills_section_->set_heading_override(
             (ui_shell("sidebar.skills").empty() ? "Skills" : ui_shell("sidebar.skills")) + " (" +
-            std::to_string(active.size()) + "/" + std::to_string(all.size()) + ")");
+            std::to_string(highlighted) + "/" + std::to_string(entries.size()) + ")");
     } else {
         skills_section_->set_heading_override("");
     }
@@ -5960,6 +6156,24 @@ bool ChatApp::handle_global_keypress(const tuinator::KeyPress& key) {
 
 void ChatApp::refresh_status_footer() {
     if (status_footer_ == nullptr) {
+        return;
+    }
+
+    if (skills_modal_ != nullptr && skills_modal_->is_open()) {
+        if (taiji_handle_ == 0) {
+            status_footer_->set_path("");
+        } else {
+            char* work_dir = taiji_work_dir(taiji_handle_);
+            status_footer_->set_path(work_dir != nullptr ? work_dir : "");
+            if (work_dir != nullptr) {
+                std::free(work_dir);
+            }
+        }
+        if (skills_modal_->is_info_open()) {
+            status_footer_->set_status("↑↓ scroll  ·  i back  ·  r reload  ·  Esc close");
+        } else {
+            status_footer_->set_status("↑↓ navigate  ·  Enter invoke  ·  Tab insert  ·  p pin  ·  Space toggle  ·  i info  ·  r reload  ·  Esc close");
+        }
         return;
     }
 
@@ -7320,6 +7534,15 @@ MessageComposerHostContext ChatApp::build_message_composer_context() const {
     ctx.mcp_enabled = ctx.mcp_servers;
     if (taiji_handle_ != 0) {
         ctx.skills = fetch_line_list(taiji_handle_, taiji_skills_list);
+        if (char* raw_skills = taiji_skills_catalog_json(taiji_handle_)) {
+            std::vector<SkillsModal::Entry> entries;
+            std::vector<SkillsModal::LoadError> errors;
+            SkillsModal::parse_catalog_json(std::string(raw_skills), entries, errors);
+            std::free(raw_skills);
+            for (const auto& e : entries) {
+                ctx.skill_entries.push_back({e.name, e.description, e.scope, e.disabled});
+            }
+        }
         for (const auto& entry : fetch_tab_pairs(taiji_handle_, taiji_pack_mentions)) {
             ctx.pack_mentions.push_back(entry.first + "\t" + entry.second);
         }
@@ -7611,31 +7834,42 @@ void ChatApp::apply_agent_sidebar_snapshot(const std::string& id, const std::str
             json_string_array(chat_json::extract_top_level_value(json, "skills_active"));
         const std::vector<std::string> all =
             json_string_array(chat_json::extract_top_level_value(json, "skills_available"));
+        const std::vector<std::string> pinned =
+            json_string_array(chat_json::extract_top_level_value(json, "skills_pinned"));
+        const std::vector<std::string> disabled =
+            json_string_array(chat_json::extract_top_level_value(json, "skills_disabled"));
+        auto has_name = [](const std::vector<std::string>& v, const std::string& n) {
+            return std::find(v.begin(), v.end(), n) != v.end();
+        };
         std::vector<SidebarListItem> rich;
-        for (const std::string& name : active) {
-            SidebarListItem item;
-            item.id = name;
-            item.label = name;
-            item.status_text = "●";
-            item.status_kind = "ok";
-            rich.push_back(std::move(item));
-        }
+        int highlighted = 0;
         for (const std::string& name : all) {
-            if (std::find(active.begin(), active.end(), name) != active.end()) {
-                continue;
-            }
             SidebarListItem item;
             item.id = name;
             item.label = name;
-            item.status_text = "○";
-            item.status_kind = "idle";
+            if (has_name(disabled, name)) {
+                item.status_text = "○";
+                item.status_kind = "idle";
+                item.dimmed = true;
+            } else if (has_name(pinned, name)) {
+                item.status_text = "●";
+                item.status_kind = "pinned";
+                ++highlighted;
+            } else if (has_name(active, name)) {
+                item.status_text = "●";
+                item.status_kind = "ok";
+                ++highlighted;
+            } else {
+                item.status_text = "○";
+                item.status_kind = "idle";
+            }
             rich.push_back(std::move(item));
         }
         skills_section_->set_rich_items(std::move(rich));
         if (!all.empty()) {
             skills_section_->set_heading_override(
                 (ui_shell("sidebar.skills").empty() ? "Skills" : ui_shell("sidebar.skills")) + " (" +
-                std::to_string(active.size()) + "/" + std::to_string(all.size()) + ")");
+                std::to_string(highlighted) + "/" + std::to_string(all.size()) + ")");
         } else {
             skills_section_->set_heading_override("");
         }
@@ -10254,7 +10488,7 @@ void ChatApp::apply_tool_event(const ToolEventUpdate& update, bool update_live_a
         }
         view.activity->start_tool(update.tool_name, update.args, update.is_mcp, update.is_skill,
                                   update.skill_name, update.mcp_server, update.is_decision,
-                                  update.decision_driver, update.is_ask_user);
+                                  update.decision_driver, update.is_ask_user, update.is_manual);
         if (update.is_mcp && mcp_list_ != nullptr) {
             mcp_list_->set_active_server(update.mcp_server.empty() ? update.tool_name : update.mcp_server);
         }

@@ -111,6 +111,7 @@ vertical_slots:
             title: "Skills"
             collapsible: true
             item_prefix: "●"
+            note: "Lists loaded skills scoped to the active session; pinned skills highlight in accent/amber, active invoked skills show ok dot, and session-disabled skills render dimmed."
 
           - id: decisions
             test_id: sidebar.decisions

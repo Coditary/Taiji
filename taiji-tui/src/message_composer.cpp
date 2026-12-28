@@ -189,13 +189,15 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
         };
         slash_view.filter_indices = [](const std::string& query,
                                        const std::vector<ComposerFuzzyPickerItem>& items) -> std::vector<int> {
-            std::vector<int> all;
-            all.reserve(items.size());
+            std::vector<int> visible_all;
+            visible_all.reserve(items.size());
             for (std::size_t i = 0; i < items.size(); ++i) {
-                all.push_back(static_cast<int>(i));
+                if (!items[i].hidden_unless_query) {
+                    visible_all.push_back(static_cast<int>(i));
+                }
             }
             if (query.empty()) {
-                return all;
+                return visible_all;
             }
             auto to_lower_ascii = [](std::string s) {
                 std::transform(s.begin(), s.end(), s.begin(),
@@ -203,8 +205,12 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                 return s;
             };
             const std::string lq = to_lower_ascii(query);
+            // 1. Primary (non-hidden) command/argument prefix matches always win.
             std::vector<int> prefix_matches;
             for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].is_divider || items[i].hidden_unless_query) {
+                    continue;
+                }
                 const std::string& line = items[i].line;
                 const std::string key = to_lower_ascii((!line.empty() && line[0] == '/') ? line.substr(1) : line);
                 if (key.rfind(lq, 0) == 0) {
@@ -214,26 +220,65 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
             if (!prefix_matches.empty()) {
                 return prefix_matches;
             }
+            // 2. Hidden direct-jump prefix matches (e.g. `/go-a` -> `go-audit`).
+            std::vector<int> hidden_prefix;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].is_divider || !items[i].hidden_unless_query) {
+                    continue;
+                }
+                const std::string key = to_lower_ascii(items[i].line);
+                if (key.rfind(lq, 0) == 0) {
+                    hidden_prefix.push_back(static_cast<int>(i));
+                }
+            }
+            if (!hidden_prefix.empty()) {
+                return hidden_prefix;
+            }
+            // 3. Fuzzy fallback across non-divider items (including hidden direct-jumps).
+            std::vector<int> index_map;
             std::vector<std::string> lines;
             std::vector<std::string> meta;
-            lines.reserve(items.size());
-            meta.reserve(items.size());
-            for (const auto& item : items) {
-                lines.push_back(item.line);
-                meta.push_back(item.meta);
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].is_divider) {
+                    continue;
+                }
+                index_map.push_back(static_cast<int>(i));
+                lines.push_back(items[i].line);
+                meta.push_back(items[i].meta);
             }
-            return skim_fuzzy_filter_indices(query, lines, meta, meta);
+            const std::vector<int> hits = skim_fuzzy_filter_indices(query, lines, meta, meta);
+            std::vector<int> mapped;
+            mapped.reserve(hits.size());
+            for (int h : hits) {
+                if (h >= 0 && h < static_cast<int>(index_map.size())) {
+                    mapped.push_back(index_map[static_cast<std::size_t>(h)]);
+                }
+            }
+            return mapped;
         };
         slash_view.paint_row = [](tuinator::PaintContext& ctx, const tuinator::Rect& row_rect,
                                   const ComposerFuzzyPickerItem& item, bool active,
                                   const tuinator::Style& row_style, const tuinator::Style& active_style) {
-            const tuinator::Style base = active ? active_style : row_style;
             const int x = row_rect.x;
             const int y = row_rect.y;
             const int w = row_rect.width;
             if (w <= 2) {
                 return;
             }
+            if (item.is_divider) {
+                tuinator::Style sep = row_style;
+                sep.foreground_rgb = ui_border_chrome();
+                sep.dim = true;
+                std::string rule;
+                const int rule_w = std::max(0, w - 2);
+                rule.reserve(static_cast<std::size_t>(rule_w) * 3);
+                for (int i = 0; i < rule_w; ++i) {
+                    rule += "─";
+                }
+                ctx.canvas.draw_text({x + 1, y}, rule, sep);
+                return;
+            }
+            const tuinator::Style base = active ? active_style : row_style;
             constexpr int kLeftPad = 1;
             constexpr int kChevronWidth = 2; // "▸ " or "  "
             constexpr int kCmdColWidth = 20; // fixed column for command + optional [arg]
@@ -288,8 +333,34 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
         slash_picker_.set_panel_max_width(0);
         register_slash_command({"/compact", "[focus]", "", "Summarize older turns", "built-in",
                                 "compact summarize older turns focus instructions", {}});
-        register_slash_command({"/skills", "", "", "List or run loaded skills", "built-in",
-                                "skills list run loaded", {}});
+        register_slash_command({"/skills", "[name]", "", "List or run loaded skills", "built-in",
+                                "skills list run loaded", [this]() -> std::vector<SlashCommandArgOption> {
+                                    std::vector<SlashCommandArgOption> out;
+                                    if (host_context_) {
+                                        const MessageComposerHostContext ctx = host_context_();
+                                        for (const auto& sk : ctx.skill_entries) {
+                                            if (sk.name.empty() || sk.disabled) {
+                                                continue;
+                                            }
+                                            SlashCommandArgOption opt;
+                                            opt.value = sk.name;
+                                            opt.description = sk.description;
+                                            opt.source_tag = sk.scope.empty() ? "custom" : sk.scope;
+                                            opt.meta = sk.name + " " + sk.description + " " + sk.scope;
+                                            opt.insert_value = "/skills " + sk.name + " ";
+                                            out.push_back(std::move(opt));
+                                        }
+                                    }
+                                    if (!out.empty()) {
+                                        SlashCommandArgOption sep;
+                                        sep.is_divider = true;
+                                        out.push_back(std::move(sep));
+                                    }
+                                    out.push_back({"reload", "Rescan skill directories", "action", "reload rescan refresh", false, "/skills reload"});
+                                    out.push_back({"list", "Open full interactive skill browser", "action", "list browse open overlay", false, "/skills list"});
+                                    out.push_back({"info", "Inspect skill details", "action", "info inspect details", false, "/skills info "});
+                                    return out;
+                                }});
         register_slash_command({"/decisions", "", "", "Switch or inspect decision profile", "built-in",
                                 "decisions switch inspect profile", {}});
         register_slash_command({"/settings", "[scope]", "scope", "Personal, project, chat, or admin", "built-in",
@@ -3155,13 +3226,25 @@ void MessageComposer::update_slash_picker_for_input(const std::string& value) {
         }
         if (slash_picker_mode_ != cmd_name) {
             slash_picker_mode_ = cmd_name;
-            const std::string label = spec->arg_label.empty() ? "arg" : spec->arg_label;
-            slash_picker_.set_title(cmd_name + " › " + label);
+            const std::string title =
+                spec->arg_label.empty() ? (cmd_name + " ›") : (cmd_name + " › " + spec->arg_label);
+            slash_picker_.set_title(title);
             std::vector<ComposerFuzzyPickerItem> items;
             for (const auto& opt : spec->arg_provider()) {
-                items.push_back({cmd_name + " " + opt.value, opt.value,
-                                 opt.meta.empty() ? opt.value + " " + opt.description : opt.meta, opt.value, "",
-                                 opt.description, opt.source_tag});
+                ComposerFuzzyPickerItem item;
+                item.is_divider = opt.is_divider;
+                if (opt.is_divider) {
+                    item.id = "";
+                } else {
+                    item.id = cmd_name + " " + opt.value;
+                    item.line = opt.value;
+                    item.label = opt.value;
+                    item.description = opt.description;
+                    item.source_tag = opt.source_tag;
+                    item.meta = opt.meta.empty() ? opt.value + " " + opt.description : opt.meta;
+                    item.insert_value = opt.insert_value;
+                }
+                items.push_back(std::move(item));
             }
             slash_picker_.set_items(std::move(items));
         }
@@ -3171,7 +3254,8 @@ void MessageComposer::update_slash_picker_for_input(const std::string& value) {
         return;
     }
 
-    // Stage 1: strictly top-level commands (subcommands live in the Stage 2 drill-down menu).
+    // Stage 1: strictly top-level commands by default; individual skills are indexed
+    // as hidden direct-jump items so typing `/go-a` surfaces `go-audit` tagged `skill`.
     const std::string query = value.size() > 1 ? value.substr(1) : std::string{};
     if (!slash_picker_mode_.empty()) {
         slash_picker_mode_.clear();
@@ -3180,6 +3264,24 @@ void MessageComposer::update_slash_picker_for_input(const std::string& value) {
         for (const auto& spec : slash_commands_) {
             items.push_back({spec.name, spec.name, spec.meta, spec.name, spec.args, spec.description,
                              spec.source_tag});
+        }
+        if (host_context_) {
+            const MessageComposerHostContext ctx = host_context_();
+            for (const auto& sk : ctx.skill_entries) {
+                if (sk.name.empty() || sk.disabled) {
+                    continue;
+                }
+                ComposerFuzzyPickerItem item;
+                item.id = "/skills " + sk.name;
+                item.line = sk.name;
+                item.label = sk.name;
+                item.description = sk.description;
+                item.source_tag = "skill";
+                item.meta = sk.name + " " + sk.description + " " + sk.scope;
+                item.hidden_unless_query = true;
+                item.insert_value = "/skills " + sk.name + " ";
+                items.push_back(std::move(item));
+            }
         }
         slash_picker_.set_items(std::move(items));
     }
@@ -3270,12 +3372,13 @@ bool MessageComposer::route_slash_picker_key(const tuinator::KeyPress& key) {
         return false;
     }
     if (key.key == tuinator::Key::Tab && !key.shift) {
-        const std::string cmd = slash_picker_.selected_id();
-        if (cmd.empty()) {
+        const ComposerFuzzyPickerItem* item = slash_picker_.selected_item();
+        if (item == nullptr || item->id.empty()) {
             return true;
         }
+        const std::string cmd = item->id;
         // Stage 1 -> Stage 2: if the selected command takes arguments, insert trailing space and stay open.
-        if (slash_picker_mode_.empty() && cmd.find(' ') == std::string::npos) {
+        if (slash_picker_mode_.empty() && !item->hidden_unless_query && cmd.find(' ') == std::string::npos) {
             for (const auto& spec : slash_commands_) {
                 if (spec.name == cmd && spec.arg_provider) {
                     const std::string next = cmd + " ";
@@ -3287,10 +3390,11 @@ bool MessageComposer::route_slash_picker_key(const tuinator::KeyPress& key) {
                 }
             }
         }
+        const std::string insert_text = item->insert_value.empty() ? cmd : item->insert_value;
         slash_picker_dismissed_ = true;
         close_slash_picker();
         if (input_ != nullptr) {
-            input_->set_value(cmd);
+            input_->set_value(insert_text);
         }
         mark_dirty();
         return true;
