@@ -1477,6 +1477,7 @@ void ChatApp::set_root() {
         app_.invalidate();
     });
     message_composer_->set_host_context([this]() { return build_message_composer_context(); });
+    bind_slash_model_think_commands();
     message_composer_->set_async_image_attach(true);
     message_composer_->set_on_request_async_pick([this](const std::string& kind) {
         launch_async_attach_picker(kind);
@@ -1581,7 +1582,9 @@ void ChatApp::set_root() {
         thinking_choice_.clear();
         thinking_choice_model_.clear();
         chat_thinking_mode_.clear();
-        taiji_session_set_model(taiji_handle_, const_cast<char*>(model_id.c_str()));
+        if (ensure_active_session()) {
+            taiji_session_set_model(taiji_handle_, const_cast<char*>(model_id.c_str()));
+        }
         refresh_input_model_info();
         const std::string picked = format_model_display_label(model_id);
         if (!picked.empty()) {
@@ -1607,6 +1610,7 @@ void ChatApp::set_root() {
         }
         thinking_choice_ = level;
         chat_thinking_mode_ = level;
+        ensure_active_session();
         sync_thinking_level();
         if (input_ != nullptr) {
             input_->set_thinking_mode(level);
@@ -3767,6 +3771,73 @@ static std::optional<std::string> parse_fork_command_name(const std::string& tex
     return std::nullopt;
 }
 
+static std::optional<std::string> parse_slash_command_arg(const std::string& text, const std::string& command) {
+    if (text == command) {
+        return std::string{};
+    }
+    if (text.rfind(command + " ", 0) == 0 || text.rfind(command + "\t", 0) == 0) {
+        const std::size_t start = text.find_first_not_of(" \t\r\n", command.size());
+        return start == std::string::npos ? std::string{} : text.substr(start);
+    }
+    return std::nullopt;
+}
+
+static std::string ascii_lower_copy(std::string value) {
+    for (char& ch : value) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return value;
+}
+
+static bool ascii_equal_fold(const std::string& a, const std::string& b) {
+    return ascii_lower_copy(a) == ascii_lower_copy(b);
+}
+
+static std::string json_escape_minimal(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    for (const char ch : value) {
+        if (ch == '\\' || ch == '"') {
+            out.push_back('\\');
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
+static void upsert_json_string_field(std::string& json, const std::string& key, const std::string& value) {
+    const std::string needle = "\"" + key + "\":";
+    const std::string encoded = "\"" + json_escape_minimal(value) + "\"";
+    const std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) {
+        if (!json.empty() && json.back() == '}') {
+            json.insert(json.size() - 1, (json.size() > 2 ? "," : "") + needle + encoded);
+        }
+        return;
+    }
+    std::size_t i = pos + needle.size();
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) {
+        ++i;
+    }
+    if (i < json.size() && json[i] == '"') {
+        std::size_t end = i + 1;
+        while (end < json.size()) {
+            if (json[end] == '\\' && end + 1 < json.size()) {
+                end += 2;
+                continue;
+            }
+            if (json[end] == '"') {
+                ++end;
+                break;
+            }
+            ++end;
+        }
+        json.replace(i, end - i, encoded);
+        return;
+    }
+    json.replace(i, 0, encoded);
+}
+
 void ChatApp::submit_message(const std::string& text) {
     const std::string trimmed = [&]() {
         const auto begin = text.find_first_not_of(" \t\n\r");
@@ -3793,6 +3864,21 @@ void ChatApp::submit_message(const std::string& text) {
     if (const auto name = parse_fork_command_name(trimmed);
         name.has_value() && !editing_queue_turn_.has_value()) {
         handle_fork_command(*name);
+        return;
+    }
+    if (const auto ref = parse_slash_command_arg(trimmed, "/model");
+        ref.has_value() && !editing_queue_turn_.has_value()) {
+        handle_model_command(*ref);
+        return;
+    }
+    if (const auto id = parse_slash_command_arg(trimmed, "/provider");
+        id.has_value() && !editing_queue_turn_.has_value()) {
+        handle_provider_command(*id);
+        return;
+    }
+    if (const auto level = parse_slash_command_arg(trimmed, "/think");
+        level.has_value() && !editing_queue_turn_.has_value()) {
+        handle_think_command(*level);
         return;
     }
     if (const auto focus = parse_compact_command_focus(trimmed);
@@ -4433,6 +4519,421 @@ void ChatApp::open_thinking_picker() {
     }
     app_.repaint_all();
     focus_input();
+}
+
+void ChatApp::refresh_slash_completion_catalog() const {
+    if (taiji_handle_ == 0) {
+        slash_model_entries_cache_.clear();
+        slash_thinking_levels_cache_.clear();
+        slash_completion_cache_key_.clear();
+        return;
+    }
+    char scope_buf[] = "chat";
+    char* settings_raw = taiji_settings_get(taiji_handle_, scope_buf);
+    const std::string settings_json = settings_raw != nullptr ? settings_raw : "";
+    if (settings_raw != nullptr) {
+        std::free(settings_raw);
+    }
+    const std::string provider_id = json_extract_string(settings_json, "provider");
+    char* model_raw = taiji_model_name(taiji_handle_);
+    const std::string model_text = model_raw != nullptr ? model_raw : "";
+    if (model_raw != nullptr) {
+        std::free(model_raw);
+    }
+    const std::string cache_key = provider_id + "\n" + model_text;
+    if (cache_key == slash_completion_cache_key_ && !slash_model_entries_cache_.empty()) {
+        return;
+    }
+    slash_completion_cache_key_ = cache_key;
+    slash_model_entries_cache_.clear();
+    slash_thinking_levels_cache_.clear();
+
+    const std::vector<std::string> provider_ids =
+        json_string_array(json_extract_value(settings_json, "provider_options"));
+    const std::vector<std::string> provider_labels =
+        json_string_array(json_extract_value(settings_json, "provider_labels"));
+    const std::vector<std::string> provider_models =
+        json_string_array(json_extract_value(settings_json, "provider_models"));
+
+    auto provider_label_for = [&](std::size_t index, const std::string& id) {
+        if (index < provider_labels.size() && !provider_labels[index].empty()) {
+            return provider_labels[index];
+        }
+        return id;
+    };
+
+    std::string current_provider_label = provider_id;
+    std::size_t current_provider_index = provider_ids.size();
+    for (std::size_t i = 0; i < provider_ids.size(); ++i) {
+        if (provider_ids[i] == provider_id) {
+            current_provider_index = i;
+            current_provider_label = provider_label_for(i, provider_id);
+            break;
+        }
+    }
+    if (!provider_id.empty()) {
+        bool listed_model = false;
+        char* raw = taiji_provider_models(taiji_handle_, const_cast<char*>(provider_id.c_str()));
+        if (raw != nullptr) {
+            const std::vector<ProviderModelPick> picks = parse_taiji_provider_models_response(raw);
+            std::free(raw);
+            for (const ProviderModelPick& pick : picks) {
+                const std::string display =
+                    format_model_display_label(!pick.name.empty() ? pick.name : pick.id);
+                if (display.empty()) {
+                    continue;
+                }
+                ModelCompletionEntry entry;
+                entry.id = display;
+                entry.label = display;
+                entry.provider_id = provider_id;
+                entry.provider_label = current_provider_label;
+                slash_model_entries_cache_.push_back(std::move(entry));
+                listed_model = true;
+            }
+        }
+        if (!listed_model && current_provider_index < provider_models.size() &&
+            !provider_models[current_provider_index].empty()) {
+            ModelCompletionEntry entry;
+            entry.id = format_model_display_label(provider_models[current_provider_index]);
+            entry.label = entry.id;
+            entry.provider_id = provider_id;
+            entry.provider_label = current_provider_label;
+            slash_model_entries_cache_.push_back(std::move(entry));
+        }
+    }
+    for (std::size_t i = 0; i < provider_ids.size(); ++i) {
+        const std::string& id = provider_ids[i];
+        if (id.empty()) {
+            continue;
+        }
+        ModelCompletionEntry entry;
+        entry.id = id;
+        entry.label = provider_label_for(i, id);
+        entry.provider_id = id;
+        entry.provider_label = entry.label;
+        entry.is_provider = true;
+        slash_model_entries_cache_.push_back(std::move(entry));
+    }
+
+    if (!model_text.empty()) {
+        char* raw = taiji_model_thinking_levels(const_cast<char*>(model_text.c_str()));
+        if (raw != nullptr) {
+            slash_thinking_levels_cache_ = json_string_array(raw);
+            std::free(raw);
+        }
+    }
+}
+
+bool ChatApp::ensure_active_session() {
+    if (taiji_handle_ == 0) {
+        return false;
+    }
+    if (!current_session_id().empty()) {
+        return true;
+    }
+    char* error = nullptr;
+    if (taiji_session_new(taiji_handle_, nullptr, &error) == 0) {
+        if (error != nullptr) {
+            set_footer_status(ui_shell("status.failed_create_session_prefix") + format_ui_error_inline(error));
+            std::free(error);
+        }
+        return false;
+    }
+    if (error != nullptr) {
+        std::free(error);
+    }
+    return !current_session_id().empty();
+}
+
+bool ChatApp::apply_chat_provider_model(const std::string& provider_id, const std::string& model) {
+    if (taiji_handle_ == 0 || provider_id.empty()) {
+        return false;
+    }
+    if (!ensure_active_session()) {
+        return false;
+    }
+    char scope_buf[] = "chat";
+    char* settings_raw = taiji_settings_get(taiji_handle_, scope_buf);
+    std::string payload = settings_raw != nullptr ? settings_raw : "{\"scope\":\"chat\"}";
+    if (settings_raw != nullptr) {
+        std::free(settings_raw);
+    }
+    upsert_json_string_field(payload, "scope", "chat");
+    upsert_json_string_field(payload, "provider", provider_id);
+    if (!model.empty()) {
+        upsert_json_string_field(payload, "model", model);
+    }
+    if (taiji_settings_apply(taiji_handle_, const_cast<char*>(payload.c_str())) == 0) {
+        return false;
+    }
+    slash_completion_cache_key_.clear();
+    thinking_choice_.clear();
+    thinking_choice_model_.clear();
+    chat_thinking_mode_.clear();
+    refresh_input_model_info();
+    app_.repaint_all();
+    return true;
+}
+
+void ChatApp::handle_model_command(const std::string& ref) {
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    if (ref.empty()) {
+        open_model_picker();
+        return;
+    }
+    refresh_slash_completion_catalog();
+    char scope_buf[] = "chat";
+    char* settings_raw = taiji_settings_get(taiji_handle_, scope_buf);
+    const std::string settings_json = settings_raw != nullptr ? settings_raw : "";
+    if (settings_raw != nullptr) {
+        std::free(settings_raw);
+    }
+    const std::string current_provider = json_extract_string(settings_json, "provider");
+
+    const ModelCompletionEntry* matched_model = nullptr;
+    int model_matches = 0;
+    for (const ModelCompletionEntry& entry : slash_model_entries_cache_) {
+        if (entry.is_provider) {
+            continue;
+        }
+        if (ascii_equal_fold(entry.id, ref) || ascii_equal_fold(entry.label, ref)) {
+            ++model_matches;
+            if (matched_model == nullptr || entry.provider_id == current_provider) {
+                matched_model = &entry;
+            }
+        }
+    }
+    if (model_matches > 1 && (matched_model == nullptr || matched_model->provider_id != current_provider)) {
+        matched_model = nullptr;
+    }
+    if (matched_model != nullptr) {
+        const std::string provider =
+            !matched_model->provider_id.empty() ? matched_model->provider_id : current_provider;
+        if (provider == current_provider) {
+            if (!ensure_active_session() ||
+                taiji_session_set_model(taiji_handle_, const_cast<char*>(matched_model->id.c_str())) == 0) {
+                set_footer_status("Could not switch model");
+                return;
+            }
+            slash_completion_cache_key_.clear();
+            thinking_choice_.clear();
+            thinking_choice_model_.clear();
+            chat_thinking_mode_.clear();
+            refresh_input_model_info();
+            app_.repaint_all();
+            return;
+        }
+        if (!apply_chat_provider_model(provider, matched_model->id)) {
+            set_footer_status("Could not switch model");
+        }
+        return;
+    }
+    if (!ensure_active_session() ||
+        taiji_session_set_model(taiji_handle_, const_cast<char*>(ref.c_str())) == 0) {
+        set_footer_status("Could not switch model");
+        return;
+    }
+    slash_completion_cache_key_.clear();
+    thinking_choice_.clear();
+    thinking_choice_model_.clear();
+    chat_thinking_mode_.clear();
+    refresh_input_model_info();
+    app_.repaint_all();
+}
+
+void ChatApp::handle_provider_command(const std::string& id) {
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    if (id.empty()) {
+        set_footer_status("Specify a provider");
+        return;
+    }
+    refresh_slash_completion_catalog();
+    char scope_buf[] = "chat";
+    char* settings_raw = taiji_settings_get(taiji_handle_, scope_buf);
+    const std::string settings_json = settings_raw != nullptr ? settings_raw : "";
+    if (settings_raw != nullptr) {
+        std::free(settings_raw);
+    }
+    const std::string current_provider = json_extract_string(settings_json, "provider");
+
+    const ModelCompletionEntry* matched_provider = nullptr;
+    int provider_matches = 0;
+    for (const ModelCompletionEntry& entry : slash_model_entries_cache_) {
+        if (!entry.is_provider) {
+            continue;
+        }
+        if (ascii_equal_fold(entry.id, id) || ascii_equal_fold(entry.label, id)) {
+            ++provider_matches;
+            if (matched_provider == nullptr || entry.provider_id == current_provider) {
+                matched_provider = &entry;
+            }
+        }
+    }
+    if (provider_matches > 1 && (matched_provider == nullptr || matched_provider->id != current_provider) &&
+        !ascii_equal_fold(id, current_provider)) {
+        bool typed_id = false;
+        for (const ModelCompletionEntry& entry : slash_model_entries_cache_) {
+            if (entry.is_provider && ascii_equal_fold(entry.id, id)) {
+                matched_provider = &entry;
+                typed_id = true;
+                break;
+            }
+        }
+        if (!typed_id) {
+            matched_provider = nullptr;
+        }
+    }
+    if (matched_provider == nullptr) {
+        set_footer_status("Unknown provider: " + id);
+        return;
+    }
+    std::string provider_model;
+    const std::vector<std::string> provider_ids =
+        json_string_array(json_extract_value(settings_json, "provider_options"));
+    const std::vector<std::string> provider_models =
+        json_string_array(json_extract_value(settings_json, "provider_models"));
+    for (std::size_t i = 0; i < provider_ids.size() && i < provider_models.size(); ++i) {
+        if (provider_ids[i] == matched_provider->id) {
+            provider_model = format_model_display_label(provider_models[i]);
+            break;
+        }
+    }
+    if (!apply_chat_provider_model(matched_provider->id, provider_model)) {
+        set_footer_status("Could not switch provider");
+    }
+}
+
+void ChatApp::handle_think_command(const std::string& level) {
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    refresh_slash_completion_catalog();
+    if (level.empty()) {
+        open_thinking_picker();
+        if (slash_thinking_levels_cache_.empty()) {
+            const std::string note = ui_tr("common", "thinking_picker.unavailable");
+            transient_footer_text_ = note.empty() ? "This model has no thinking levels" : note;
+            transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            set_footer_status(transient_footer_text_);
+        }
+        return;
+    }
+    std::string resolved = level;
+    if (!slash_thinking_levels_cache_.empty()) {
+        bool found = false;
+        for (const std::string& candidate : slash_thinking_levels_cache_) {
+            if (ascii_equal_fold(candidate, level)) {
+                resolved = candidate;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            set_footer_status("Unknown thinking level: " + level);
+            return;
+        }
+    }
+    char* model = taiji_model_name(taiji_handle_);
+    thinking_choice_model_ = model != nullptr ? model : "";
+    if (model != nullptr) {
+        std::free(model);
+    }
+    thinking_choice_ = resolved;
+    chat_thinking_mode_ = resolved;
+    ensure_active_session();
+    sync_thinking_level();
+    if (input_ != nullptr) {
+        input_->set_thinking_mode(resolved);
+    }
+    if (context_panel_ != nullptr) {
+        context_panel_->set_thinking_mode(resolved);
+    }
+    app_.repaint_all();
+}
+
+std::vector<SlashCommandArgOption> ChatApp::model_slash_arg_options() {
+    refresh_slash_completion_catalog();
+    std::vector<SlashCommandArgOption> out;
+    for (const ModelCompletionEntry& entry : slash_model_entries_cache_) {
+        if (entry.is_provider || (entry.id.empty() && entry.label.empty())) {
+            continue;
+        }
+        SlashCommandArgOption opt;
+        opt.value = !entry.label.empty() ? entry.label : entry.id;
+        opt.description.clear();
+        opt.source_tag = !entry.provider_label.empty()
+                             ? entry.provider_label
+                             : (!entry.provider_id.empty() ? entry.provider_id : "model");
+        opt.meta = entry.id + " " + entry.label + " " + entry.provider_id + " " + entry.provider_label;
+        opt.insert_value = "/model " + opt.value;
+        out.push_back(std::move(opt));
+    }
+    return out;
+}
+
+std::vector<SlashCommandArgOption> ChatApp::provider_slash_arg_options() {
+    refresh_slash_completion_catalog();
+    std::vector<SlashCommandArgOption> out;
+    for (const ModelCompletionEntry& entry : slash_model_entries_cache_) {
+        if (!entry.is_provider || (entry.id.empty() && entry.label.empty())) {
+            continue;
+        }
+        SlashCommandArgOption opt;
+        opt.value = !entry.label.empty() ? entry.label : entry.id;
+        opt.description.clear();
+        opt.source_tag.clear();
+        opt.meta = entry.id + " " + entry.label + " " + entry.provider_label;
+        opt.insert_value = "/provider " + (!entry.id.empty() ? entry.id : opt.value);
+        out.push_back(std::move(opt));
+    }
+    return out;
+}
+
+std::vector<SlashCommandArgOption> ChatApp::think_slash_arg_options() {
+    refresh_slash_completion_catalog();
+    std::vector<SlashCommandArgOption> out;
+    for (const std::string& level : slash_thinking_levels_cache_) {
+        if (level.empty()) {
+            continue;
+        }
+        SlashCommandArgOption opt;
+        opt.value = level;
+        opt.description = "Reasoning effort";
+        opt.source_tag = "think";
+        opt.meta = level + " thinking reasoning";
+        opt.insert_value = "/think " + level;
+        out.push_back(std::move(opt));
+    }
+    return out;
+}
+
+void ChatApp::bind_slash_model_think_commands() {
+    if (message_composer_ == nullptr) {
+        return;
+    }
+    message_composer_->register_slash_command({"/model", "[ref]", "ref", "Switch chat model", "built-in",
+                                               "model switch ref",
+                                               [this]() { return model_slash_arg_options(); }});
+    message_composer_->register_slash_command({"/provider", "[id]", "id", "Switch chat provider", "built-in",
+                                               "provider switch id",
+                                               [this]() { return provider_slash_arg_options(); }});
+    message_composer_->register_slash_command({"/think", "[level]", "level", "Set reasoning level", "built-in",
+                                               "think thinking reasoning level",
+                                               [this]() { return think_slash_arg_options(); }});
 }
 
 void ChatApp::sync_thinking_level() {

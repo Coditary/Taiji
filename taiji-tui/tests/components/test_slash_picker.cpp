@@ -1,3 +1,5 @@
+#include <tuinator/backend/memory_backend.hpp>
+#include <tuinator/core/application.hpp>
 #include <tuinator/core/event.hpp>
 #include <tuinator/render/text.hpp>
 #include <tuinator/testing/app_driver.hpp>
@@ -5,6 +7,7 @@
 #include <tuinator/widgets/containers/scroll_view.hpp>
 #include <tuinator/widgets/controls/text_input.hpp>
 #include <cstdio>
+#include <memory>
 
 #include "chat_app.hpp"
 #include "chat_input.hpp"
@@ -86,7 +89,7 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Commands") != std::string::npos);
-    TAIJI_TUI_CHECK(snap.find("1/6") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/9") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("▸ /compact") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -96,6 +99,12 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(snap.find("[title]") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/fork") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("[name]") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/model") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[ref]") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/provider") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[id]") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/think") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[level]") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("built-in") != std::string::npos);
     // Consolidated list: no duplicate /prefs or space-containing settings commands.
     TAIJI_TUI_CHECK(snap.find("/prefs") == std::string::npos);
@@ -269,12 +278,18 @@ TAIJI_TUI_TEST(slash_picker_aligns_descriptions_to_fixed_column) {
     const std::size_t settings_col = col_of("Personal, project, chat");
     const std::size_t new_col = col_of("Create a fresh session");
     const std::size_t fork_col = col_of("Branch from latest turn");
+    const std::size_t model_col = col_of("Switch chat model");
+    const std::size_t provider_col = col_of("Switch chat provider");
+    const std::size_t think_col = col_of("Set reasoning level");
     TAIJI_TUI_CHECK(compact_col != std::string::npos);
     TAIJI_TUI_CHECK(compact_col == skills_col);
     TAIJI_TUI_CHECK(compact_col == decisions_col);
     TAIJI_TUI_CHECK(compact_col == settings_col);
     TAIJI_TUI_CHECK(compact_col == new_col);
     TAIJI_TUI_CHECK(compact_col == fork_col);
+    TAIJI_TUI_CHECK(compact_col == model_col);
+    TAIJI_TUI_CHECK(compact_col == provider_col);
+    TAIJI_TUI_CHECK(compact_col == think_col);
 }
 
 TAIJI_TUI_TEST(slash_picker_stage1_tab_on_settings_enters_stage2_scope_picker) {
@@ -330,13 +345,16 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     driver.present();
     {
         const std::string snap = driver.snapshot_text();
-        TAIJI_TUI_CHECK(snap.find("1/6") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/9") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/compact") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/new") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/fork") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/model") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/provider") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/think") != std::string::npos);
     }
 
     set_prompt_and_notify(driver, mc, "/s");
@@ -345,7 +363,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     {
         const std::string snap = driver.snapshot_text();
         TAIJI_TUI_CHECK(snap.find("1/2") != std::string::npos);
-        TAIJI_TUI_CHECK(snap.find("1/8") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/9") == std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         // Must not pull in /compact ("Summarize") or /decisions ("s" in middle).
@@ -1469,4 +1487,1072 @@ TAIJI_TUI_TEST(fork_command_branches_latest_turn_with_optional_name) {
     const std::string second_fork_json =
         read_file_str(work / ".taiji" / "sessions" / second_fork_id / "state.json");
     TAIJI_TUI_CHECK(second_fork_json.find("risky-idea (branch)") != std::string::npos);
+}
+
+namespace {
+
+void seed_model_think_host(MessageComposer* mc) {
+    mc->set_host_context([]() {
+        MessageComposerHostContext ctx;
+        ctx.model = "qwen3.8_27b";
+        ctx.provider = "Llama Local";
+        ctx.model_entries = {
+            {"qwen3.8_27b", "qwen3.8_27b", "llama", "Llama Local", false},
+            {"gemma4_26b", "gemma4_26b", "llama", "Llama Local", false},
+            {"llama", "Llama Local", "llama", "Llama Local", true},
+            {"gemma4", "Gemma Local", "gemma4", "Gemma Local", true},
+        };
+        ctx.thinking_levels = {"off", "low", "medium", "high"};
+        return ctx;
+    });
+}
+
+} // namespace
+
+TAIJI_TUI_TEST(slash_picker_stage2_lists_models_only_for_model_command) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/mod");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(tab_key()));
+    driver.step_frame();
+    driver.present();
+
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->text_input()->value() == "/model ");
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("/model › ref") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("qwen3.8_27b") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("gemma4_26b") != std::string::npos);
+    // Provider rows belong to /provider, not the model list.
+    TAIJI_TUI_CHECK(snap.find("Gemma Local") == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/provider") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_filters_and_submits_model_ref) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/model gemma4_2");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(!mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(submitted == "/model gemma4_26b");
+
+    submitted.clear();
+    set_prompt_and_notify(driver, mc, "/model Llama");
+    driver.present();
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Gemma Local") == std::string::npos);
+    if (mc->is_slash_picker_open()) {
+        mc->route_slash_picker_key(enter_key());
+    }
+    TAIJI_TUI_CHECK(submitted != "/model Llama Local");
+    TAIJI_TUI_CHECK(submitted.find("/provider") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_lists_providers_only_for_provider_command) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/prov");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(tab_key()));
+    driver.step_frame();
+    driver.present();
+
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->text_input()->value() == "/provider ");
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("/provider › id") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Llama Local") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Gemma Local") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("qwen3.8_27b") == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("gemma4_26b") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_filters_and_submits_provider_id) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider Gemma");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(!mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(submitted == "/provider gemma4");
+
+    submitted.clear();
+    set_prompt_and_notify(driver, mc, "/provider Llama");
+    driver.present();
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Llama Local") != std::string::npos);
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/provider llama");
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_provider_rejects_unknown_id_without_submit) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    tuinator::testing::AppDriver driver({90, 24}, std::move(composer));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider bogus");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted.empty());
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_lists_and_submits_thinking_levels) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/think ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("/think › level") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("off") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("low") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("medium") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("high") != std::string::npos);
+
+    set_prompt_and_notify(driver, mc, "/think med");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/think medium");
+
+    submitted.clear();
+    set_prompt_and_notify(driver, mc, "/think hi");
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/think high");
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_think_rejects_unknown_level_without_submit) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    tuinator::testing::AppDriver driver({90, 24}, std::move(composer));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/think bogus");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted.empty());
+}
+
+TAIJI_TUI_TEST(model_and_think_commands_switch_session_model_provider_and_level) {
+    setenv("TAIJI_LOCAL", "1", 1);
+    const std::filesystem::path xdg = std::filesystem::temp_directory_path() / "taiji-model-think-cmd-xdg";
+    const std::filesystem::path work = std::filesystem::temp_directory_path() / "taiji-model-think-cmd-work";
+    std::filesystem::remove_all(xdg);
+    std::filesystem::remove_all(work);
+    std::filesystem::create_directories(xdg / "taiji");
+    std::filesystem::create_directories(work / ".taiji");
+    {
+        std::ofstream out(xdg / "taiji" / "config.yaml");
+        out << "ui:\n  locale: en\n  theme: dark\n";
+    }
+    {
+        std::ofstream out(work / ".taiji" / "config.yaml");
+        out << "default_provider: dummy_a\n"
+               "providers:\n"
+               "  dummy_a:\n"
+               "    type: dummy\n"
+               "    model: alpha\n"
+               "  dummy_b:\n"
+               "    type: dummy\n"
+               "    model: beta\n";
+    }
+    const std::filesystem::path prev_cwd = std::filesystem::current_path();
+    std::filesystem::current_path(work);
+    char* prev_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    char* prev_root = taiji_getenv(const_cast<char*>("TAIJI_ROOT"));
+    const std::string xdg_str = xdg.string();
+    const std::string work_str = work.string();
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_str.c_str()));
+    taiji_setenv(const_cast<char*>("TAIJI_ROOT"), nullptr);
+    setenv("TAIJI_START_PROJECT", work_str.c_str(), 1);
+    struct RestoreEnv {
+        char* xdg;
+        char* root;
+        std::filesystem::path cwd;
+        std::filesystem::path dir;
+        std::filesystem::path wdir;
+        ~RestoreEnv() {
+            std::error_code ec;
+            std::filesystem::current_path(cwd, ec);
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                         (xdg != nullptr && xdg[0] != '\0') ? xdg : nullptr);
+            taiji_setenv(const_cast<char*>("TAIJI_ROOT"),
+                         (root != nullptr && root[0] != '\0') ? root : nullptr);
+            std::free(xdg);
+            std::free(root);
+            unsetenv("TAIJI_LOCAL");
+            unsetenv("TAIJI_START_PROJECT");
+            std::filesystem::remove_all(dir, ec);
+            std::filesystem::remove_all(wdir, ec);
+        }
+    } restore{prev_xdg, prev_root, prev_cwd, xdg, work};
+
+    auto backend_ptr = tuinator::MemoryTerminalBackend::create({200, 36});
+    tuinator::MemoryTerminalBackend* backend = backend_ptr.get();
+    tuinator::Application app(std::move(backend_ptr));
+    ChatApp chat(app);
+    chat.set_root();
+
+    for (int i = 0; i < 120; ++i) {
+        chat.poll_updates();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    chat.set_runtime_ready_for_test(true);
+    chat.poll_updates();
+
+    auto dump_screen = [&]() {
+        chat.poll_updates();
+        app.step_frame();
+        std::string out;
+        for (const auto& row : backend->cells()) {
+            for (const auto& cell : row) {
+                out += cell.glyph.empty() ? " " : cell.glyph;
+            }
+            out.push_back('\n');
+        }
+        return out;
+    };
+
+    std::string before = dump_screen();
+    for (int i = 0; i < 80 && before.find("Agent is still starting") != std::string::npos; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        before = dump_screen();
+    }
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("alpha") != std::string::npos);
+    TAIJI_TUI_CHECK(before.find("/model beta") == std::string::npos);
+
+    chat.submit_message_for_test("/model beta");
+    const std::string after_model = dump_screen();
+    TAIJI_TUI_CHECK(after_model.find("beta") != std::string::npos);
+    TAIJI_TUI_CHECK(after_model.find("/model beta") == std::string::npos);
+
+    chat.submit_message_for_test("/model dummy_b");
+    const std::string after_model_provider_name = dump_screen();
+    TAIJI_TUI_CHECK(after_model_provider_name.find("Dummy_a") != std::string::npos);
+    TAIJI_TUI_CHECK(after_model_provider_name.find("Dummy_b") == std::string::npos);
+    TAIJI_TUI_CHECK(after_model_provider_name.find("/model dummy_b") == std::string::npos);
+
+    chat.submit_message_for_test("/provider dummy_a");
+    const std::string after_dummy_a = dump_screen();
+    TAIJI_TUI_CHECK(after_dummy_a.find("alpha") != std::string::npos);
+    TAIJI_TUI_CHECK(after_dummy_a.find("Dummy_a") != std::string::npos);
+    TAIJI_TUI_CHECK(after_dummy_a.find("/provider dummy_a") == std::string::npos);
+
+    chat.submit_message_for_test("/provider dummy_b");
+    const std::string after_provider = dump_screen();
+    TAIJI_TUI_CHECK(after_provider.find("beta") != std::string::npos);
+    TAIJI_TUI_CHECK(after_provider.find("Dummy_b") != std::string::npos);
+    TAIJI_TUI_CHECK(after_provider.find("/provider dummy_b") == std::string::npos);
+
+    chat.submit_message_for_test("/think high");
+    const std::string after_high = dump_screen();
+    TAIJI_TUI_CHECK(after_high.find("high") != std::string::npos);
+    TAIJI_TUI_CHECK(after_high.find("/think high") == std::string::npos);
+
+    chat.submit_message_for_test("/think low");
+    const std::string after_low = dump_screen();
+    TAIJI_TUI_CHECK(after_low.find("low") != std::string::npos);
+    TAIJI_TUI_CHECK(after_low.find("/think low") == std::string::npos);
+
+    chat.submit_message_for_test("/think");
+    const std::string after_bare_think = dump_screen();
+    TAIJI_TUI_CHECK(after_bare_think.find("This model has no thinking levels") != std::string::npos);
+    TAIJI_TUI_CHECK(after_bare_think.find("/think") == std::string::npos);
+}
+
+namespace {
+
+void seed_long_model_host(MessageComposer* mc) {
+    mc->set_host_context([]() {
+        MessageComposerHostContext ctx;
+        ctx.model = "MiniMax-M1";
+        ctx.provider = "302ai Local";
+        ctx.model_entries = {
+            {"Claude Haiku 3.5", "Claude Haiku 3.5", "302ai", "302.AI", false},
+            {"claude-opus-4-1-20250202", "claude-opus-4-1-20250202", "302ai", "302.AI", false},
+            {"claude-opus-4-1-20250302Thinking", "claude-opus-4-1-20250302Thinking", "302ai", "302.AI", false},
+            {"302ai", "302.AI", "302ai", "302.AI", true},
+        };
+        return ctx;
+    });
+}
+
+void seed_shared_provider_label_host(MessageComposer* mc) {
+    mc->set_host_context([]() {
+        MessageComposerHostContext ctx;
+        ctx.model = "alpha";
+        ctx.provider = "Dummy_a Local";
+        ctx.model_entries = {
+            {"alpha", "alpha", "dummy_a", "Dummy", false},
+            {"dummy_a", "Dummy", "dummy_a", "Dummy", true},
+            {"dummy_b", "Dummy", "dummy_b", "Dummy", true},
+        };
+        return ctx;
+    });
+}
+
+std::string snapshot_row_containing(const std::string& snap, const std::string& needle) {
+    const std::size_t pos = snap.find(needle);
+    if (pos == std::string::npos) {
+        return {};
+    }
+    const std::size_t begin = snap.rfind('\n', pos);
+    const std::size_t end = snap.find('\n', pos);
+    const std::size_t row_begin = begin == std::string::npos ? 0 : begin + 1;
+    const std::size_t row_end = end == std::string::npos ? snap.size() : end;
+    return snap.substr(row_begin, row_end - row_begin);
+}
+
+std::string snapshot_picker_row_containing(const std::string& snap, const std::string& needle) {
+    std::size_t start = 0;
+    while (start <= snap.size()) {
+        const std::size_t end = snap.find('\n', start);
+        const std::string line =
+            snap.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (line.find(needle) != std::string::npos && line.find("│") != std::string::npos) {
+            return line;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return {};
+}
+
+std::string trim_picker_row(std::string row) {
+    while (!row.empty() && (row.back() == ' ' || row.back() == '\r')) {
+        row.pop_back();
+    }
+    const std::string box = "│";
+    if (row.size() >= box.size() && row.compare(row.size() - box.size(), box.size(), box) == 0) {
+        row.resize(row.size() - box.size());
+    }
+    while (!row.empty() && row.back() == ' ') {
+        row.pop_back();
+    }
+    return row;
+}
+
+bool picker_row_right_label_is(const std::string& row, const std::string& label) {
+    const std::string trimmed = trim_picker_row(row);
+    return trimmed.size() >= label.size() &&
+           trimmed.compare(trimmed.size() - label.size(), label.size(), label) == 0;
+}
+
+int count_substr(const std::string& hay, const std::string& needle) {
+    if (needle.empty()) {
+        return 0;
+    }
+    int count = 0;
+    for (std::size_t pos = 0; (pos = hay.find(needle, pos)) != std::string::npos; pos += needle.size()) {
+        ++count;
+    }
+    return count;
+}
+
+void type_text(tuinator::Application& app, const std::string& text) {
+    for (char ch : text) {
+        tuinator::KeyPress key;
+        key.character = ch;
+        key.text = std::string(1, ch);
+        app.dispatch_event(key);
+    }
+}
+
+struct IsolatedChatHarness {
+    std::filesystem::path xdg;
+    std::filesystem::path work;
+    std::filesystem::path prev_cwd;
+    char* prev_xdg = nullptr;
+    char* prev_root = nullptr;
+    std::unique_ptr<tuinator::Application> app;
+    std::unique_ptr<ChatApp> chat;
+    tuinator::MemoryTerminalBackend* backend = nullptr;
+
+    IsolatedChatHarness(const std::string& tag, const std::string& providers_yaml) {
+        setenv("TAIJI_LOCAL", "1", 1);
+        xdg = std::filesystem::temp_directory_path() / ("taiji-" + tag + "-xdg");
+        work = std::filesystem::temp_directory_path() / ("taiji-" + tag + "-work");
+        std::filesystem::remove_all(xdg);
+        std::filesystem::remove_all(work);
+        std::filesystem::create_directories(xdg / "taiji");
+        std::filesystem::create_directories(work / ".taiji");
+        {
+            std::ofstream out(xdg / "taiji" / "config.yaml");
+            out << "ui:\n  locale: en\n  theme: dark\n";
+        }
+        {
+            std::ofstream out(work / ".taiji" / "config.yaml");
+            out << providers_yaml;
+        }
+        prev_cwd = std::filesystem::current_path();
+        std::filesystem::current_path(work);
+        prev_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+        prev_root = taiji_getenv(const_cast<char*>("TAIJI_ROOT"));
+        const std::string xdg_str = xdg.string();
+        const std::string work_str = work.string();
+        taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_str.c_str()));
+        taiji_setenv(const_cast<char*>("TAIJI_ROOT"), nullptr);
+        setenv("TAIJI_START_PROJECT", work_str.c_str(), 1);
+
+        auto backend_ptr = tuinator::MemoryTerminalBackend::create({200, 36});
+        backend = backend_ptr.get();
+        app = std::make_unique<tuinator::Application>(std::move(backend_ptr));
+        chat = std::make_unique<ChatApp>(*app);
+        chat->set_root();
+        for (int i = 0; i < 120; ++i) {
+            chat->poll_updates();
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        chat->set_runtime_ready_for_test(true);
+        chat->poll_updates();
+        if (tuinator::Widget* root = app->root()) {
+            if (tuinator::Widget* prompt =
+                    tuinator::testing::find_by_selector(*root, taiji::ui::test_id::kComposerPromptInput)) {
+                app->focus_widget(prompt);
+            }
+        }
+        app->present();
+    }
+
+    ~IsolatedChatHarness() {
+        chat.reset();
+        app.reset();
+        std::error_code ec;
+        std::filesystem::current_path(prev_cwd, ec);
+        taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                     (prev_xdg != nullptr && prev_xdg[0] != '\0') ? prev_xdg : nullptr);
+        taiji_setenv(const_cast<char*>("TAIJI_ROOT"),
+                     (prev_root != nullptr && prev_root[0] != '\0') ? prev_root : nullptr);
+        std::free(prev_xdg);
+        std::free(prev_root);
+        unsetenv("TAIJI_LOCAL");
+        unsetenv("TAIJI_START_PROJECT");
+        std::filesystem::remove_all(xdg, ec);
+        std::filesystem::remove_all(work, ec);
+    }
+
+    std::string dump() {
+        chat->poll_updates();
+        app->step_frame();
+        std::string out;
+        for (const auto& row : backend->cells()) {
+            for (const auto& cell : row) {
+                out += cell.glyph.empty() ? " " : cell.glyph;
+            }
+            out.push_back('\n');
+        }
+        return out;
+    }
+
+    std::string wait_until_ready() {
+        std::string screen = dump();
+        for (int i = 0; i < 80 && screen.find("Agent is still starting") != std::string::npos; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            screen = dump();
+        }
+        return screen;
+    }
+};
+
+} // namespace
+
+/// Long Stage-2 model ids must stay intact; the provider label must not paint over the name.
+TAIJI_TUI_TEST(slash_picker_stage2_long_model_name_does_not_overlap_provider_label) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_long_model_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/model ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    const std::string short_row = snapshot_row_containing(snap, "Claude Haiku 3.5");
+    const std::string long_row = snapshot_row_containing(snap, "claude-opus-4-1-20250202");
+    const std::string thinking_row = snapshot_row_containing(snap, "claude-opus-4-1-20250302Thinking");
+    if (long_row.empty() || thinking_row.empty()) {
+        std::fprintf(stderr, "slash /model snapshot:\n%s\n", snap.c_str());
+    }
+    TAIJI_TUI_CHECK(short_row.find("Claude Haiku 3.5") != std::string::npos);
+    TAIJI_TUI_CHECK(short_row.find("302.AI") != std::string::npos);
+    TAIJI_TUI_CHECK(!long_row.empty());
+    TAIJI_TUI_CHECK(long_row.find("claude-opus-4-1-20250202") != std::string::npos);
+    TAIJI_TUI_CHECK(long_row.find("302.AI") != std::string::npos);
+    TAIJI_TUI_CHECK(long_row.find("2025302.AI") == std::string::npos);
+    TAIJI_TUI_CHECK(!thinking_row.empty());
+    TAIJI_TUI_CHECK(thinking_row.find("claude-opus-4-1-20250302Thinking") != std::string::npos);
+    TAIJI_TUI_CHECK(thinking_row.find("302.AI") != std::string::npos);
+    TAIJI_TUI_CHECK(thinking_row.find("2025302.AIThinking") == std::string::npos);
+}
+
+/// Enter on a /provider row must submit the provider id, including when two rows share a label.
+TAIJI_TUI_TEST(slash_picker_stage2_enter_submits_provider_id) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider Gemma");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/provider gemma4");
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_click_selects_provider_row) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    int click_y = -1;
+    int click_x = -1;
+    int y = 0;
+    std::size_t start = 0;
+    while (start <= snap.size()) {
+        const std::size_t end = snap.find('\n', start);
+        const std::string line = snap.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const std::size_t col = line.find("Gemma Local");
+        if (col != std::string::npos) {
+            click_y = y;
+            click_x = static_cast<int>(col);
+            break;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+        ++y;
+    }
+    TAIJI_TUI_CHECK(click_y >= 0);
+    tuinator::MouseEvent press;
+    press.button = tuinator::MouseButton::Left;
+    press.action = tuinator::MouseAction::Press;
+    press.position = {click_x, click_y};
+    driver.app().dispatch_event(press);
+    tuinator::MouseEvent release;
+    release.button = tuinator::MouseButton::Left;
+    release.action = tuinator::MouseAction::Release;
+    release.position = {click_x, click_y};
+    driver.app().dispatch_event(release);
+    driver.present();
+    TAIJI_TUI_CHECK(submitted == "/provider gemma4");
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_enter_submits_second_shared_label_provider_id) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_shared_provider_label_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({90, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Dummy") != std::string::npos);
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(down_key()));
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/provider dummy_b");
+}
+
+/// Choosing a provider in the slash picker must switch the live chat provider.
+TAIJI_TUI_TEST(provider_picker_selection_switches_unique_label_provider) {
+    IsolatedChatHarness env(
+        "provider-picker-unique",
+        "default_provider: dummy_a\n"
+        "providers:\n"
+        "  dummy_a:\n"
+        "    type: dummy\n"
+        "    model: alpha\n"
+        "    display_name: Alpha Engine\n"
+        "  dummy_b:\n"
+        "    type: dummy\n"
+        "    model: beta\n"
+        "    display_name: Beta Engine\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("alpha") != std::string::npos);
+    TAIJI_TUI_CHECK(before.find("Dummy_a") != std::string::npos);
+
+    type_text(*env.app, "/provider Beta");
+    env.app->present();
+    const std::string listed = env.dump();
+    if (listed.find("Beta Engine") == std::string::npos) {
+        std::fprintf(stderr, "provider picker snapshot:\n%s\n", listed.c_str());
+    }
+    TAIJI_TUI_CHECK(listed.find("/provider") != std::string::npos);
+    TAIJI_TUI_CHECK(listed.find("Beta Engine") != std::string::npos);
+
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("Dummy_b") == std::string::npos || after.find("beta") == std::string::npos) {
+        std::fprintf(stderr, "after provider picker select:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("Dummy_b") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("beta") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("/provider") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(provider_picker_selection_switches_shared_label_provider) {
+    IsolatedChatHarness env(
+        "provider-picker-shared",
+        "default_provider: dummy_a\n"
+        "providers:\n"
+        "  dummy_a:\n"
+        "    type: dummy\n"
+        "    model: alpha\n"
+        "  dummy_b:\n"
+        "    type: dummy\n"
+        "    model: beta\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("alpha") != std::string::npos);
+    TAIJI_TUI_CHECK(before.find("Dummy_a") != std::string::npos);
+
+    type_text(*env.app, "/provider dummy_b");
+    env.app->present();
+    const std::string listed = env.dump();
+    if (listed.find("dummy_b") == std::string::npos && listed.find("Dummy") == std::string::npos) {
+        std::fprintf(stderr, "shared-label provider picker snapshot:\n%s\n", listed.c_str());
+    }
+    TAIJI_TUI_CHECK(listed.find("/provider") != std::string::npos);
+
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("Dummy_b") == std::string::npos || after.find("beta") == std::string::npos) {
+        std::fprintf(stderr, "after shared-label provider select:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("Dummy_b") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("beta") != std::string::npos);
+}
+
+/// Starting on 302ai, picking another catalog provider must change the composer provider.
+TAIJI_TUI_TEST(provider_picker_selection_switches_from_302ai_to_abacus) {
+    IsolatedChatHarness env(
+        "provider-picker-302ai",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    if (before.find("302ai") == std::string::npos && before.find("302.AI") == std::string::npos) {
+        std::fprintf(stderr, "302ai startup snapshot:\n%s\n", before.c_str());
+    }
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+
+    type_text(*env.app, "/provider Abacus");
+    env.app->present();
+    const std::string listed = env.dump();
+    if (listed.find("Abacus") == std::string::npos) {
+        std::fprintf(stderr, "abacus picker snapshot:\n%s\n", listed.c_str());
+    }
+    TAIJI_TUI_CHECK(listed.find("Abacus") != std::string::npos);
+
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("Abacus") == std::string::npos) {
+        std::fprintf(stderr, "after 302ai -> abacus:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("Abacus") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("302ai Local") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(provider_picker_down_enter_switches_from_302ai) {
+    IsolatedChatHarness env(
+        "provider-picker-302ai-down",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+    TAIJI_TUI_CHECK(before.find("302ai") != std::string::npos);
+
+    type_text(*env.app, "/provider ");
+    env.app->present();
+    const std::string listed = env.dump();
+    TAIJI_TUI_CHECK(listed.find("/provider") != std::string::npos);
+    TAIJI_TUI_CHECK(listed.find("Abacus") != std::string::npos);
+
+    tuinator::KeyPress down;
+    down.key = tuinator::Key::Down;
+    env.app->dispatch_event(down);
+    env.app->present();
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("Abacus") == std::string::npos || after.find("302ai Local") != std::string::npos) {
+        std::fprintf(stderr, "after unfiltered provider down/enter:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("Abacus") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("302ai Local") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(provider_picker_selection_switches_to_label_with_slash) {
+    IsolatedChatHarness env(
+        "provider-picker-slash-label",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+
+    type_text(*env.app, "/provider AI/ML");
+    env.app->present();
+    const std::string listed = env.dump();
+    if (listed.find("AI/ML") == std::string::npos) {
+        std::fprintf(stderr, "AI/ML picker snapshot:\n%s\n", listed.c_str());
+    }
+    TAIJI_TUI_CHECK(listed.find("AI/ML") != std::string::npos);
+
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("302ai Local") != std::string::npos) {
+        std::fprintf(stderr, "after AI/ML provider select:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("302ai Local") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(provider_picker_selection_switches_from_302ai_to_llama) {
+    IsolatedChatHarness env(
+        "provider-picker-llama",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+
+    type_text(*env.app, "/provider llama");
+    env.app->present();
+    const std::string listed = env.dump();
+    if (listed.find("llama") == std::string::npos && listed.find("Llama") == std::string::npos) {
+        std::fprintf(stderr, "llama picker snapshot:\n%s\n", listed.c_str());
+    }
+    TAIJI_TUI_CHECK(listed.find("/provider") != std::string::npos);
+
+    tuinator::KeyPress enter;
+    enter.key = tuinator::Key::Enter;
+    env.app->dispatch_event(enter);
+    env.app->present();
+
+    const std::string after = env.dump();
+    if (after.find("Llama") == std::string::npos) {
+        std::fprintf(stderr, "after 302ai -> llama:\n%s\n", after.c_str());
+    }
+    TAIJI_TUI_CHECK(after.find("Llama") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("302ai Local") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(provider_command_unknown_id_does_not_switch_provider) {
+    IsolatedChatHarness env(
+        "provider-unknown",
+        "default_provider: dummy_a\n"
+        "providers:\n"
+        "  dummy_a:\n"
+        "    type: dummy\n"
+        "    model: alpha\n"
+        "  dummy_b:\n"
+        "    type: dummy\n"
+        "    model: beta\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Dummy_a") != std::string::npos);
+    env.chat->submit_message_for_test("/provider bogus");
+    const std::string after = env.dump();
+    TAIJI_TUI_CHECK(after.find("Dummy_a") != std::string::npos);
+    TAIJI_TUI_CHECK(after.find("Dummy_b") == std::string::npos);
+    TAIJI_TUI_CHECK(after.find("beta") == std::string::npos);
+}
+
+/// /model rows currently paint the provider display name and the provider key.
+/// The provider should appear once, as the display name on the right.
+TAIJI_TUI_TEST(slash_picker_stage2_model_row_shows_provider_name_once_on_the_right) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_long_model_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/model ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    const std::string row = snapshot_picker_row_containing(snap, "Claude Haiku 3.5");
+    if (row.empty() || !picker_row_right_label_is(row, "302.AI") || row.find("302ai") != std::string::npos) {
+        std::fprintf(stderr, "slash /model 302.AI row:\n%s\n", snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!row.empty());
+    TAIJI_TUI_CHECK(row.find("Claude Haiku 3.5") != std::string::npos);
+    TAIJI_TUI_CHECK(count_substr(row, "302.AI") == 1);
+    TAIJI_TUI_CHECK(picker_row_right_label_is(row, "302.AI"));
+    TAIJI_TUI_CHECK(row.find("302ai") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_model_row_shows_llama_provider_name_once_on_the_right) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/model ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    const std::string row = snapshot_picker_row_containing(snap, "qwen3.8_27b");
+    if (row.empty() || !picker_row_right_label_is(row, "Llama Local") ||
+        row.find("llama") != std::string::npos) {
+        std::fprintf(stderr, "slash /model Llama Local row:\n%s\n", snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!row.empty());
+    TAIJI_TUI_CHECK(row.find("qwen3.8_27b") != std::string::npos);
+    TAIJI_TUI_CHECK(count_substr(row, "Llama Local") == 1);
+    TAIJI_TUI_CHECK(picker_row_right_label_is(row, "Llama Local"));
+    TAIJI_TUI_CHECK(row.find("llama") == std::string::npos);
+}
+
+/// /provider rows currently paint the display name, the provider key, and a provider tag.
+/// The list should show only the display name.
+TAIJI_TUI_TEST(slash_picker_stage2_provider_row_shows_display_name_without_key) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_long_model_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    const std::string row = snapshot_picker_row_containing(snap, "302.AI");
+    if (row.empty() || row.find("302ai") != std::string::npos || row.find("provider") != std::string::npos) {
+        std::fprintf(stderr, "slash /provider 302.AI row:\n%s\n", snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!row.empty());
+    TAIJI_TUI_CHECK(row.find("302.AI") != std::string::npos);
+    TAIJI_TUI_CHECK(row.find("302ai") == std::string::npos);
+    TAIJI_TUI_CHECK(row.find("provider") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_stage2_provider_row_hides_gemma_key) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider ");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    const std::string row = snapshot_picker_row_containing(snap, "Gemma Local");
+    if (row.empty() || row.find("gemma4") != std::string::npos || row.find("provider") != std::string::npos) {
+        std::fprintf(stderr, "slash /provider Gemma Local row:\n%s\n", snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!row.empty());
+    TAIJI_TUI_CHECK(row.find("Gemma Local") != std::string::npos);
+    TAIJI_TUI_CHECK(row.find("gemma4") == std::string::npos);
+    TAIJI_TUI_CHECK(row.find("provider") == std::string::npos);
+}
+
+/// Hidden keys must still filter and commit: the id stays in meta / insert_value.
+TAIJI_TUI_TEST(slash_picker_stage2_hidden_provider_key_still_filters_and_submits) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    seed_model_think_host(mc);
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/provider gemma4");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string provider_snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snapshot_picker_row_containing(provider_snap, "Gemma Local").find("Gemma Local") !=
+                    std::string::npos);
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(submitted == "/provider gemma4");
+
+    submitted.clear();
+    set_prompt_and_notify(driver, mc, "/model llama");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string model_snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snapshot_picker_row_containing(model_snap, "qwen3.8_27b").find("qwen3.8_27b") !=
+                    std::string::npos);
+}
+
+TAIJI_TUI_TEST(chat_app_slash_model_row_shows_provider_name_on_the_right) {
+    IsolatedChatHarness env(
+        "slash-picker-model-display-name",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+
+    type_text(*env.app, "/model MiniMax-M1");
+    env.app->present();
+    const std::string model_snap = env.dump();
+    const std::string model_row = snapshot_picker_row_containing(model_snap, "MiniMax-M1");
+    if (model_row.empty() || !picker_row_right_label_is(model_row, "302.AI") ||
+        model_row.find("302ai") != std::string::npos) {
+        std::fprintf(stderr, "chat /model snapshot:\n%s\n", model_snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!model_row.empty());
+    TAIJI_TUI_CHECK(count_substr(model_row, "302.AI") == 1);
+    TAIJI_TUI_CHECK(picker_row_right_label_is(model_row, "302.AI"));
+    TAIJI_TUI_CHECK(model_row.find("302ai") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(chat_app_slash_provider_row_shows_display_name_without_key) {
+    IsolatedChatHarness env(
+        "slash-picker-provider-display-name",
+        "default_provider: 302ai\n"
+        "providers:\n"
+        "  302ai:\n"
+        "    type: wuji\n"
+        "    endpoint: unix:///home/Leodoras/.wuji/run/drivers/core.sock\n"
+        "    provider_id: 302ai\n"
+        "    model: MiniMax-M1\n"
+        "    wuji_kind: catalog\n"
+        "    display_name: 302.AI\n"
+        "    synced: true\n");
+    const std::string before = env.wait_until_ready();
+    TAIJI_TUI_CHECK(before.find("Agent failed") == std::string::npos);
+    TAIJI_TUI_CHECK(before.find("MiniMax-M1") != std::string::npos);
+
+    type_text(*env.app, "/provider 302ai");
+    env.app->present();
+    const std::string provider_snap = env.dump();
+    const std::string provider_row = snapshot_picker_row_containing(provider_snap, "302.AI");
+    if (provider_row.empty() || provider_row.find("302ai") != std::string::npos ||
+        provider_row.find("provider") != std::string::npos) {
+        std::fprintf(stderr, "chat /provider snapshot:\n%s\n", provider_snap.c_str());
+    }
+    TAIJI_TUI_CHECK(!provider_row.empty());
+    TAIJI_TUI_CHECK(provider_row.find("302.AI") != std::string::npos);
+    TAIJI_TUI_CHECK(provider_row.find("302ai") == std::string::npos);
+    TAIJI_TUI_CHECK(provider_row.find("provider") == std::string::npos);
 }

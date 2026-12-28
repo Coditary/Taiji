@@ -382,6 +382,16 @@ class ChatApp {
     void sync_thinking_level();
     void open_model_picker();
     void open_thinking_picker();
+    void handle_model_command(const std::string& ref);
+    void handle_provider_command(const std::string& id);
+    void handle_think_command(const std::string& level);
+    void refresh_slash_completion_catalog() const;
+    bool apply_chat_provider_model(const std::string& provider_id, const std::string& model);
+    bool ensure_active_session();
+    void bind_slash_model_think_commands();
+    std::vector<SlashCommandArgOption> model_slash_arg_options();
+    std::vector<SlashCommandArgOption> provider_slash_arg_options();
+    std::vector<SlashCommandArgOption> think_slash_arg_options();
     void refresh_mcp_sidebar();
     void refresh_tools_sidebar();
     void refresh_repos_sidebar();
@@ -706,6 +716,9 @@ class ChatApp {
     std::vector<std::string> last_queue_items_;
     std::optional<std::size_t> last_editing_queue_index_;
     std::string last_footer_status_;
+    mutable std::vector<ModelCompletionEntry> slash_model_entries_cache_;
+    mutable std::vector<std::string> slash_thinking_levels_cache_;
+    mutable std::string slash_completion_cache_key_;
     bool chat_layout_dirty_ = false;
     bool follow_chat_bottom_ = true;
     std::chrono::steady_clock::time_point last_stream_ui_refresh_{};

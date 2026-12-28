@@ -39,6 +39,15 @@ struct SkillCompletionEntry {
     bool disabled = false;
 };
 
+/// Model or provider row for `/model` Stage-2 autocomplete.
+struct ModelCompletionEntry {
+    std::string id;
+    std::string label;
+    std::string provider_id;
+    std::string provider_label;
+    bool is_provider = false;
+};
+
 /// Declarative command spec powering Stage 1 (commands) and Stage 2 (argument) autocomplete.
 struct SlashCommandSpec {
     std::string name;
@@ -65,6 +74,8 @@ struct MessageComposerHostContext {
     std::vector<std::string> mcp_enabled;
     std::string model;
     std::string provider;
+    std::vector<ModelCompletionEntry> model_entries;
+    std::vector<std::string> thinking_levels;
 };
 
 class MessageComposer : public tuinator::Widget {

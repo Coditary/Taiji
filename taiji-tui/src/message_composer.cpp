@@ -23,7 +23,7 @@
 
 namespace {
 
-constexpr int kMaxComposerOverlayPrefHeight = 10;
+constexpr int kMaxComposerOverlayPrefHeight = 11;
 constexpr int kMaxComposerPalettePrefHeight = 14;
 
 std::string chip_icon_glyph(ComposerChipKind kind) {
@@ -292,17 +292,6 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
             tuinator::Style cmd_style = base;
             cmd_style.foreground_rgb = active ? active_style.foreground_rgb : ui_accent();
             cmd_style.bold = active;
-            ctx.canvas.draw_text({cmd_x, y}, item.line, cmd_style);
-            int after_cmd_x = cmd_x + tuinator::text_display_width(item.line);
-
-            if (!item.args.empty()) {
-                tuinator::Style arg_style = base;
-                arg_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
-                arg_style.dim = true;
-                arg_style.italic = true;
-                const std::string arg_text = " " + item.args;
-                ctx.canvas.draw_text({after_cmd_x, y}, arg_text, arg_style);
-            }
 
             const int right_pad = 1;
             int tag_w = 0;
@@ -311,18 +300,51 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                 tag_w = tuinator::text_display_width(item.source_tag);
                 if (w > kLeftPad + kChevronWidth + kCmdColWidth + tag_w + 4) {
                     tag_x = x + w - right_pad - tag_w;
-                    tuinator::Style tag_style = base;
-                    tag_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
-                    tag_style.dim = true;
-                    ctx.canvas.draw_text({tag_x, y}, item.source_tag, tag_style);
                 } else {
                     tag_w = 0;
                 }
             }
+            const int content_end = tag_w > 0 ? tag_x - 2 : x + w - right_pad;
+            const int content_w = std::max(0, content_end - cmd_x);
+            const int line_w = tuinator::text_display_width(item.line);
+            const int args_extra = item.args.empty() ? 0 : 1 + tuinator::text_display_width(item.args);
+            const int natural = line_w + args_extra;
+            const int desc_w = item.description.empty() ? 0 : tuinator::text_display_width(item.description);
+            const int gap = desc_w > 0 ? 2 : 0;
+            int name_span = std::max(kCmdColWidth, natural);
+            if (desc_w > 0 && name_span + gap + desc_w > content_w) {
+                name_span = std::max(1, content_w - gap - desc_w);
+            }
+            if (name_span > content_w) {
+                name_span = content_w;
+            }
 
-            const int desc_x = cmd_x + kCmdColWidth;
-            const int desc_limit = (tag_w > 0 ? tag_x - 2 : x + w - right_pad) - desc_x;
-            if (desc_limit > 0 && !item.description.empty()) {
+            const int name_draw_w = std::min(line_w, name_span);
+            const std::size_t name_bytes = tuinator::text_byte_length_for_width(item.line, name_draw_w);
+            ctx.canvas.draw_text({cmd_x, y}, item.line.substr(0, name_bytes), cmd_style);
+            int after_cmd_x = cmd_x + tuinator::text_display_width(item.line.substr(0, name_bytes));
+            if (!item.args.empty() && after_cmd_x < cmd_x + name_span) {
+                tuinator::Style arg_style = base;
+                arg_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
+                arg_style.dim = true;
+                arg_style.italic = true;
+                const std::string arg_text = " " + item.args;
+                const int args_room = cmd_x + name_span - after_cmd_x;
+                const std::size_t arg_bytes = tuinator::text_byte_length_for_width(arg_text, args_room);
+                ctx.canvas.draw_text({after_cmd_x, y}, arg_text.substr(0, arg_bytes), arg_style);
+            }
+
+            if (tag_w > 0) {
+                tuinator::Style tag_style = base;
+                tag_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
+                tag_style.dim = true;
+                ctx.canvas.draw_text({tag_x, y}, item.source_tag, tag_style);
+            }
+
+            const int desc_x = natural <= kCmdColWidth ? cmd_x + kCmdColWidth
+                                                       : cmd_x + std::min(natural, name_span) + gap;
+            const int desc_limit = content_end - desc_x;
+            if (desc_limit > 0 && !item.description.empty() && desc_x >= after_cmd_x) {
                 tuinator::Style desc_style = base;
                 desc_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
                 const std::size_t desc_bytes = tuinator::text_byte_length_for_width(item.description, desc_limit);
@@ -376,6 +398,72 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                                 "new fresh session chat title", {}});
         register_slash_command({"/fork", "[name]", "", "Branch from latest turn", "built-in",
                                 "fork branch session clone copy name", {}});
+        register_slash_command({"/model", "[ref]", "ref", "Switch chat model", "built-in",
+                                "model switch ref", [this]() -> std::vector<SlashCommandArgOption> {
+                                    std::vector<SlashCommandArgOption> out;
+                                    if (!host_context_) {
+                                        return out;
+                                    }
+                                    const MessageComposerHostContext ctx = host_context_();
+                                    for (const auto& entry : ctx.model_entries) {
+                                        if (entry.is_provider || (entry.id.empty() && entry.label.empty())) {
+                                            continue;
+                                        }
+                                        SlashCommandArgOption opt;
+                                        opt.value = !entry.label.empty() ? entry.label : entry.id;
+                                        opt.description.clear();
+                                        opt.source_tag = !entry.provider_label.empty()
+                                                             ? entry.provider_label
+                                                             : (!entry.provider_id.empty() ? entry.provider_id : "model");
+                                        opt.meta = entry.id + " " + entry.label + " " + entry.provider_id + " " +
+                                                   entry.provider_label;
+                                        opt.insert_value = "/model " + opt.value;
+                                        out.push_back(std::move(opt));
+                                    }
+                                    return out;
+                                }});
+        register_slash_command({"/provider", "[id]", "id", "Switch chat provider", "built-in",
+                                "provider switch id", [this]() -> std::vector<SlashCommandArgOption> {
+                                    std::vector<SlashCommandArgOption> out;
+                                    if (!host_context_) {
+                                        return out;
+                                    }
+                                    const MessageComposerHostContext ctx = host_context_();
+                                    for (const auto& entry : ctx.model_entries) {
+                                        if (!entry.is_provider || (entry.id.empty() && entry.label.empty())) {
+                                            continue;
+                                        }
+                                        SlashCommandArgOption opt;
+                                        opt.value = !entry.label.empty() ? entry.label : entry.id;
+                                        opt.description.clear();
+                                        opt.source_tag.clear();
+                                        opt.meta = entry.id + " " + entry.label + " " + entry.provider_label;
+                                        opt.insert_value = "/provider " + (!entry.id.empty() ? entry.id : opt.value);
+                                        out.push_back(std::move(opt));
+                                    }
+                                    return out;
+                                }});
+        register_slash_command({"/think", "[level]", "level", "Set reasoning level", "built-in",
+                                "think thinking reasoning level", [this]() -> std::vector<SlashCommandArgOption> {
+                                    std::vector<SlashCommandArgOption> out;
+                                    if (!host_context_) {
+                                        return out;
+                                    }
+                                    const MessageComposerHostContext ctx = host_context_();
+                                    for (const auto& level : ctx.thinking_levels) {
+                                        if (level.empty()) {
+                                            continue;
+                                        }
+                                        SlashCommandArgOption opt;
+                                        opt.value = level;
+                                        opt.description = "Reasoning effort";
+                                        opt.source_tag = "think";
+                                        opt.meta = level + " thinking reasoning";
+                                        opt.insert_value = "/think " + level;
+                                        out.push_back(std::move(opt));
+                                    }
+                                    return out;
+                                }});
         slash_picker_.set_on_commit([this](const std::string&) { confirm_slash_picker_selection(); });
     }
     default_input_placeholder_ = input_options.placeholder;
@@ -3241,6 +3329,13 @@ void MessageComposer::update_slash_picker_for_input(const std::string& value) {
                     item.id = "";
                 } else {
                     item.id = cmd_name + " " + opt.value;
+                    if (!opt.insert_value.empty()) {
+                        const auto begin = opt.insert_value.find_first_not_of(" \t\n\r");
+                        const auto end = opt.insert_value.find_last_not_of(" \t\n\r");
+                        if (begin != std::string::npos) {
+                            item.id = opt.insert_value.substr(begin, end - begin + 1);
+                        }
+                    }
                     item.line = opt.value;
                     item.label = opt.value;
                     item.description = opt.description;
