@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 tuinator::Rgb ui_lerp_rgb(tuinator::Rgb a, tuinator::Rgb b, double t) {
@@ -41,6 +42,56 @@ std::string ui_braille_spinner_frame(int phase_ms, int variant) {
     }
     const int h = (phase_ms / period) % 8;
     return kHelix[h];
+}
+
+std::string ui_format_elapsed_compact(int64_t elapsed_ms) {
+    if (elapsed_ms < 0) {
+        elapsed_ms = 0;
+    }
+    char buf[32];
+    if (elapsed_ms < 10000) {
+        const int64_t tenths = elapsed_ms / 100;
+        std::snprintf(buf, sizeof(buf), "%lld.%llds",
+                      static_cast<long long>(tenths / 10),
+                      static_cast<long long>(tenths % 10));
+        return buf;
+    }
+    const int64_t total_sec = elapsed_ms / 1000;
+    if (total_sec < 60) {
+        return std::to_string(total_sec) + "s";
+    }
+    const int64_t mins = total_sec / 60;
+    const int64_t secs = total_sec % 60;
+    std::snprintf(buf, sizeof(buf), "%lldm %02llds",
+                  static_cast<long long>(mins),
+                  static_cast<long long>(secs));
+    return buf;
+}
+
+std::string ui_format_compact_tokens(int64_t tokens) {
+    if (tokens < 0) {
+        tokens = 0;
+    }
+    char buf[32];
+    if (tokens >= 1'000'000) {
+        std::snprintf(buf, sizeof(buf), "%.1fM", static_cast<double>(tokens) / 1'000'000.0);
+        return buf;
+    }
+    if (tokens >= 100'000 && tokens % 1000 == 0) {
+        std::snprintf(buf, sizeof(buf), "%lldk", static_cast<long long>(tokens / 1000));
+        return buf;
+    }
+    if (tokens >= 1000) {
+        std::snprintf(buf, sizeof(buf), "%.1fk", static_cast<double>(tokens) / 1000.0);
+        return buf;
+    }
+    std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(tokens));
+    return buf;
+}
+
+std::string ui_format_compacting_status(int phase_ms, int64_t elapsed_ms, const std::string& label) {
+    const std::string base = label.empty() ? "Compacting conversation..." : label;
+    return ui_braille_spinner_frame(phase_ms, 0) + " " + base + " · " + ui_format_elapsed_compact(elapsed_ms);
 }
 
 std::string ui_sparkline_glyph(const std::vector<double>& samples, double latest) {

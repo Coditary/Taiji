@@ -98,3 +98,36 @@ func TestBuildLLMContextPreservesValidCompletedTurns(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", got)
 	}
 }
+
+func TestBuildLLMContextMergesCompactSummaryIntoNextUserTurn(t *testing.T) {
+	in := []provider.Message{
+		{Role: provider.RoleUser, Content: "old q", HiddenFromLLM: true},
+		{Role: provider.RoleAssistant, Content: "old a", HiddenFromLLM: true},
+		{Role: provider.RoleUser, Content: "<!-- taiji:compact -->\n<!-- taiji:compact-meta {\"turns\":1,\"tokens_before\":100,\"tokens_after\":30} -->\nsummary body"},
+		{Role: provider.RoleUser, Content: "recent q"},
+		{Role: provider.RoleAssistant, Content: "recent a"},
+	}
+	got := BuildLLMContext(in)
+	if len(got) != 2 {
+		t.Fatalf("len=%d want=2 got=%+v", len(got), got)
+	}
+	if got[0].Role != provider.RoleUser || !strings.Contains(got[0].Content, "summary body") || !strings.Contains(got[0].Content, "recent q") {
+		t.Fatalf("unexpected merged user turn: %+v", got[0])
+	}
+	if strings.Contains(got[0].Content, "<!-- taiji:compact") {
+		t.Fatalf("html markers leaked: %q", got[0].Content)
+	}
+}
+
+func TestBuildLLMContextKeepsStandaloneCompactSummary(t *testing.T) {
+	in := []provider.Message{
+		{Role: provider.RoleUser, Content: "<!-- taiji:compact -->\nstandalone summary"},
+	}
+	got := BuildLLMContext(in)
+	if len(got) != 1 {
+		t.Fatalf("len=%d want=1 got=%+v", len(got), got)
+	}
+	if !strings.Contains(got[0].Content, "standalone summary") {
+		t.Fatalf("unexpected content: %q", got[0].Content)
+	}
+}

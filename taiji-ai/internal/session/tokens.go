@@ -33,6 +33,26 @@ func EstimateMessagesTokens(messages []provider.Message) int {
 	return total
 }
 
+// EstimateActiveMessagesTokens sums estimated tokens excluding messages hidden from the LLM.
+func EstimateActiveMessagesTokens(messages []provider.Message) int {
+	total := 0
+	for _, m := range messages {
+		if m.HiddenFromLLM {
+			continue
+		}
+		total += EstimateTokens(m.Content)
+		total += EstimateTokens(string(m.Role))
+		if m.Name != "" {
+			total += EstimateTokens(m.Name)
+		}
+		if m.ToolCallID != "" {
+			total += EstimateTokens(m.ToolCallID)
+		}
+		total += 4
+	}
+	return total
+}
+
 // contextWindowForModel guesses a model context limit from its name.
 func contextWindowForModel(model string) int {
 	m := strings.ToLower(strings.TrimSpace(model))

@@ -102,8 +102,21 @@ func BuildLLMContext(messages []provider.Message) []provider.Message {
 	}
 
 	out := make([]provider.Message, 0, len(closed))
+	pendingCompact := ""
 	for i := 0; i < len(closed); i++ {
 		msg := closed[i]
+		if msg.Role == provider.RoleUser && session.IsCompactUserMessage(msg.Content) {
+			body, _, _ := session.ParseCompactUserMessageWithStats(msg.Content)
+			if body = strings.TrimSpace(body); body != "" {
+				block := "[Earlier conversation summary]\n" + body
+				if pendingCompact != "" {
+					pendingCompact += "\n\n" + block
+				} else {
+					pendingCompact = block
+				}
+			}
+			continue
+		}
 		if msg.Role == provider.RoleUser {
 			// Skip a user message that has no assistant/tool response before the next user message or end of history.
 			hasReply := false
@@ -119,8 +132,24 @@ func BuildLLMContext(messages []provider.Message) []provider.Message {
 			if !hasReply {
 				continue
 			}
+			if pendingCompact != "" {
+				msg.Content = pendingCompact + "\n\n" + msg.Content
+				pendingCompact = ""
+			}
+		} else if pendingCompact != "" {
+			out = append(out, provider.Message{
+				Role:    provider.RoleUser,
+				Content: pendingCompact,
+			})
+			pendingCompact = ""
 		}
 		out = append(out, msg)
+	}
+	if pendingCompact != "" {
+		out = append(out, provider.Message{
+			Role:    provider.RoleUser,
+			Content: pendingCompact,
+		})
 	}
 	return out
 }

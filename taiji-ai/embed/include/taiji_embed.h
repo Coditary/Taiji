@@ -94,6 +94,7 @@ int taiji_session_graph_goto(uint64_t handle, char* node_id);
 int taiji_session_truncate_after_turn(uint64_t handle, int32_t turn_index);
 int taiji_session_branch(uint64_t handle, int32_t through_turn, char** error_out);
 int taiji_session_compact(uint64_t handle, char** error_out);
+char* taiji_session_compact_with_focus(uint64_t handle, char* focus, char** error_out);
 char* taiji_session_hud_line(uint64_t handle);
 char* taiji_session_todos(uint64_t handle);
 int taiji_session_switch(uint64_t handle, char* project_root, char* session_id, char** error_out);

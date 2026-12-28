@@ -28,6 +28,7 @@ type ChatTurn struct {
 	Metrics               *TurnMetrics   `json:"metrics,omitempty"`
 	TerminalNote          string         `json:"terminal_note,omitempty"`
 	TerminalSeverity      string         `json:"terminal_severity,omitempty"`
+	CompactStats          *CompactStats  `json:"compact_stats,omitempty"`
 }
 
 // BuildSidebar assembles the project/session tree for the TUI left sidebar.
@@ -150,6 +151,29 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 		pendingQuestionNote = ""
 	}
 
+	type deferredCompact struct {
+		turn      ChatTurn
+		remaining int
+	}
+	var deferred []deferredCompact
+
+	emitTurn := func(t ChatTurn) {
+		turns = append(turns, t)
+		if len(deferred) == 0 {
+			return
+		}
+		kept := deferred[:0]
+		for _, dc := range deferred {
+			dc.remaining--
+			if dc.remaining <= 0 {
+				turns = append(turns, dc.turn)
+			} else {
+				kept = append(kept, dc)
+			}
+		}
+		deferred = kept
+	}
+
 	flushPending := func() {
 		if pendingUser == "" {
 			return
@@ -172,7 +196,7 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			t.TerminalNote = pendingQuestionNote
 			t.TerminalSeverity = "info"
 		}
-		turns = append(turns, t)
+		emitTurn(t)
 		resetPending()
 	}
 
@@ -184,9 +208,14 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 				continue
 			}
 			if IsCompactUserMessage(content) {
-				summary, _ := ParseCompactUserMessage(content)
+				summary, stats, _ := ParseCompactUserMessageWithStats(content)
 				flushPending()
-				turns = append(turns, ChatTurn{User: summary, UserKind: "compact", UserSentAt: msg.Timestamp})
+				ct := ChatTurn{User: summary, UserKind: "compact", UserSentAt: msg.Timestamp, CompactStats: stats}
+				if stats != nil && stats.KeptRecentTurns > 0 {
+					deferred = append(deferred, deferredCompact{turn: ct, remaining: stats.KeptRecentTurns})
+				} else {
+					turns = append(turns, ct)
+				}
 				continue
 			}
 			if !msg.HiddenFromLLM && !pendingHidden && !pendingSawAskUser && isRepeatUserPrompt(pendingUser, content) {
@@ -256,7 +285,7 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 				if chrome, ok := DecodeActorChromeName(msg.Name); ok {
 					turn.AssistantAuthorLabel = chrome.AuthorLabel()
 				}
-				turns = append(turns, turn)
+				emitTurn(turn)
 				resetPending()
 				continue
 			}
@@ -281,11 +310,14 @@ func TurnsFromMessages(messages []provider.Message) []ChatTurn {
 			if chrome, ok := DecodeActorChromeName(msg.Name); ok {
 				turn.AssistantAuthorLabel = chrome.AuthorLabel()
 			}
-			turns = append(turns, turn)
+			emitTurn(turn)
 			resetPending()
 		}
 	}
 	flushPending()
+	for _, dc := range deferred {
+		turns = append(turns, dc.turn)
+	}
 	return turns
 }
 

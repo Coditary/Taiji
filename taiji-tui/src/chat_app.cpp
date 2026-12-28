@@ -15,6 +15,7 @@
 #include "speech_mic_button.hpp"
 #include "sidebar_divider.hpp"
 #include "sidebar_section_column.hpp"
+#include "ui_anim.hpp"
 #include "ui_layout.hpp"
 #include "ui_chat_column.hpp"
 #include "ui_panel_box.hpp"
@@ -1115,9 +1116,12 @@ ChatApp::~ChatApp() {
     }
     subagent_threads_.clear();
     subagent_ctxs_.clear();
-    if (compact_thread_.joinable()) {
-        compact_thread_.join();
+    for (std::thread& t : compact_threads_) {
+        if (t.joinable()) {
+            t.join();
+        }
     }
+    compact_threads_.clear();
     if (stt_thread_.joinable()) {
         stt_thread_.join();
     }
@@ -1315,12 +1319,23 @@ void ChatApp::set_root() {
         tuinator::BoxOptions{.gap = ui_message_spacing_lines(), .padding = 0});
     chat_log_ = chat_log.get();
 
+    auto live_divider = std::make_unique<ChatMessage>("", tuinator::Style{}, ChatMessage::Align::Left,
+                                                      ChatMessage::Variant::UserPrompt);
+    live_divider->set_compact_summary(true);
+    live_divider->set_visible(false);
+    compact_live_divider_ = live_divider.get();
+
+    auto chat_scroll_content = std::make_unique<MainPanelVBox>(tuinator::BoxOptions{.gap = 0, .padding = 0});
+    chat_scroll_content_ = chat_scroll_content.get();
+    chat_scroll_content->add_child(std::move(chat_log));
+    chat_scroll_content->add_child(std::move(live_divider));
+
     tuinator::ScrollViewOptions scroll_options;
     scroll_options.width = 0;
     scroll_options.height = 0;
     scroll_options.scrollbars = ui_chat_scrollbar_options();
     scroll_options.background = ui_main_panel_style();
-    auto chat_scroll = std::make_unique<tuinator::ScrollView>(std::move(chat_log), scroll_options);
+    auto chat_scroll = std::make_unique<tuinator::ScrollView>(std::move(chat_scroll_content), scroll_options);
 
     auto middle_pane = std::make_unique<ChatMiddlePane>(std::move(empty_state), std::move(chat_scroll));
     middle_pane_ = middle_pane.get();
@@ -1745,6 +1760,10 @@ void ChatApp::set_root() {
                 return true;
             }
             if (worker_busy_) {
+                taiji_cancel(taiji_handle_);
+                return true;
+            }
+            if (is_current_session_compacting()) {
                 taiji_cancel(taiji_handle_);
                 return true;
             }
@@ -2432,8 +2451,138 @@ void ChatApp::apply_restored_permission_for_test(const std::string& request_id, 
     apply_restored_permission_prompt(std::move(prompt));
 }
 
+bool ChatApp::is_session_compacting(const std::string& session_id) const {
+    return compacting_sessions_.find(session_id) != compacting_sessions_.end();
+}
+
+bool ChatApp::is_current_session_compacting() const {
+    return is_session_compacting(current_session_id());
+}
+
+std::string ChatApp::format_compact_skipped_notice(const std::string& reason) const {
+    if (reason.empty()) {
+        return "Nothing new to compact";
+    }
+    std::string out = reason;
+    if (out[0] >= 'a' && out[0] <= 'z') {
+        out[0] = static_cast<char>(out[0] - ('a' - 'A'));
+    }
+    return out;
+}
+
+void ChatApp::sync_compact_live_divider() {
+    if (compact_live_divider_ == nullptr) {
+        return;
+    }
+    const std::string sid = current_session_id();
+    const auto it = compacting_sessions_.find(sid);
+    if (it == compacting_sessions_.end()) {
+        const bool was_visible = compact_live_divider_->is_visible();
+        compact_live_divider_->clear_compact_meta();
+        compact_live_divider_->set_visible(false);
+        if (chat_scroll_content_ != nullptr) {
+            chat_scroll_content_->set_gap(0);
+        }
+        if (was_visible) {
+            sync_empty_state();
+            request_chat_layout_refresh();
+        }
+        return;
+    }
+    const int64_t elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - it->second.started_at)
+                                   .count();
+    const std::string base =
+        ui_shell("status.compacting").empty() ? "Compacting conversation..." : ui_shell("status.compacting");
+    const bool was_visible = compact_live_divider_->is_visible();
+    compact_live_divider_->set_compact_summary(true);
+    compact_live_divider_->set_compact_meta(ChatMessage::CompactMeta{
+        .active = true,
+        .running = true,
+        .phase_ms = it->second.anim_ms,
+        .elapsed_ms = std::max<int64_t>(0, elapsed_ms),
+        .running_label = base,
+    });
+    compact_live_divider_->set_visible(true);
+    bool gap_changed = false;
+    if (chat_scroll_content_ != nullptr) {
+        const int live_gap = std::max(1, ui_message_spacing_lines());
+        if (chat_scroll_content_->gap() != live_gap) {
+            chat_scroll_content_->set_gap(live_gap);
+            gap_changed = true;
+        }
+    }
+    if (!was_visible || gap_changed) {
+        sync_empty_state();
+        request_chat_layout_refresh();
+    }
+}
+
+void ChatApp::start_compact_placeholder_for_test(int64_t backdate_ms) {
+    const std::string sid = current_session_id();
+    compacting_sessions_[sid] = CompactSessionState{
+        .started_at = std::chrono::steady_clock::now() - std::chrono::milliseconds(backdate_ms),
+        .anim_ms = 0,
+    };
+    if (session_nav_ != nullptr && !sid.empty()) {
+        session_nav_->set_session_generating(sid, true);
+    }
+    sync_compact_live_divider();
+    sync_empty_state();
+    flush_chat_layout(true);
+    scroll_chat_to_bottom(true);
+}
+
+void ChatApp::advance_compact_clock_for_test(int64_t delta_ms) {
+    const std::string sid = current_session_id();
+    if (auto it = compacting_sessions_.find(sid); it != compacting_sessions_.end()) {
+        it->second.started_at -= std::chrono::milliseconds(delta_ms);
+    }
+}
+
 void ChatApp::set_worker_busy_for_test(bool busy) {
     worker_busy_ = busy;
+}
+
+void ChatApp::set_runtime_ready_for_test(bool ready) {
+    runtime_ready_applied_ = ready;
+}
+
+void ChatApp::submit_message_for_test(const std::string& text) {
+    submit_message(text);
+}
+
+std::vector<std::string> ChatApp::queued_items_for_test() const {
+    std::vector<std::string> out;
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(state_mu_));
+    for (const std::size_t idx : job_queue_) {
+        if (idx < turns_.size()) {
+            out.push_back(turns_[idx].user);
+        }
+    }
+    return out;
+}
+
+bool ChatApp::is_compact_live_divider_visible_for_test() const {
+    return compact_live_divider_ != nullptr && compact_live_divider_->is_visible();
+}
+
+int ChatApp::chat_log_bottom_y_for_test() const {
+    if (chat_log_ == nullptr) {
+        return -1;
+    }
+    return chat_log_->bounds().y + chat_log_->bounds().height;
+}
+
+int ChatApp::compact_live_divider_y_for_test() const {
+    if (compact_live_divider_ == nullptr) {
+        return -1;
+    }
+    return compact_live_divider_->bounds().y;
+}
+
+int ChatApp::chat_scroll_content_gap_for_test() const {
+    return chat_scroll_content_ != nullptr ? chat_scroll_content_->gap() : -1;
 }
 
 void ChatApp::set_sidebar_session_for_test(const std::string& session_id, const std::string& name, bool generating) {
@@ -2927,6 +3076,11 @@ void ChatApp::apply_chat_spacing_prefs() {
     if (chat_log_ != nullptr) {
         chat_log_->set_gap(message_gap);
         chat_log_->mark_layout_dirty();
+    }
+    if (chat_scroll_content_ != nullptr) {
+        const bool live_visible = compact_live_divider_ != nullptr && compact_live_divider_->is_visible();
+        chat_scroll_content_->set_gap(live_visible ? std::max(1, message_gap) : 0);
+        chat_scroll_content_->mark_layout_dirty();
     }
     for (TurnView& view : turn_views_) {
         if (view.block != nullptr) {
@@ -3475,6 +3629,9 @@ void ChatApp::update_chat_wrap_widths(int panel_width_override) {
             view.metrics->set_right_inset(0);
         }
     }
+    if (compact_live_divider_ != nullptr) {
+        compact_live_divider_->set_wrap_width(wrap_width);
+    }
     for (std::size_t i = 0; i < turn_views_.size(); ++i) {
         refresh_turn_view(i);
     }
@@ -3482,6 +3639,17 @@ void ChatApp::update_chat_wrap_widths(int panel_width_override) {
         queue_bar_->set_wrap_width(wrap_width);
         sync_queue_junctions();
     }
+}
+
+static std::optional<std::string> parse_compact_command_focus(const std::string& text) {
+    if (text == "/compact") {
+        return std::string{};
+    }
+    if (text.rfind("/compact ", 0) == 0 || text.rfind("/compact\t", 0) == 0) {
+        const std::size_t start = text.find_first_not_of(" \t\r\n", 8);
+        return start == std::string::npos ? std::string{} : text.substr(start);
+    }
+    return std::nullopt;
 }
 
 void ChatApp::submit_message(const std::string& text) {
@@ -3502,8 +3670,24 @@ void ChatApp::submit_message(const std::string& text) {
         return;
     }
 
-    if (trimmed == "/compact") {
-        handle_compact_command();
+    if (const auto focus = parse_compact_command_focus(trimmed);
+        focus.has_value() && !editing_queue_turn_.has_value()) {
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        bool has_queued = false;
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            has_queued = !job_queue_.empty();
+        }
+        const bool should_queue =
+            (worker_busy_ && is_worker_session_visible()) || is_current_session_compacting() || has_queued;
+        if (should_queue) {
+            enqueue_message(trimmed);
+            pump_worker();
+        } else {
+            handle_compact_command(*focus);
+        }
         return;
     }
     if (trimmed == "/skills") {
@@ -3622,34 +3806,58 @@ void ChatApp::handle_decisions_command() {
     append_local_reply("/decisions", reply);
 }
 
-void ChatApp::handle_compact_command() {
+void ChatApp::handle_compact_command(const std::string& focus) {
     if (taiji_handle_ == 0) {
         return;
     }
-    if (worker_busy_) {
+    if (worker_busy_ && is_worker_session_visible()) {
         set_footer_status(ui_shell("status.wait_before_compact"));
         return;
     }
-    if (compact_busy_) {
+    const std::string sid = current_session_id();
+    if (is_session_compacting(sid)) {
         return;
     }
-    compact_busy_ = true;
-    set_footer_status(ui_shell("status.compacting"));
-    if (compact_thread_.joinable()) {
-        compact_thread_.join();
+    compacting_sessions_[sid] = CompactSessionState{
+        .started_at = std::chrono::steady_clock::now(),
+        .anim_ms = 0,
+    };
+    transient_footer_until_ = {};
+    transient_footer_text_.clear();
+    if (session_nav_ != nullptr && !sid.empty()) {
+        session_nav_->set_session_generating(sid, true);
     }
+    set_footer_status("Compacting... │ Esc to stop");
+    if (!active_primary_agent_id_.empty()) {
+        update_agent_live_status(active_primary_agent_id_, "running", "COMPACTING");
+        publish_agent_state("");
+    }
+    sync_compact_live_divider();
+    sync_empty_state();
+    flush_chat_layout(true);
+    scroll_chat_to_bottom(true);
     const uint64_t handle = taiji_handle_;
-    compact_thread_ = std::thread([this, handle]() {
+    compact_threads_.emplace_back([this, handle, sid, focus]() {
         char* err_raw = nullptr;
-        const int ok = taiji_session_compact(handle, &err_raw);
+        char* res_raw = taiji_session_compact_with_focus(
+            handle, focus.empty() ? nullptr : const_cast<char*>(focus.c_str()), &err_raw);
         std::string err = err_raw != nullptr ? std::string(err_raw) : "";
         if (err_raw != nullptr) {
             std::free(err_raw);
         }
-        std::lock_guard<std::mutex> lock(state_mu_);
-        pending_compact_.ok = ok != 0;
-        pending_compact_.error = std::move(err);
-        has_pending_compact_ = true;
+        if (res_raw != nullptr) {
+            std::free(res_raw);
+            return;
+        }
+        // Only synthesize a fallback event if Go returned invalid handle without emitting one.
+        if (err == "invalid taiji handle") {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            pending_compact_events_.push_back(PendingCompactEvent{
+                .status = PendingCompactEvent::Status::Error,
+                .session_id = sid,
+                .message = err,
+            });
+        }
     });
 }
 
@@ -3695,14 +3903,16 @@ void ChatApp::enqueue_message(const std::string& text) {
 }
 
 void ChatApp::pump_worker() {
-    if (worker_busy_) {
+    if (worker_busy_ || is_session_compacting(current_session_id())) {
         return;
     }
 
     std::size_t turn_index = 0;
     std::string goal;
     bool moved_turn = false;
+    bool removed_compact = false;
     bool waiting_for_edit = false;
+    std::optional<std::string> compact_focus;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         if (!job_queue_.empty() && editing_queue_turn_.has_value() && job_queue_.front() == *editing_queue_turn_) {
@@ -3713,6 +3923,24 @@ void ChatApp::pump_worker() {
                 turn_index = job_queue_.front();
                 job_queue_.pop_front();
                 if (turn_index < turns_.size()) {
+                    if (auto focus = parse_compact_command_focus(turns_[turn_index].user); focus.has_value()) {
+                        compact_focus = std::move(*focus);
+                        turns_.erase(turns_.begin() + static_cast<std::ptrdiff_t>(turn_index));
+                        for (std::size_t& idx : job_queue_) {
+                            if (idx > turn_index) {
+                                --idx;
+                            }
+                        }
+                        if (editing_queue_turn_.has_value()) {
+                            if (*editing_queue_turn_ == turn_index) {
+                                editing_queue_turn_.reset();
+                            } else if (*editing_queue_turn_ > turn_index) {
+                                --(*editing_queue_turn_);
+                            }
+                        }
+                        removed_compact = true;
+                        break;
+                    }
                     turn_index = move_queued_turn_to_history_tail(
                         turns_, job_queue_, editing_queue_turn_, turn_index,
                         [](const ChatTurn& t) { return t.status == TurnStatus::Queued; }, &moved_turn);
@@ -3725,6 +3953,12 @@ void ChatApp::pump_worker() {
 
     if (waiting_for_edit) {
         refresh_queue_ui(true);
+        return;
+    }
+    if (removed_compact) {
+        apply_turns_to_chat_ui();
+        refresh_queue_ui(true);
+        handle_compact_command(*compact_focus);
         return;
     }
     if (moved_turn) {
@@ -5827,8 +6061,19 @@ void ChatApp::refresh_queue_ui(bool force) {
         sync_queue_junctions();
     }
 
-    if (question_prompt_active_) {
+    if (question_prompt_active_ || is_current_session_compacting()) {
         return;
+    }
+    if (transient_footer_until_ != std::chrono::steady_clock::time_point{}) {
+        if (std::chrono::steady_clock::now() < transient_footer_until_ && !worker_busy &&
+            !editing_queue_turn_.has_value()) {
+            set_footer_status(transient_footer_text_);
+            return;
+        }
+        if (std::chrono::steady_clock::now() >= transient_footer_until_) {
+            transient_footer_until_ = {};
+            transient_footer_text_.clear();
+        }
     }
     if (editing_queue_turn_.has_value()) {
         set_footer_status("Editing queued message — Enter to update, Esc to cancel");
@@ -6004,14 +6249,14 @@ void ChatApp::promote_front_queued() {
 
     // Cancel first so the blocked question returns on the run context, then
     // dismiss the prompt. The queued message starts when that run finishes.
-    if (worker_busy_ && taiji_handle_ != 0) {
+    if ((worker_busy_ || is_current_session_compacting()) && taiji_handle_ != 0) {
         taiji_cancel(taiji_handle_);
     }
     if (question_prompt_active_) {
         const std::string request_id = question_request_id_;
         reject_question_prompt(request_id);
     }
-    if (worker_busy_) {
+    if (worker_busy_ || is_current_session_compacting()) {
         return;
     }
 
@@ -6408,7 +6653,7 @@ bool ChatApp::ui_needs_animation_frame() const {
     if (input_ != nullptr && input_->chrome_animating()) {
         return true;
     }
-    if (stt_recording_ || call_active_) {
+    if (stt_recording_ || call_active_ || !compacting_sessions_.empty()) {
         return true;
     }
     if (input_ != nullptr && input_->needs_caret_animation()) {
@@ -6488,12 +6733,20 @@ void ChatApp::tick_ui_animations() {
     if (message_composer_ != nullptr) {
         message_composer_->tick(kPollIntervalMs);
     }
+    const bool current_compacting = is_current_session_compacting();
     if (input_ != nullptr) {
-        input_->set_chrome_busy(worker_busy_.load() && has_active_turn_.load());
+        input_->set_chrome_busy((worker_busy_.load() && has_active_turn_.load()) || current_compacting);
         if (message_composer_ == nullptr) {
             input_->tick_chrome(kPollIntervalMs);
         }
     }
+    if (!compacting_sessions_.empty()) {
+        for (auto& [sid, cstate] : compacting_sessions_) {
+            (void)sid;
+            cstate.anim_ms = (cstate.anim_ms + kPollIntervalMs) % 60000;
+        }
+    }
+    sync_compact_live_divider();
     if (context_panel_ != nullptr) {
         context_panel_->tick(kPollIntervalMs);
     }
@@ -6538,6 +6791,10 @@ void ChatApp::ensure_turn_widgets(std::size_t count) {
         user_style.foreground_rgb = ui_user_bubble();
         auto user = std::make_unique<ChatMessage>("", user_style, ChatMessage::Align::Left,
                                                   ChatMessage::Variant::UserPrompt);
+        user->set_on_compact_toggle([this](bool) {
+            request_chat_layout_refresh();
+            flush_chat_layout(false);
+        });
         auto thinking = std::make_unique<ThinkingIndicator>(thinking_style_, thinking_style_);
         tuinator::MarkdownViewOptions assistant_options;
         assistant_options.styles = ui_chat_markdown_styles(theme_);
@@ -6684,13 +6941,28 @@ void ChatApp::sync_turn_view(std::size_t index, const ChatTurn& turn, bool worke
 
     if (turn.status == TurnStatus::Queued) {
         // Queued prompts are shown only in QueueStatusBar (» preview) until they run.
+        view.user->set_compact_summary(false);
+        view.user->clear_compact_meta();
+        view.user->set_author_label("");
         view.user->set_text("");
     } else {
         const bool compact = turn.user_kind == "compact";
         const SplitResumeQuestion split_q =
             compact ? SplitResumeQuestion{.user_text = turn.user} : split_resume_question_prompt(turn.user);
         view.user->set_compact_summary(compact);
-        view.user->set_author_label(compact ? (ui_shell("chat.author_summary").empty() ? "summary" : ui_shell("chat.author_summary")) : "");
+        if (compact && turn.has_compact_stats) {
+            view.user->set_compact_meta(ChatMessage::CompactMeta{
+                .active = true,
+                .running = false,
+                .tokens_before = turn.compact_tokens_before,
+                .tokens_after = turn.compact_tokens_after,
+                .duration_ms = turn.compact_duration_ms,
+            });
+            view.user->set_author_label("");
+        } else {
+            view.user->clear_compact_meta();
+            view.user->set_author_label(compact ? (turn.compact_label.empty() ? "✦ Context compacted" : turn.compact_label) : "");
+        }
         view.user->set_text(split_q.user_text);
         tuinator::Style user_style;
         user_style.foreground_rgb = ui_user_bubble();
@@ -7634,6 +7906,10 @@ void ChatApp::refresh_parent_waiting_state(const std::string& parent_id) {
         update_agent_live_status(parent_id, "running", "TOOL:" + shorten_agent_tool_name(tit->second));
         return;
     }
+    if (is_current_session_compacting() && parent_id == active_primary_agent_id_) {
+        update_agent_live_status(parent_id, "running", "COMPACTING");
+        return;
+    }
     if (worker_busy_ && parent_id == active_primary_agent_id_) {
         update_agent_live_status(parent_id, "running", "THINKING");
         return;
@@ -8520,6 +8796,9 @@ void ChatApp::sync_empty_state() {
         std::lock_guard<std::mutex> lock(state_mu_);
         empty = turns_.empty();
     }
+    if (is_current_session_compacting()) {
+        empty = false;
+    }
 
     if (empty_state_ != nullptr) {
         empty_state_->set_visible(empty);
@@ -8546,6 +8825,10 @@ void ChatApp::clear_turn_view(std::size_t index) {
     }
     const TurnView& view = turn_views_[index];
     if (view.user != nullptr) {
+        view.user->set_compact_summary(false);
+        view.user->clear_compact_meta();
+        view.user->set_author_label("");
+        view.user->set_time_label("");
         view.user->set_text("");
     }
     if (view.thinking != nullptr) {
@@ -8571,7 +8854,7 @@ void ChatApp::clear_turn_view(std::size_t index) {
     }
 }
 
-void ChatApp::reload_turns_from_backend() {
+void ChatApp::reload_turns_from_backend(bool preserve_queued) {
     if (taiji_handle_ == 0) {
         return;
     }
@@ -8589,6 +8872,32 @@ void ChatApp::reload_turns_from_backend() {
         ChatTurn turn;
         turn.user = chat_json::extract_top_level_string(object, "user");
         turn.user_kind = chat_json::extract_top_level_string(object, "user_kind");
+        if (turn.user_kind == "compact") {
+            const std::string stats_json = chat_json::extract_top_level_value(object, "compact_stats");
+            if (!stats_json.empty() && stats_json.front() == '{') {
+                const int64_t tok_before = chat_json::extract_top_level_int(stats_json, "tokens_before", 0);
+                const int64_t tok_after = chat_json::extract_top_level_int(stats_json, "tokens_after", 0);
+                const int64_t duration_ms = chat_json::extract_top_level_int(stats_json, "duration_ms", 0);
+                if (tok_before > 0 || tok_after > 0) {
+                    turn.has_compact_stats = true;
+                    turn.compact_tokens_before = tok_before;
+                    turn.compact_tokens_after = tok_after;
+                    turn.compact_duration_ms = duration_ms;
+                    const int64_t saved = tok_before > tok_after ? (tok_before - tok_after) : 0;
+                    std::string label = "✦ Compacted · saved " + ui_format_compact_tokens(saved) + " tok ";
+                    if (tok_before > 0 && saved > 0) {
+                        const int64_t pct = (saved * 100 + tok_before / 2) / tok_before;
+                        label += "(-" + std::to_string(pct) + "%)";
+                    } else {
+                        label += "(0%)";
+                    }
+                    if (duration_ms > 0) {
+                        label += " · " + ui_format_elapsed_compact(duration_ms);
+                    }
+                    turn.compact_label = std::move(label);
+                }
+            }
+        }
         turn.assistant = chat_json::extract_top_level_string(object, "assistant");
         turn.assistant_author_label = chat_json::extract_top_level_string(object, "assistant_author_label");
         turn.user_sent_at = chat_json::extract_top_level_string(object, "user_sent_at");
@@ -8657,10 +8966,35 @@ void ChatApp::reload_turns_from_backend() {
         }
     }
 
+    std::vector<ChatTurn> preserved_queued;
+    std::optional<std::size_t> preserved_editing_pos;
+    if (preserve_queued) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        for (const std::size_t qidx : job_queue_) {
+            if (qidx < turns_.size() && turns_[qidx].status == TurnStatus::Queued) {
+                if (editing_queue_turn_.has_value() && *editing_queue_turn_ == qidx) {
+                    preserved_editing_pos = preserved_queued.size();
+                }
+                preserved_queued.push_back(turns_[qidx]);
+            }
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         turns_ = std::move(loaded);
         job_queue_.clear();
+        if (preserve_queued) {
+            editing_queue_turn_.reset();
+            for (std::size_t i = 0; i < preserved_queued.size(); ++i) {
+                const std::size_t new_idx = turns_.size();
+                if (preserved_editing_pos.has_value() && *preserved_editing_pos == i) {
+                    editing_queue_turn_ = new_idx;
+                }
+                turns_.push_back(std::move(preserved_queued[i]));
+                job_queue_.push_back(new_idx);
+            }
+        }
     }
     session_tool_counts_.clear();
 
@@ -8845,7 +9179,16 @@ void ChatApp::switch_to_session(const std::string& project_root, const std::stri
     refresh_decisions_sidebar();
     refresh_todos_sidebar();
     refresh_actor_state_from_backend();
-    refresh_status_footer();
+    sync_compact_live_divider();
+    sync_empty_state();
+    if (is_current_session_compacting()) {
+        set_footer_status("Compacting... │ Esc to stop");
+    } else if (!worker_busy_ || !is_worker_session_visible()) {
+        footer_text_ = ui_footer_shortcuts_for_state(vim_modal_enabled_, input_mode_);
+        refresh_status_footer();
+    } else {
+        refresh_status_footer();
+    }
     apply_composer_after_session_nav(project_root);
     restore_pending_permission_from_backend();
     focus_input();
@@ -10543,26 +10886,51 @@ bool ChatApp::apply_pending_updates() {
         }
     }
 
-    bool has_pending_compact = false;
-    PendingCompactUpdate compact_update{};
+    std::deque<PendingCompactEvent> compact_events;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
-        if (has_pending_compact_) {
-            has_pending_compact = true;
-            compact_update = pending_compact_;
-            has_pending_compact_ = false;
-        }
+        compact_events.swap(pending_compact_events_);
     }
-    if (has_pending_compact) {
+    if (!compact_events.empty()) {
         changed = true;
-        compact_busy_ = false;
-        if (compact_update.ok) {
-            reload_turns_from_backend();
-            refresh_context_sidebar();
-            set_footer_status(ui_shell("status.compacted_ok"));
-        } else {
-            set_footer_status(compact_update.error.empty() ? ui_shell("status.compaction_failed")
-                                                           : format_ui_error_inline(compact_update.error));
+        const std::string active_sid = current_session_id();
+        bool should_pump = false;
+        for (const PendingCompactEvent& ev : compact_events) {
+            compacting_sessions_.erase(ev.session_id);
+            if (session_nav_ != nullptr && !ev.session_id.empty()) {
+                const bool still_generating = worker_busy_ && worker_session_id_ == ev.session_id;
+                session_nav_->set_session_generating(ev.session_id, still_generating);
+            }
+            if (ev.session_id == active_sid) {
+                if (!active_primary_agent_id_.empty() && (!worker_busy_ || !is_worker_session_visible())) {
+                    update_agent_live_status(active_primary_agent_id_, "idle", "IDLE");
+                    publish_agent_state("");
+                }
+                if (ev.status == PendingCompactEvent::Status::Done) {
+                    transient_footer_until_ = {};
+                    transient_footer_text_.clear();
+                    reload_turns_from_backend(true);
+                    refresh_context_sidebar();
+                    set_footer_status(ui_footer_shortcuts_for_state(vim_modal_enabled_, input_mode_));
+                } else if (ev.status == PendingCompactEvent::Status::Skipped) {
+                    transient_footer_text_ = format_compact_skipped_notice(ev.message);
+                    transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                    set_footer_status(transient_footer_text_);
+                } else {
+                    transient_footer_text_ = ev.message.empty() ? ui_shell("status.compaction_failed")
+                                                                : format_ui_error_inline(ev.message);
+                    transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    set_footer_status(transient_footer_text_);
+                }
+                should_pump = true;
+            }
+        }
+        sync_compact_live_divider();
+        sync_empty_state();
+        request_chat_layout_refresh();
+        if (should_pump) {
+            refresh_queue_ui(true);
+            pump_worker();
         }
     }
 
@@ -10816,7 +11184,25 @@ void ChatApp::on_event(const char* event_json, void* user_data) {
     }
     auto* self = static_cast<ChatApp*>(user_data);
     const std::string json = event_json;
-    if (json_extract_string(json, "type") == "actor_switch") {
+    const std::string ev_type = json_extract_string(json, "type");
+    if (ev_type == "compact.done" || ev_type == "compact.skipped" || ev_type == "compact.error") {
+        PendingCompactEvent ev;
+        if (ev_type == "compact.done") {
+            ev.status = PendingCompactEvent::Status::Done;
+            ev.label = json_extract_string(json, "text");
+        } else if (ev_type == "compact.skipped") {
+            ev.status = PendingCompactEvent::Status::Skipped;
+            ev.message = json_extract_string(json, "text");
+        } else {
+            ev.status = PendingCompactEvent::Status::Error;
+            ev.message = json_extract_string(json, "text");
+        }
+        ev.session_id = json_extract_string(json, "session_id");
+        std::lock_guard<std::mutex> lock(self->state_mu_);
+        self->pending_compact_events_.push_back(std::move(ev));
+        return;
+    }
+    if (ev_type == "actor_switch") {
         const std::string data_json = json_extract_value(json, "data");
         const std::string& chrome_src = data_json.empty() ? json : data_json;
         std::string label;

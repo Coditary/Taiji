@@ -2320,6 +2320,33 @@ func taiji_session_branch(handle C.uint64_t, throughTurn C.int32_t, errorOut **C
 	return 1
 }
 
+func effectiveAutoCompactThresholdPct(h *runtimeHandle) int {
+	if h == nil {
+		return 0
+	}
+	if h.session != nil && h.session.State.Settings.AutoCompactContextPct != nil {
+		v := *h.session.State.Settings.AutoCompactContextPct
+		if v < 0 {
+			return 0
+		}
+		if v > 100 {
+			return 100
+		}
+		return v
+	}
+	if h.cfg != nil {
+		v := h.cfg.UI.AutoCompactContextPct
+		if v < 0 {
+			return 0
+		}
+		if v > 100 {
+			return 100
+		}
+		return v
+	}
+	return 0
+}
+
 func maybeAutoCompactSession(ctx context.Context, h *runtimeHandle, providerID string, rt *runtime.Runtime) {
 	if h == nil || h.cfg == nil || h.session == nil || rt == nil {
 		return
@@ -2328,7 +2355,7 @@ func maybeAutoCompactSession(ctx context.Context, h *runtimeHandle, providerID s
 		_, _ = agent.CompactSessionHistory(ctx, h.session, rt.Providers, providerID, h.cfg)
 		return
 	}
-	threshold := h.cfg.UI.AutoCompactContextPct
+	threshold := effectiveAutoCompactThresholdPct(h)
 	if threshold <= 0 {
 		return
 	}
@@ -2339,24 +2366,53 @@ func maybeAutoCompactSession(ctx context.Context, h *runtimeHandle, providerID s
 	_, _ = agent.CompactSessionHistory(ctx, h.session, rt.Providers, providerID, h.cfg)
 }
 
-//export taiji_session_compact
-func taiji_session_compact(handle C.uint64_t, errorOut **C.char) C.int {
+func emitEmbedEvent(h *runtimeHandle, ev events.Event) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	onEvent := h.onEvent
+	onEventUser := h.onEventUser
+	h.mu.Unlock()
+	if onEvent == nil {
+		return
+	}
+	if ev.Timestamp.IsZero() {
+		ev.Timestamp = time.Now().UTC()
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	cJSON := C.CString(string(raw))
+	C.call_event(onEvent, cJSON, onEventUser)
+	C.free(unsafe.Pointer(cJSON))
+}
+
+func isCompactSkippedErr(err error) bool {
+	return errors.Is(err, agent.ErrNothingToCompact) ||
+		errors.Is(err, agent.ErrNotEnoughHistory) ||
+		errors.Is(err, agent.ErrNoConversation)
+}
+
+func compactSessionForHandle(handle C.uint64_t, focus string) (agent.CompactResult, error) {
 	handlesMu.Lock()
 	h, ok := handles[uint64(handle)]
 	handlesMu.Unlock()
 	if !ok || h == nil || h.session == nil {
-		if errorOut != nil {
-			*errorOut = C.CString("invalid taiji handle")
-		}
-		return 0
+		return agent.CompactResult{}, fmt.Errorf("invalid taiji handle")
 	}
+	sessionID := h.session.State.ID
 
 	rt, rtErr := h.getRuntime()
 	if rtErr != nil {
-		if errorOut != nil {
-			*errorOut = C.CString(rtErr.Error())
-		}
-		return 0
+		emitEmbedEvent(h, events.Event{
+			Type:      events.TypeCompactError,
+			SessionID: sessionID,
+			Text:      rtErr.Error(),
+			Data:      map[string]any{"status": "error", "error": rtErr.Error()},
+		})
+		return agent.CompactResult{}, rtErr
 	}
 
 	providerID := strings.TrimSpace(h.cfg.DefaultProvider)
@@ -2364,7 +2420,55 @@ func taiji_session_compact(handle C.uint64_t, errorOut **C.char) C.int {
 		providerID = h.session.ResolveProviderID(h.cfg)
 	}
 
-	_, err := agent.CompactSessionHistory(context.Background(), h.session, rt.Providers, providerID, h.cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.mu.Lock()
+	h.cancel = cancel
+	h.mu.Unlock()
+	defer func() {
+		cancel()
+		h.mu.Lock()
+		h.cancel = nil
+		h.mu.Unlock()
+	}()
+
+	res, err := agent.CompactSessionHistoryWithOptions(ctx, h.session, rt.Providers, providerID, h.cfg, focus)
+	if err != nil {
+		if isCompactSkippedErr(err) {
+			emitEmbedEvent(h, events.Event{
+				Type:      events.TypeCompactSkipped,
+				SessionID: sessionID,
+				Text:      err.Error(),
+				Data:      map[string]any{"status": "skipped", "reason": err.Error()},
+			})
+		} else {
+			emitEmbedEvent(h, events.Event{
+				Type:      events.TypeCompactError,
+				SessionID: sessionID,
+				Text:      err.Error(),
+				Data:      map[string]any{"status": "error", "error": err.Error()},
+			})
+		}
+		return agent.CompactResult{}, err
+	}
+	emitEmbedEvent(h, events.Event{
+		Type:      events.TypeCompactDone,
+		SessionID: sessionID,
+		Text:      res.Label,
+		Data: map[string]any{
+			"status":            "done",
+			"tokens_before":     res.TokensBefore,
+			"tokens_after":      res.TokensAfter,
+			"duration_ms":       res.DurationMs,
+			"compacted_turns":   res.CompactedTurns,
+			"kept_recent_turns": res.KeptRecentTurns,
+		},
+	})
+	return res, nil
+}
+
+//export taiji_session_compact
+func taiji_session_compact(handle C.uint64_t, errorOut **C.char) C.int {
+	_, err := compactSessionForHandle(handle, "")
 	if err != nil {
 		if errorOut != nil {
 			*errorOut = C.CString(err.Error())
@@ -2372,6 +2476,29 @@ func taiji_session_compact(handle C.uint64_t, errorOut **C.char) C.int {
 		return 0
 	}
 	return 1
+}
+
+//export taiji_session_compact_with_focus
+func taiji_session_compact_with_focus(handle C.uint64_t, focus *C.char, errorOut **C.char) *C.char {
+	focusStr := ""
+	if focus != nil {
+		focusStr = C.GoString(focus)
+	}
+	res, err := compactSessionForHandle(handle, focusStr)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return nil
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return nil
+	}
+	return C.CString(string(raw))
 }
 
 //export taiji_session_hud_line

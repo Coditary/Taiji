@@ -2,6 +2,8 @@
 
 #include <tuinator/tuinator.hpp>
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -9,6 +11,23 @@ class ChatMessage : public tuinator::Widget {
   public:
     enum class Align { Left, Right };
     enum class Variant { Plain, UserPrompt };
+
+    struct CompactMeta {
+        bool active = false;
+        bool running = false;
+        int phase_ms = 0;
+        int64_t elapsed_ms = 0;
+        std::string running_label;
+        int64_t tokens_before = 0;
+        int64_t tokens_after = 0;
+        int64_t duration_ms = 0;
+        bool operator==(const CompactMeta& other) const {
+            return active == other.active && running == other.running && phase_ms == other.phase_ms &&
+                   elapsed_ms == other.elapsed_ms && running_label == other.running_label &&
+                   tokens_before == other.tokens_before && tokens_after == other.tokens_after &&
+                   duration_ms == other.duration_ms;
+        }
+    };
 
     ChatMessage(std::string text, tuinator::Style style, Align align, Variant variant = Variant::Plain);
 
@@ -19,9 +38,15 @@ class ChatMessage : public tuinator::Widget {
     void set_time_label(std::string time_label);
     /// Display name in messenger/log/section (empty = "You"). Future: per-turn agent roles.
     void set_author_label(std::string label);
-    /// Compacted history summaries always render as a section row (label e.g. "summary").
+    /// Compacted history summaries always render as a collapsible divider rule (label e.g. "✦ Compacted · ...").
     void set_compact_summary(bool compact);
     bool is_compact_summary() const { return compact_summary_; }
+    void set_compact_meta(const CompactMeta& meta);
+    void clear_compact_meta();
+    bool has_compact_meta() const { return compact_meta_.active; }
+    void set_compact_expanded(bool expanded);
+    bool is_compact_expanded() const { return compact_expanded_; }
+    void set_on_compact_toggle(std::function<void(bool)> cb) { on_compact_toggle_ = std::move(cb); }
     void set_edit_highlight(bool highlight);
     bool edit_highlight() const { return edit_highlight_; }
     std::string_view widget_type_name() const override { return "ChatMessage"; }
@@ -29,6 +54,7 @@ class ChatMessage : public tuinator::Widget {
     tuinator::Size preferred_size() const override;
     void layout(tuinator::Rect bounds) override;
     void paint(tuinator::PaintContext& ctx) const override;
+    bool handle_event(const tuinator::Event& event) override;
 
     int sticky_preview_height(int max_body_lines) const;
     void paint_sticky_preview(tuinator::PaintContext& ctx, int panel_width, int max_body_lines) const;
@@ -56,5 +82,8 @@ class ChatMessage : public tuinator::Widget {
     std::string time_label_;
     std::string author_label_;
     bool compact_summary_ = false;
+    CompactMeta compact_meta_{};
+    bool compact_expanded_ = false;
+    std::function<void(bool)> on_compact_toggle_;
     bool edit_highlight_ = false;
 };

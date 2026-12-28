@@ -18,6 +18,9 @@ tuinator::Rgb ui_pulse_rgb(tuinator::Rgb base, tuinator::Rgb accent, double phas
 tuinator::Rgb ui_fade_toward(tuinator::Rgb accent, tuinator::Rgb base, double t);
 
 std::string ui_braille_spinner_frame(int phase_ms, int variant = 0);
+std::string ui_format_elapsed_compact(int64_t elapsed_ms);
+std::string ui_format_compact_tokens(int64_t tokens);
+std::string ui_format_compacting_status(int phase_ms, int64_t elapsed_ms, const std::string& label);
 std::string ui_sparkline_glyph(const std::vector<double>& samples, double latest);
 
 /// Eight-step horizontal context bar (partial blocks).

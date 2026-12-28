@@ -1,6 +1,7 @@
 #include "chat_message.hpp"
 
 #include "chat_message_chrome.hpp"
+#include "ui_anim.hpp"
 #include "ui_chat_column.hpp"
 #include "ui_locale.hpp"
 #include "ui_theme.hpp"
@@ -126,12 +127,14 @@ std::string repeat_glyph(const std::string& glyph, int count) {
     return out;
 }
 
-void paint_horizontal_run(tuinator::PaintContext& ctx, int y, int x, int width, const tuinator::Style& style) {
+void paint_horizontal_run(tuinator::PaintContext& ctx, int y, int x, int width, const tuinator::Style& style,
+                          const std::string& glyph_override = {}) {
     if (width <= 0) {
         return;
     }
     const tuinator::BorderGlyphs glyphs = ui_frame_border_glyphs();
-    const std::string cell = glyphs.horizontal.empty() ? "-" : glyphs.horizontal;
+    const std::string cell =
+        !glyph_override.empty() ? glyph_override : (glyphs.horizontal.empty() ? "-" : glyphs.horizontal);
     const int cell_w = std::max(1, tuinator::text_display_width(cell));
     int col = x;
     const int end = x + width;
@@ -144,22 +147,66 @@ void paint_horizontal_run(tuinator::PaintContext& ctx, int y, int x, int width, 
     }
 }
 
+struct StyledSegment {
+    std::string text;
+    tuinator::Style style;
+};
+
 void paint_centered_rule(tuinator::PaintContext& ctx, int y, int x, int width, const std::string& label,
-                         const tuinator::Style& style) {
+                         const tuinator::Style& rule_style, const tuinator::Style& label_style,
+                         const std::string& rule_glyph = {}) {
     if (width <= 0) {
         return;
     }
     const int label_w = tuinator::text_display_width(label);
     if (label_w >= width) {
-        paint_plain_line(ctx, x, y, width, label, style);
+        paint_plain_line(ctx, x, y, width, label, label_style);
         return;
     }
     const int dash_total = width - label_w;
     const int left = dash_total / 2;
     const int right = dash_total - left;
-    paint_horizontal_run(ctx, y, x, left, style);
-    ctx.canvas.draw_text({x + left, y}, label, style);
-    paint_horizontal_run(ctx, y, x + left + label_w, right, style);
+    paint_horizontal_run(ctx, y, x, left, rule_style, rule_glyph);
+    ctx.canvas.draw_text({x + left, y}, label, label_style);
+    paint_horizontal_run(ctx, y, x + left + label_w, right, rule_style, rule_glyph);
+}
+
+void paint_centered_rule_segments(tuinator::PaintContext& ctx, int y, int x, int width,
+                                  const std::vector<StyledSegment>& segments, const tuinator::Style& rule_style,
+                                  const std::string& rule_glyph = {}) {
+    if (width <= 0) {
+        return;
+    }
+    int label_w = 0;
+    for (const StyledSegment& seg : segments) {
+        label_w += tuinator::text_display_width(seg.text);
+    }
+    if (label_w >= width) {
+        int col = x;
+        const int end = x + width;
+        for (const StyledSegment& seg : segments) {
+            if (col >= end) {
+                break;
+            }
+            const int avail = end - col;
+            paint_plain_line(ctx, col, y, avail, seg.text, seg.style);
+            col += std::min(avail, tuinator::text_display_width(seg.text));
+        }
+        return;
+    }
+    const int dash_total = width - label_w;
+    const int left = dash_total / 2;
+    const int right = dash_total - left;
+    paint_horizontal_run(ctx, y, x, left, rule_style, rule_glyph);
+    int col = x + left;
+    for (const StyledSegment& seg : segments) {
+        if (seg.text.empty()) {
+            continue;
+        }
+        ctx.canvas.draw_text({col, y}, seg.text, seg.style);
+        col += tuinator::text_display_width(seg.text);
+    }
+    paint_horizontal_run(ctx, y, x + left + label_w, right, rule_style, rule_glyph);
 }
 
 } // namespace
@@ -222,9 +269,13 @@ void ChatMessage::set_author_label(std::string label) {
     if (author_label_ == label) {
         return;
     }
+    const bool was_empty = author_label_.empty();
     author_label_ = std::move(label);
     mark_dirty();
-    mark_layout_dirty();
+    // Collapsed compact divider stays 1 row tall, so avoid relayout churn during live timer ticks.
+    if (!compact_summary_ || compact_expanded_ || was_empty || author_label_.empty()) {
+        mark_layout_dirty();
+    }
 }
 
 void ChatMessage::set_compact_summary(bool compact) {
@@ -232,6 +283,41 @@ void ChatMessage::set_compact_summary(bool compact) {
         return;
     }
     compact_summary_ = compact;
+    if (!compact) {
+        compact_expanded_ = false;
+        compact_meta_ = CompactMeta{};
+    }
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void ChatMessage::set_compact_meta(const CompactMeta& meta) {
+    if (compact_meta_ == meta) {
+        return;
+    }
+    const bool visibility_changed = compact_meta_.active != meta.active;
+    compact_meta_ = meta;
+    mark_dirty();
+    if (visibility_changed) {
+        mark_layout_dirty();
+    }
+}
+
+void ChatMessage::clear_compact_meta() {
+    if (!compact_meta_.active && !compact_meta_.running && compact_meta_.running_label.empty() &&
+        compact_meta_.tokens_before == 0 && compact_meta_.tokens_after == 0 && compact_meta_.duration_ms == 0) {
+        return;
+    }
+    compact_meta_ = CompactMeta{};
+    mark_dirty();
+    mark_layout_dirty();
+}
+
+void ChatMessage::set_compact_expanded(bool expanded) {
+    if (compact_expanded_ == expanded) {
+        return;
+    }
+    compact_expanded_ = expanded;
     mark_dirty();
     mark_layout_dirty();
 }
@@ -389,8 +475,12 @@ tuinator::Size ChatMessage::preferred_size_user() const {
     const UiUserBubbleInsets chrome = ui_user_bubble_insets();
     int height = 0;
     if (compact_summary_) {
+        const int w = chat_stream_row_preferred_width(bounds_.width > 0 ? bounds_.width : wrap_cols());
+        if (!compact_expanded_ || text_.empty()) {
+            return {w, 1};
+        }
         height = 2 + body_rows;
-        return {wrap_cols(), height};
+        return {w, height};
     }
     switch (ui_user_chat_prefs().style) {
         case UiUserMessageStyle::Block:
@@ -431,7 +521,7 @@ tuinator::Size ChatMessage::preferred_size_user() const {
 }
 
 tuinator::Size ChatMessage::preferred_size() const {
-    if (text_.empty()) {
+    if (text_.empty() && !(compact_summary_ && (compact_meta_.active || !author_label_.empty()))) {
         return {0, 0};
     }
 
@@ -484,14 +574,113 @@ void ChatMessage::paint_user_message(tuinator::PaintContext& ctx, const tuinator
     int y = 0;
 
     if (compact_summary_) {
-        std::string label = " " + log_speaker_name();
-        if (!time_label_.empty()) {
-            label += " · " + time_label_;
-        }
-        label += " ";
         if (y < layout.height) {
-            paint_centered_rule(ctx, y, box_x, box_w, label, muted);
+            const tuinator::Rgb bg = ui_main_bg();
+            tuinator::Style rule_style = ui_resolve_main_text(style_);
+            rule_style.bold = false;
+            rule_style.dim = true;
+            rule_style.background_rgb = bg;
+            rule_style.foreground_rgb = ui_lerp_rgb(bg, ui_secondary_text(), 0.42);
+
+            tuinator::Style pad_style = rule_style;
+            pad_style.dim = false;
+
+            tuinator::Style sep_style = ui_resolve_main_text(style_);
+            sep_style.bold = false;
+            sep_style.dim = true;
+            sep_style.background_rgb = bg;
+            sep_style.foreground_rgb = ui_secondary_text();
+
+            if (compact_meta_.active && compact_meta_.running) {
+                tuinator::Style spinner_style = ui_resolve_main_text(style_);
+                spinner_style.bold = false;
+                spinner_style.dim = false;
+                spinner_style.background_rgb = bg;
+                spinner_style.foreground_rgb = ui_status_warn();
+
+                tuinator::Style text_style = ui_resolve_main_text(style_);
+                text_style.bold = false;
+                text_style.dim = false;
+                text_style.background_rgb = bg;
+                text_style.foreground_rgb = ui_lerp_rgb(ui_secondary_text(), ui_text(), 0.72);
+
+                const std::string base = compact_meta_.running_label.empty() ? "Compacting conversation..."
+                                                                             : compact_meta_.running_label;
+                std::vector<StyledSegment> segs = {
+                    {" ", pad_style},
+                    {ui_braille_spinner_frame(compact_meta_.phase_ms, 0), spinner_style},
+                    {" " + base, text_style},
+                    {" · ", sep_style},
+                    {ui_format_elapsed_compact(compact_meta_.elapsed_ms), sep_style},
+                    {" ", pad_style},
+                };
+                paint_centered_rule_segments(ctx, y, box_x, box_w, segs, rule_style, "─");
+            } else if (compact_meta_.active) {
+                tuinator::Style glyph_style = ui_resolve_main_text(style_);
+                glyph_style.bold = false;
+                glyph_style.dim = false;
+                glyph_style.background_rgb = bg;
+                glyph_style.foreground_rgb = ui_accent();
+
+                tuinator::Style muted_light = ui_resolve_main_text(style_);
+                muted_light.bold = false;
+                muted_light.dim = false;
+                muted_light.background_rgb = bg;
+                muted_light.foreground_rgb = ui_lerp_rgb(ui_secondary_text(), ui_text(), 0.50);
+
+                const int64_t saved =
+                    compact_meta_.tokens_before > compact_meta_.tokens_after
+                        ? (compact_meta_.tokens_before - compact_meta_.tokens_after)
+                        : 0;
+                const bool has_savings = compact_meta_.tokens_before > 0 && saved > 0;
+                std::string pct_str = "(0%)";
+                tuinator::Style pct_style = ui_resolve_main_text(style_);
+                pct_style.bold = false;
+                pct_style.background_rgb = bg;
+                if (has_savings) {
+                    const int64_t pct =
+                        (saved * 100 + compact_meta_.tokens_before / 2) / compact_meta_.tokens_before;
+                    pct_str = "(-" + std::to_string(pct) + "%)";
+                    pct_style.dim = false;
+                    pct_style.foreground_rgb = ui_status_ok();
+                } else {
+                    pct_style.dim = true;
+                    pct_style.foreground_rgb = ui_status_warn();
+                }
+
+                std::vector<StyledSegment> segs = {
+                    {" ", pad_style},
+                    {"✦", glyph_style},
+                    {" Compacted", muted_light},
+                    {" · ", sep_style},
+                    {"saved " + ui_format_compact_tokens(saved) + " tok ", muted_light},
+                    {pct_str, pct_style},
+                };
+                if (compact_meta_.duration_ms > 0) {
+                    segs.push_back({" · ", sep_style});
+                    segs.push_back({ui_format_elapsed_compact(compact_meta_.duration_ms), sep_style});
+                }
+                segs.push_back({" ", pad_style});
+                paint_centered_rule_segments(ctx, y, box_x, box_w, segs, rule_style, "─");
+            } else {
+                std::string label = " " + speaker_name();
+                if (!time_label_.empty()) {
+                    label += " · " + time_label_;
+                }
+                label += " ";
+
+                tuinator::Style label_style = ui_resolve_main_text(style_);
+                label_style.bold = false;
+                label_style.dim = false;
+                label_style.background_rgb = bg;
+                label_style.foreground_rgb = ui_secondary_text();
+
+                paint_centered_rule(ctx, y, box_x, box_w, label, rule_style, label_style, "─");
+            }
             ++y;
+        }
+        if (!compact_expanded_ || text_.empty()) {
+            return;
         }
         if (y < layout.height) {
             ++y;
@@ -702,7 +891,7 @@ void ChatMessage::paint_user_message(tuinator::PaintContext& ctx, const tuinator
             }
             label += " ";
             if (y < layout.height) {
-                paint_centered_rule(ctx, y, box_x, box_w, label, muted);
+                paint_centered_rule(ctx, y, box_x, box_w, label, muted, muted);
                 ++y;
             }
             if (y < layout.height) {
@@ -723,7 +912,8 @@ void ChatMessage::paint_user_message(tuinator::PaintContext& ctx, const tuinator
 }
 
 void ChatMessage::paint(tuinator::PaintContext& ctx) const {
-    if (bounds_.width <= 0 || bounds_.height <= 0 || text_.empty()) {
+    if (bounds_.width <= 0 || bounds_.height <= 0 ||
+        (text_.empty() && !(compact_summary_ && (compact_meta_.active || !author_label_.empty())))) {
         return;
     }
 
@@ -756,7 +946,7 @@ int ChatMessage::sticky_preview_height_for_style(int max_body_lines) const {
     const int body_rows = std::min(max_body_lines, static_cast<int>(lines.size()));
     const UiUserBubbleInsets chrome = ui_user_bubble_insets();
     if (compact_summary_) {
-        return 2 + body_rows;
+        return (!compact_expanded_ || text_.empty()) ? 1 : (2 + body_rows);
     }
     switch (ui_user_chat_prefs().style) {
         case UiUserMessageStyle::Block:
@@ -797,4 +987,35 @@ void ChatMessage::paint_sticky_preview(tuinator::PaintContext& ctx, int panel_wi
         clip_ctx.canvas.fill_rect({0, 0, panel_width, height}, ' ', fill);
         paint_user_message(clip_ctx, {0, 0, panel_width, height}, max_body_lines);
     });
+}
+
+bool ChatMessage::handle_event(const tuinator::Event& event) {
+    if (!compact_summary_ || text_.empty()) {
+        return false;
+    }
+    if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+        if (mouse->action == tuinator::MouseAction::Press && mouse->button == tuinator::MouseButton::Left &&
+            bounds_.contains(mouse->position) && mouse->position.y == bounds_.y) {
+            compact_expanded_ = !compact_expanded_;
+            mark_layout_dirty();
+            mark_dirty();
+            if (on_compact_toggle_) {
+                on_compact_toggle_(compact_expanded_);
+            }
+            return true;
+        }
+        return false;
+    }
+    if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+        if (key->key == tuinator::Key::Enter || key->character == ' ') {
+            compact_expanded_ = !compact_expanded_;
+            mark_layout_dirty();
+            mark_dirty();
+            if (on_compact_toggle_) {
+                on_compact_toggle_(compact_expanded_);
+            }
+            return true;
+        }
+    }
+    return false;
 }

@@ -313,6 +313,9 @@ func alignEventGroupsToTurns(turns []ChatTurn, groups [][]events.Event) [][]even
 		if gi >= len(groups) {
 			break
 		}
+		if turn.UserKind == "compact" {
+			continue
+		}
 		if strings.TrimSpace(turn.TerminalNote) != "" && !isQuestionOnlyTerminalNote(turn.TerminalNote) {
 			// Canceled/interrupted/errored turns (empty OR partial like "**") only consume
 			// an incomplete group; never steal a completed turn's TypeDone/metrics/tree.

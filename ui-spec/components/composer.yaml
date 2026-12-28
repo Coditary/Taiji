@@ -123,7 +123,7 @@ message_composer:
             Enter: "send (unless running; if picker open, confirm picker)"
             Shift+Enter: "insert newline"
             Ctrl+V: "paste image if clipboard has image, else paste text"
-          slash_commands_local: ["/compact", "/skills", "/decisions", "/settings"]
+          slash_commands_local: ["/compact [focus]", "/skills", "/decisions", "/settings"]
 
         call_button:
           test_id: composer.call-toggle

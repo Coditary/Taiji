@@ -286,8 +286,8 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
         };
         slash_picker_.set_view(std::move(slash_view));
         slash_picker_.set_panel_max_width(0);
-        register_slash_command({"/compact", "", "", "Summarize older turns", "built-in",
-                                "compact summarize older turns", {}});
+        register_slash_command({"/compact", "[focus]", "", "Summarize older turns", "built-in",
+                                "compact summarize older turns focus instructions", {}});
         register_slash_command({"/skills", "", "", "List or run loaded skills", "built-in",
                                 "skills list run loaded", {}});
         register_slash_command({"/decisions", "", "", "Switch or inspect decision profile", "built-in",

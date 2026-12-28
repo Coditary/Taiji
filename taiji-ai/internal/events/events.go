@@ -31,6 +31,9 @@ const (
 	TypeActorSwitch    Type = "actor_switch"
 	TypeSubAgent       Type = "subagent"
 	TypeAgentMessage   Type = "agent_message"
+	TypeCompactDone    Type = "compact.done"
+	TypeCompactSkipped Type = "compact.skipped"
+	TypeCompactError   Type = "compact.error"
 )
 
 // Event is a single agent loop event.

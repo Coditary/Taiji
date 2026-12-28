@@ -27,7 +27,7 @@ func (s *Session) ContextSnapshot(cfg *config.Config, providerID string) Context
 	st := s.State.Stats
 	contextTokens := st.LastInputTokens
 	if contextTokens <= 0 {
-		contextTokens = EstimateMessagesTokens(s.State.Messages)
+		contextTokens = EstimateActiveMessagesTokens(s.State.Messages)
 		if contextTokens > 0 {
 			contextTokens += 512 // rough system/tools overhead
 		}

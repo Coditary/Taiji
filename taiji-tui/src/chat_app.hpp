@@ -74,6 +74,16 @@ class ChatApp {
                                             const std::string& resource = "", const std::string& target = "",
                                             const std::string& created_at = "");
     void set_worker_busy_for_test(bool busy);
+    void set_runtime_ready_for_test(bool ready);
+    void submit_message_for_test(const std::string& text);
+    void pump_worker_for_test() { pump_worker(); }
+    std::vector<std::string> queued_items_for_test() const;
+    bool is_compact_live_divider_visible_for_test() const;
+    int chat_log_bottom_y_for_test() const;
+    int compact_live_divider_y_for_test() const;
+    int chat_scroll_content_gap_for_test() const;
+    void start_compact_placeholder_for_test(int64_t backdate_ms = 0);
+    void advance_compact_clock_for_test(int64_t delta_ms);
     void set_sidebar_session_for_test(const std::string& session_id, const std::string& name, bool generating);
     void refresh_shell_strings_for_test() { refresh_shell_strings(); }
     void set_agent_transcript_for_test(std::string id, std::string text);
@@ -145,6 +155,11 @@ class ChatApp {
     struct ChatTurn {
         std::string user;
         std::string user_kind;
+        std::string compact_label;
+        bool has_compact_stats = false;
+        int64_t compact_tokens_before = 0;
+        int64_t compact_tokens_after = 0;
+        int64_t compact_duration_ms = 0;
         std::string user_sent_at;
         std::string user_time_label;
         std::string assistant_preamble;
@@ -206,7 +221,7 @@ class ChatApp {
     void append_local_reply(const std::string& user, const std::string& assistant);
     void handle_skills_command();
     void handle_decisions_command();
-    void handle_compact_command();
+    void handle_compact_command(const std::string& focus = "");
     void enqueue_message(const std::string& text);
     void pump_worker();
     void run_job(std::size_t turn_index, const std::string& goal);
@@ -339,7 +354,7 @@ class ChatApp {
     void prompt_create_project();
     void create_standalone_project(const std::string& name);
     void open_workspace_folder(const std::string& path);
-    void reload_turns_from_backend();
+    void reload_turns_from_backend(bool preserve_queued = false);
     void clear_turn_view(std::size_t index);
     void refresh_context_sidebar();
     void refresh_graph_sidebar();
@@ -450,7 +465,9 @@ class ChatApp {
     tuinator::Style input_style_;
     tuinator::Style input_focused_style_;
 
+    tuinator::VBox* chat_scroll_content_ = nullptr;
     tuinator::VBox* chat_log_ = nullptr;
+    ChatMessage* compact_live_divider_ = nullptr;
     std::string chat_model_label_;
     std::string chat_thinking_mode_;
     std::string model_card_model_;
@@ -534,8 +551,16 @@ class ChatApp {
     bool runtime_ready_applied_ = false;
     std::chrono::steady_clock::time_point runtime_ready_at_{};
     std::thread worker_;
-    std::thread compact_thread_;
-    std::atomic<bool> compact_busy_{false};
+    struct CompactSessionState {
+        std::chrono::steady_clock::time_point started_at{};
+        int anim_ms = 0;
+    };
+    std::vector<std::thread> compact_threads_;
+    std::unordered_map<std::string, CompactSessionState> compacting_sessions_;
+    bool is_session_compacting(const std::string& session_id) const;
+    bool is_current_session_compacting() const;
+    void sync_compact_live_divider();
+    std::string format_compact_skipped_notice(const std::string& reason) const;
     std::thread stt_thread_;
     std::atomic<bool> stt_busy_{false};
     std::thread tts_thread_;
@@ -732,12 +757,15 @@ class ChatApp {
     bool tts_enabled_ = true;
     bool call_enabled_ = true;
 
-    struct PendingCompactUpdate {
-        bool ok = false;
-        std::string error;
+    struct PendingCompactEvent {
+        enum class Status { Done, Skipped, Error } status = Status::Done;
+        std::string session_id;
+        std::string label;
+        std::string message;
     };
-    bool has_pending_compact_ = false;
-    PendingCompactUpdate pending_compact_{};
+    std::deque<PendingCompactEvent> pending_compact_events_;
+    std::string transient_footer_text_;
+    std::chrono::steady_clock::time_point transient_footer_until_{};
 
     struct PendingAttachPick {
         std::string kind;
