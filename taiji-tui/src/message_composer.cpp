@@ -1616,6 +1616,52 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
             child_ctx.canvas.draw_text({2, 0}, "[1] Approve  [2] Fresh  [3] Refine  [4] Cancel", st);
         });
     }
+    if (frame_bounds_.width > 2 && frame_bounds_.height > 2) {
+        paint_in_bounds(frame_bounds_,
+                        [&](tuinator::PaintContext& child_ctx) { paint_agent_border_label(child_ctx); });
+    }
+}
+
+void MessageComposer::paint_agent_border_label(tuinator::PaintContext& ctx) const {
+    if (agent_label_.empty() || !ui_corners_framed() || frame_bounds_.width < 10) {
+        return;
+    }
+    if (input_ != nullptr && (input_->is_recording() || input_->is_call_active())) {
+        return;
+    }
+    if (plan_mode_ && plan_ready_) {
+        return;
+    }
+
+    const int max_name_w = std::max(1, frame_bounds_.width - 8);
+    std::string shown = agent_label_;
+    if (tuinator::text_display_width(shown) > max_name_w) {
+        if (max_name_w == 1) {
+            shown = "…";
+        } else {
+            const std::size_t bytes = tuinator::text_byte_length_for_width(shown, max_name_w - 1);
+            shown = shown.substr(0, bytes) + "…";
+        }
+    }
+
+    const std::string badge = std::string(" ") + shown + " ";
+    const int badge_w = tuinator::text_display_width(badge);
+    const int x = 2;
+    if (x + badge_w >= frame_bounds_.width - 2) {
+        return;
+    }
+
+    const tuinator::Rgb canvas_bg = ui_main_bg();
+    tuinator::Style pad;
+    pad.background_rgb = canvas_bg;
+    tuinator::Style name_style = pad;
+    name_style.foreground_rgb = ui_accent();
+    name_style.bold = true;
+
+    ctx.canvas.fill_rect({x, 0, badge_w, 1}, ' ', pad);
+    ctx.canvas.draw_text({x, 0}, " ", pad);
+    ctx.canvas.draw_text({x + 1, 0}, shown, name_style);
+    ctx.canvas.draw_text({x + 1 + tuinator::text_display_width(shown), 0}, " ", pad);
 }
 
 bool MessageComposer::theme_picker_navigation_key(const tuinator::KeyPress& key) {
@@ -3384,6 +3430,14 @@ bool MessageComposer::try_consume_paste_event(const std::string& pasted) {
 
 void MessageComposer::activate_plan_mode() {
     set_plan_mode(true, plan_ready_);
+}
+
+void MessageComposer::set_agent_label(std::string label) {
+    if (agent_label_ == label) {
+        return;
+    }
+    agent_label_ = std::move(label);
+    mark_dirty();
 }
 
 void MessageComposer::set_plan_mode(bool enabled, bool plan_ready) {

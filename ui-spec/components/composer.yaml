@@ -99,6 +99,16 @@ message_composer:
       framed: true
       busy_animation: perimeter_wave
       recording_highlight: "border accent while listening; danger highlight while speaking"
+      top_border:
+        left:
+          id: agent_label
+          test_id: composer.agent-label
+          source: current_agent_display_name
+          format: "─ <name> ─"
+          fallback: "Taiji"
+          color: theme_accent
+          web_status: planned
+          note: "TUI paints the current agent name on the top-left of the prompt frame in the active theme accent. Root chat uses the template display name (fallback Taiji). Subagent view uses that agent's id. Recording, live call, and plan-handoff chrome replace this label while they occupy the top border."
       plan_mode:
         visible_when: "session.interaction_mode == plan"
         badge: hidden

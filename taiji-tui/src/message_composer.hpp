@@ -137,6 +137,9 @@ class MessageComposer : public tuinator::Widget {
     void activate_plan_mode();
     void set_plan_mode(bool enabled, bool plan_ready = false);
     bool plan_mode() const { return plan_mode_; }
+    /// Current agent name painted on the top-left of the prompt frame.
+    void set_agent_label(std::string label);
+    const std::string& agent_label() const { return agent_label_; }
     void set_on_plan_handoff(std::function<void(const std::string&)> handler);
     bool route_plan_handoff_key(const tuinator::KeyPress& key);
     bool route_actor_picker_key(const tuinator::KeyPress& key);
@@ -232,6 +235,7 @@ class MessageComposer : public tuinator::Widget {
     int image_attachment_bar_height() const;
     void paint_plus_button(tuinator::PaintContext& ctx, tuinator::Rect area) const;
     void paint_toolbar(tuinator::PaintContext& ctx, tuinator::Rect input_area) const;
+    void paint_agent_border_label(tuinator::PaintContext& ctx) const;
     void trigger_submit_or_cancel();
     std::string submit_button_label() const;
     bool plus_hit(tuinator::Point local) const;
@@ -255,6 +259,7 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect stream_bounds(const tuinator::Rect& bounds) const;
 
     std::unique_ptr<ChatTextInput> input_;
+    std::string agent_label_;
     LeftLabel plan_badge_mark_{"Plan", {}};
     LeftLabel plan_handoff_mark_{"Approve & execute", {}};
     bool plan_mode_ = false;

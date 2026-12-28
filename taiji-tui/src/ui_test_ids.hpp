@@ -12,6 +12,7 @@ inline constexpr const char* kComposerRoot = "composer";
 inline constexpr const char* kComposerPlanBadge = "composer.plan-badge";
 inline constexpr const char* kComposerPlanHandoff = "composer.plan-handoff";
 inline constexpr const char* kComposerPromptInput = "composer.prompt.input";
+inline constexpr const char* kComposerAgentLabel = "composer.agent-label";
 inline constexpr const char* kComposerPalette = "composer.palette";
 inline constexpr const char* kComposerThemePicker = "composer.theme-picker";
 inline constexpr const char* kComposerActorPicker = "composer.actor-picker";

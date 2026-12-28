@@ -1456,6 +1456,7 @@ void ChatApp::set_root() {
     auto message_composer =
         std::make_unique<MessageComposer>(input_options, input_style_, input_focused_style_, theme_);
     message_composer_ = message_composer.get();
+    sync_composer_agent_label();
     message_composer_->set_overlay_hosted_externally(true);
     shell->set_message_composer(message_composer_);
     message_composer_->set_theme_picker_shortcut(key_open_theme_picker_);
@@ -8736,6 +8737,7 @@ void ChatApp::refresh_template_chrome_from_settings(const std::string& json) {
     refresh_actor_state_sidebar(json);
     refresh_agents_sidebar(json);
     refresh_chat_header();
+    sync_composer_agent_label();
     for (std::size_t i = 0; i < turn_views_.size(); ++i) {
         refresh_turn_view(i);
     }
@@ -9063,6 +9065,21 @@ bool ChatApp::agent_can_accept_user_input(const std::string& id) const {
     return false;
 }
 
+void ChatApp::sync_composer_agent_label() {
+    if (message_composer_ == nullptr) {
+        return;
+    }
+    std::string label;
+    if (is_viewing_subagent()) {
+        label = viewed_agent_id_;
+    } else if (!template_display_name_.empty()) {
+        label = template_display_name_;
+    } else {
+        label = "Taiji";
+    }
+    message_composer_->set_agent_label(std::move(label));
+}
+
 void ChatApp::refresh_viewed_agent_chrome() {
     if (middle_pane_ != nullptr) {
         if (is_viewing_subagent() && viewed_agent_context_mode_ == "clone" && viewed_agent_hidden_count_ > 0) {
@@ -9093,6 +9110,7 @@ void ChatApp::refresh_viewed_agent_chrome() {
             refresh_chat_header();
         }
     }
+    sync_composer_agent_label();
 }
 
 std::string ChatApp::visible_chat_transcript(const std::string& id) const {

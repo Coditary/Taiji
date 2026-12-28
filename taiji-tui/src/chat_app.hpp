@@ -338,6 +338,7 @@ class ChatApp {
     std::string transcript_for_agent(const std::string& id) const;
     std::string visible_chat_transcript(const std::string& id) const;
     void refresh_viewed_agent_chrome();
+    void sync_composer_agent_label();
     void note_subagent(const std::string& id, const std::string& status, const std::string& parent_id = "");
     std::size_t ensure_live_subagent_turn(const std::string& id, const std::string& prompt = "");
     void route_subagent_tool_event(const ToolEventUpdate& update);

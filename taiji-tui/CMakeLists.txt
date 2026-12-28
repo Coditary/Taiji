@@ -327,6 +327,7 @@ if(TAIJI_TUI_BUILD_TESTS)
     set(TAIJI_TUI_TEST_SOURCES
         tests/main_test_runner.cpp
         tests/components/test_message_composer.cpp
+        tests/components/test_composer_agent_label.cpp
         tests/components/test_question_composer.cpp
         tests/components/test_queue_status_bar.cpp
         tests/components/test_ui_error.cpp
