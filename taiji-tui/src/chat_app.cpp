@@ -2660,6 +2660,11 @@ std::vector<std::string> ChatApp::queued_items_for_test() const {
     return out;
 }
 
+std::size_t ChatApp::turn_count_for_test() const {
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(state_mu_));
+    return turns_.size();
+}
+
 bool ChatApp::is_compact_live_divider_visible_for_test() const {
     return compact_live_divider_ != nullptr && compact_live_divider_->is_visible();
 }
@@ -6914,6 +6919,7 @@ void ChatApp::drop_front_queued() {
 void ChatApp::drop_queued_at(std::size_t queue_index) {
     std::size_t turn_index = 0;
     bool dropped_editing = false;
+    bool erased = false;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         if (queue_index >= job_queue_.size()) {
@@ -6922,52 +6928,75 @@ void ChatApp::drop_queued_at(std::size_t queue_index) {
         auto it = job_queue_.begin() + static_cast<std::ptrdiff_t>(queue_index);
         turn_index = *it;
         job_queue_.erase(it);
-        if (turn_index < turns_.size()) {
-            turns_[turn_index].status = TurnStatus::Cancelled;
-        }
         if (editing_queue_turn_.has_value() && *editing_queue_turn_ == turn_index) {
-            editing_queue_turn_.reset();
             dropped_editing = true;
+        }
+        erased = erase_turn_and_shift_indices(turns_, job_queue_, editing_queue_turn_, turn_index);
+        if (erased) {
+            if (active_turn_index_ > turn_index) {
+                active_turn_index_.store(active_turn_index_.load() - 1);
+            }
+            if (worker_turn_index_ > turn_index) {
+                --worker_turn_index_;
+            }
+            if (pending_regenerate_turn_.has_value()) {
+                if (*pending_regenerate_turn_ == turn_index) {
+                    pending_regenerate_turn_.reset();
+                } else if (*pending_regenerate_turn_ > turn_index) {
+                    --(*pending_regenerate_turn_);
+                }
+            }
         }
     }
 
     if (dropped_editing && input_ != nullptr) {
         input_->set_value("");
     }
-    refresh_turn_view(turn_index);
-    request_chat_layout_refresh();
+    apply_turns_to_chat_ui();
     refresh_queue_ui(true);
     focus_input();
 }
 
 void ChatApp::clear_all_queued() {
-    std::vector<std::size_t> cancelled;
+    std::vector<std::size_t> removed;
     bool cleared_editing = false;
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         if (job_queue_.empty()) {
             return;
         }
-        cancelled.assign(job_queue_.begin(), job_queue_.end());
+        removed.assign(job_queue_.begin(), job_queue_.end());
         job_queue_.clear();
-        for (const std::size_t turn_index : cancelled) {
-            if (turn_index < turns_.size()) {
-                turns_[turn_index].status = TurnStatus::Cancelled;
-            }
-        }
         if (editing_queue_turn_.has_value()) {
             editing_queue_turn_.reset();
             cleared_editing = true;
+        }
+        // Erase in descending index order so earlier erasures never shift later targets.
+        std::sort(removed.begin(), removed.end(), std::greater<std::size_t>());
+        removed.erase(std::unique(removed.begin(), removed.end()), removed.end());
+        for (const std::size_t turn_index : removed) {
+            if (erase_turn_and_shift_indices(turns_, job_queue_, editing_queue_turn_, turn_index)) {
+                if (active_turn_index_ > turn_index) {
+                    active_turn_index_.store(active_turn_index_.load() - 1);
+                }
+                if (worker_turn_index_ > turn_index) {
+                    --worker_turn_index_;
+                }
+                if (pending_regenerate_turn_.has_value()) {
+                    if (*pending_regenerate_turn_ == turn_index) {
+                        pending_regenerate_turn_.reset();
+                    } else if (*pending_regenerate_turn_ > turn_index) {
+                        --(*pending_regenerate_turn_);
+                    }
+                }
+            }
         }
     }
 
     if (cleared_editing && input_ != nullptr) {
         input_->set_value("");
     }
-    for (const std::size_t turn_index : cancelled) {
-        refresh_turn_view(turn_index);
-    }
-    request_chat_layout_refresh();
+    apply_turns_to_chat_ui();
     refresh_queue_ui(true);
     focus_input();
 }

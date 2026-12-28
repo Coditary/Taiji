@@ -80,6 +80,9 @@ class ChatApp {
     bool quit_requested_for_test() const { return quit_requested_; }
     void pump_worker_for_test() { pump_worker(); }
     std::vector<std::string> queued_items_for_test() const;
+    std::size_t turn_count_for_test() const;
+    void drop_queued_at_for_test(std::size_t queue_index) { drop_queued_at(queue_index); }
+    void clear_all_queued_for_test() { clear_all_queued(); }
     bool is_compact_live_divider_visible_for_test() const;
     int chat_log_bottom_y_for_test() const;
     int compact_live_divider_y_for_test() const;

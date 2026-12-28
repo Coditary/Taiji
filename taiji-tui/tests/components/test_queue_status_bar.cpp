@@ -3,9 +3,12 @@
 #include <string>
 #include <vector>
 
+#include <tuinator/backend/memory_backend.hpp>
+#include <tuinator/core/application.hpp>
 #include <tuinator/render/text.hpp>
 #include <tuinator/testing/app_driver.hpp>
 
+#include "chat_app.hpp"
 #include "chat_input.hpp"
 #include "queue_order.hpp"
 #include "queue_status_bar.hpp"
@@ -301,4 +304,48 @@ TAIJI_TUI_TEST(queue_execution_order_moves_turns_to_5_9_1_in_history) {
     TAIJI_TUI_CHECK(turns[1].text == "9");
     TAIJI_TUI_CHECK(turns[2].text == "1");
     TAIJI_TUI_CHECK(queue.size() == 7);
+}
+
+TAIJI_TUI_TEST(drop_queued_at_removes_turn_from_chat_and_preserves_remaining_queue) {
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.set_runtime_ready_for_test(true);
+    chat.set_worker_busy_for_test(true);
+    app.present();
+
+    chat.submit_message_for_test("eins");
+    chat.submit_message_for_test("zwei");
+    chat.submit_message_for_test("drei");
+    app.present();
+
+    TAIJI_TUI_CHECK(chat.turn_count_for_test() == 3);
+    chat.drop_queued_at_for_test(1);
+    app.present();
+
+    const auto queued = chat.queued_items_for_test();
+    TAIJI_TUI_CHECK(queued.size() == 2);
+    TAIJI_TUI_CHECK(queued.size() == 2 && queued[0] == "eins" && queued[1] == "drei");
+    TAIJI_TUI_CHECK(chat.turn_count_for_test() == 2);
+}
+
+TAIJI_TUI_TEST(clear_all_queued_removes_all_queued_turns_and_keeps_history) {
+    tuinator::Application app(tuinator::MemoryTerminalBackend::create({140, 40}));
+    ChatApp chat(app);
+    chat.set_root();
+    chat.set_runtime_ready_for_test(true);
+    chat.append_local_reply_for_test("echte frage", "echte antwort");
+    chat.set_worker_busy_for_test(true);
+    app.present();
+
+    chat.submit_message_for_test("nie gesendet 1");
+    chat.submit_message_for_test("nie gesendet 2");
+    app.present();
+
+    TAIJI_TUI_CHECK(chat.turn_count_for_test() == 3);
+    chat.clear_all_queued_for_test();
+    app.present();
+
+    TAIJI_TUI_CHECK(chat.queued_items_for_test().empty());
+    TAIJI_TUI_CHECK(chat.turn_count_for_test() == 1);
 }

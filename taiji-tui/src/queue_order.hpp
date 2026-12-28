@@ -56,3 +56,29 @@ std::size_t move_queued_turn_to_history_tail(std::vector<Turn>& turns,
     }
     return target;
 }
+
+/// Removes a turn that never ran (e.g. deleted from the queue) and decrements
+/// any higher indices in `job_queue` and `editing_queue_turn`.
+template <typename Turn>
+bool erase_turn_and_shift_indices(std::vector<Turn>& turns,
+                                  std::deque<std::size_t>& job_queue,
+                                  std::optional<std::size_t>& editing_queue_turn,
+                                  std::size_t turn_index) {
+    if (turn_index >= turns.size()) {
+        return false;
+    }
+    turns.erase(turns.begin() + static_cast<std::ptrdiff_t>(turn_index));
+    for (std::size_t& idx : job_queue) {
+        if (idx > turn_index) {
+            --idx;
+        }
+    }
+    if (editing_queue_turn.has_value()) {
+        if (*editing_queue_turn == turn_index) {
+            editing_queue_turn.reset();
+        } else if (*editing_queue_turn > turn_index) {
+            --(*editing_queue_turn);
+        }
+    }
+    return true;
+}
