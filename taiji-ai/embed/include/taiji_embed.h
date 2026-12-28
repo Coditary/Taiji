@@ -103,6 +103,7 @@ char* taiji_session_hud_line(uint64_t handle);
 char* taiji_session_todos(uint64_t handle);
 int taiji_session_switch(uint64_t handle, char* project_root, char* session_id, char** error_out);
 int taiji_session_new(uint64_t handle, char* project_root, char** error_out);
+int taiji_session_set_name(uint64_t handle, char* name, char** error_out);
 int taiji_session_is_draft(uint64_t handle);
 int taiji_session_delete(uint64_t handle, char* project_root, char* session_id, char** error_out);
 int taiji_project_delete(uint64_t handle, char* project_root, char** error_out);

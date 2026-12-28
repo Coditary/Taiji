@@ -227,6 +227,7 @@ class ChatApp {
     void handle_skills_reload_command();
     void handle_decisions_command();
     void handle_compact_command(const std::string& focus = "");
+    void handle_new_command(const std::string& title = "");
     void enqueue_message(const std::string& text);
     void pump_worker();
     void run_job(std::size_t turn_index, const std::string& goal);
@@ -350,6 +351,7 @@ class ChatApp {
                                    const std::string& session_id);
     void create_new_session(const std::string& project_root = "");
     bool session_is_draft() const;
+    std::string current_session_name() const;
     std::string normalize_project_root(const std::string& project_root) const;
     void stash_new_session_composer_draft();
     void apply_composer_after_session_nav(const std::string& project_root);

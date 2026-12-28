@@ -954,6 +954,37 @@ func taiji_session_name(handle C.uint64_t) *C.char {
 	return C.CString(strings.TrimSpace(h.session.State.Name))
 }
 
+func setSessionNameForHandle(h *runtimeHandle, name string) error {
+	if h == nil || h.session == nil {
+		return fmt.Errorf("no active session")
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fmt.Errorf("session name cannot be empty")
+	}
+	return h.session.SetName(trimmed, true)
+}
+
+//export taiji_session_set_name
+func taiji_session_set_name(handle C.uint64_t, name *C.char, errorOut **C.char) C.int {
+	handlesMu.Lock()
+	h, ok := handles[uint64(handle)]
+	handlesMu.Unlock()
+	if !ok || h == nil {
+		if errorOut != nil {
+			*errorOut = C.CString("invalid taiji handle")
+		}
+		return 0
+	}
+	if err := setSessionNameForHandle(h, C.GoString(name)); err != nil {
+		if errorOut != nil {
+			*errorOut = C.CString(err.Error())
+		}
+		return 0
+	}
+	return 1
+}
+
 //export taiji_session_id
 func taiji_session_id(handle C.uint64_t) *C.char {
 	handlesMu.Lock()

@@ -85,12 +85,14 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Commands") != std::string::npos);
-    TAIJI_TUI_CHECK(snap.find("1/4") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/5") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("▸ /compact") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("[scope]") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("/new") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[title]") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("built-in") != std::string::npos);
     // Consolidated list: no duplicate /prefs or space-containing settings commands.
     TAIJI_TUI_CHECK(snap.find("/prefs") == std::string::npos);
@@ -262,10 +264,12 @@ TAIJI_TUI_TEST(slash_picker_aligns_descriptions_to_fixed_column) {
     const std::size_t skills_col = col_of("List or run loaded skills");
     const std::size_t decisions_col = col_of("Switch or inspect decision");
     const std::size_t settings_col = col_of("Personal, project, chat");
+    const std::size_t new_col = col_of("Create a fresh session");
     TAIJI_TUI_CHECK(compact_col != std::string::npos);
     TAIJI_TUI_CHECK(compact_col == skills_col);
     TAIJI_TUI_CHECK(compact_col == decisions_col);
     TAIJI_TUI_CHECK(compact_col == settings_col);
+    TAIJI_TUI_CHECK(compact_col == new_col);
 }
 
 TAIJI_TUI_TEST(slash_picker_stage1_tab_on_settings_enters_stage2_scope_picker) {
@@ -321,11 +325,12 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     driver.present();
     {
         const std::string snap = driver.snapshot_text();
-        TAIJI_TUI_CHECK(snap.find("1/4") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/5") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/compact") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("/new") != std::string::npos);
     }
 
     set_prompt_and_notify(driver, mc, "/s");
@@ -1202,4 +1207,118 @@ TAIJI_TUI_TEST(compact_status_line_animates_spinner_and_elapsed) {
     driver.present();
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Compacting conversation... · 2.4s") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(slash_picker_narrows_to_new_and_closes_on_space) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    std::string submitted;
+    mc->set_on_submit([&](const std::string& text) { submitted = text; });
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({80, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/n");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("1/1") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("▸ /new") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[title]") != std::string::npos);
+
+    // Free-text argument `/new fix-oom` closes the picker (no Stage 2 enum).
+    set_prompt_and_notify(driver, mc, "/new fix-oom");
+    TAIJI_TUI_CHECK(!mc->is_slash_picker_open());
+
+    // Enter on `/new` submits `/new`.
+    set_prompt_and_notify(driver, mc, "/new");
+    TAIJI_TUI_CHECK(mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(mc->route_slash_picker_key(enter_key()));
+    TAIJI_TUI_CHECK(!mc->is_slash_picker_open());
+    TAIJI_TUI_CHECK(submitted == "/new");
+}
+
+TAIJI_TUI_TEST(new_command_creates_fresh_session_with_optional_title) {
+    setenv("TAIJI_LOCAL", "1", 1);
+    const std::filesystem::path xdg = std::filesystem::temp_directory_path() / "taiji-new-cmd-xdg";
+    const std::filesystem::path work = std::filesystem::temp_directory_path() / "taiji-new-cmd-work";
+    std::filesystem::create_directories(xdg);
+    std::filesystem::create_directories(work);
+    const std::filesystem::path prev_cwd = std::filesystem::current_path();
+    std::filesystem::current_path(work);
+    char* prev_xdg = taiji_getenv(const_cast<char*>("XDG_CONFIG_HOME"));
+    const std::string xdg_str = xdg.string();
+    taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"), const_cast<char*>(xdg_str.c_str()));
+    struct RestoreXdg {
+        char* prev;
+        std::filesystem::path cwd;
+        std::filesystem::path dir;
+        std::filesystem::path wdir;
+        ~RestoreXdg() {
+            std::error_code ec;
+            std::filesystem::current_path(cwd, ec);
+            taiji_setenv(const_cast<char*>("XDG_CONFIG_HOME"),
+                         (prev != nullptr && prev[0] != '\0') ? prev : nullptr);
+            std::free(prev);
+            std::filesystem::remove_all(dir, ec);
+            std::filesystem::remove_all(wdir, ec);
+        }
+    } restore{prev_xdg, prev_cwd, xdg, work};
+
+    auto backend_ptr = tuinator::MemoryTerminalBackend::create({120, 36});
+    tuinator::MemoryTerminalBackend* backend = backend_ptr.get();
+    tuinator::Application app(std::move(backend_ptr));
+    ChatApp chat(app);
+    chat.set_root();
+
+    for (int i = 0; i < 60; ++i) {
+        chat.poll_updates();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    chat.set_runtime_ready_for_test(true);
+
+    // Put some queued work + local turn on the current session, then run `/new`.
+    chat.set_worker_busy_for_test(true);
+    chat.submit_message_for_test("old queued message");
+    TAIJI_TUI_CHECK(chat.queued_items_for_test().size() == 1);
+    chat.set_worker_busy_for_test(false);
+    chat.append_local_reply_for_test("hello", "world");
+
+    chat.submit_message_for_test("/new");
+    TAIJI_TUI_CHECK(chat.queued_items_for_test().empty());
+
+    // Now run `/new fix-oom` and verify header + sidebar display `fix-oom`
+    // and that typing draft text does NOT clobber the explicit title.
+    chat.submit_message_for_test("/new fix-oom");
+    auto dump_screen = [&]() {
+        app.step_frame();
+        std::string out;
+        for (const auto& row : backend->cells()) {
+            for (const auto& cell : row) {
+                out += cell.glyph.empty() ? " " : cell.glyph;
+            }
+            out.push_back('\n');
+        }
+        return out;
+    };
+    const std::string screen = dump_screen();
+    TAIJI_TUI_CHECK(screen.find("fix-oom") != std::string::npos);
+    TAIJI_TUI_CHECK(screen.find("/new fix-oom") == std::string::npos);
+
+    // Simulate user typing into the composer on the newly named draft session.
+    tuinator::Widget* root_widget = app.root();
+    TAIJI_TUI_CHECK(root_widget != nullptr);
+    tuinator::Widget* field = root_widget != nullptr
+        ? tuinator::testing::find_by_selector(*root_widget, taiji::ui::test_id::kComposerPromptInput)
+        : nullptr;
+    auto* input = dynamic_cast<tuinator::TextInput*>(field);
+    TAIJI_TUI_CHECK(input != nullptr);
+    if (input != nullptr) {
+        tuinator::KeyPress kp;
+        kp.character = 'x';
+        input->handle_event(kp);
+        chat.poll_updates();
+    }
+    const std::string after_typing = dump_screen();
+    TAIJI_TUI_CHECK(after_typing.find("fix-oom") != std::string::npos);
 }

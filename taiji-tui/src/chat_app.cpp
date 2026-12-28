@@ -1464,7 +1464,8 @@ void ChatApp::set_root() {
         if (message_composer_ != nullptr) {
             message_composer_->notify_input_changed(value);
         }
-        if (session_nav_ != nullptr && taiji_handle_ != 0 && taiji_session_is_draft(taiji_handle_) != 0) {
+        if (session_nav_ != nullptr && taiji_handle_ != 0 && taiji_session_is_draft(taiji_handle_) != 0 &&
+            current_session_name().empty()) {
             session_nav_->set_draft_title(value);
         }
         if (input_ != nullptr) {
@@ -3744,6 +3745,17 @@ static std::optional<std::string> parse_compact_command_focus(const std::string&
     return std::nullopt;
 }
 
+static std::optional<std::string> parse_new_command_title(const std::string& text) {
+    if (text == "/new") {
+        return std::string{};
+    }
+    if (text.rfind("/new ", 0) == 0 || text.rfind("/new\t", 0) == 0) {
+        const std::size_t start = text.find_first_not_of(" \t\r\n", 4);
+        return start == std::string::npos ? std::string{} : text.substr(start);
+    }
+    return std::nullopt;
+}
+
 void ChatApp::submit_message(const std::string& text) {
     const std::string trimmed = [&]() {
         const auto begin = text.find_first_not_of(" \t\n\r");
@@ -3762,6 +3774,11 @@ void ChatApp::submit_message(const std::string& text) {
         return;
     }
 
+    if (const auto title = parse_new_command_title(trimmed);
+        title.has_value() && !editing_queue_turn_.has_value()) {
+        handle_new_command(*title);
+        return;
+    }
     if (const auto focus = parse_compact_command_focus(trimmed);
         focus.has_value() && !editing_queue_turn_.has_value()) {
         if (input_ != nullptr) {
@@ -3899,7 +3916,7 @@ void ChatApp::submit_message(const std::string& text) {
         return;
     }
 
-    if (session_nav_ != nullptr) {
+    if (session_nav_ != nullptr && current_session_name().empty()) {
         session_nav_->set_draft_title(trimmed);
     }
     if (input_ != nullptr) {
@@ -3986,6 +4003,35 @@ void ChatApp::handle_decisions_command() {
         std::free(raw);
     }
     append_local_reply("/decisions", reply);
+}
+
+void ChatApp::handle_new_command(const std::string& title) {
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    create_new_session("");
+    const std::size_t beg = title.find_first_not_of(" \t\r\n");
+    if (beg == std::string::npos || taiji_handle_ == 0) {
+        return;
+    }
+    const std::size_t end = title.find_last_not_of(" \t\r\n");
+    const std::string trimmed_title = title.substr(beg, end - beg + 1);
+    char* error = nullptr;
+    if (taiji_session_set_name(taiji_handle_, const_cast<char*>(trimmed_title.c_str()), &error) == 0) {
+        if (error != nullptr) {
+            set_footer_status(format_ui_error_inline(error));
+            std::free(error);
+        }
+        return;
+    }
+    if (error != nullptr) {
+        std::free(error);
+    }
+    refresh_chat_header();
+    refresh_session_nav();
+    if (session_nav_ != nullptr) {
+        session_nav_->set_draft_title(trimmed_title);
+    }
 }
 
 void ChatApp::handle_compact_command(const std::string& focus) {
@@ -10019,6 +10065,18 @@ bool ChatApp::session_is_draft() const {
     return taiji_handle_ != 0 && taiji_session_is_draft(taiji_handle_) != 0;
 }
 
+std::string ChatApp::current_session_name() const {
+    if (taiji_handle_ == 0) {
+        return {};
+    }
+    char* name = taiji_session_name(taiji_handle_);
+    std::string out = name != nullptr ? name : "";
+    if (name != nullptr) {
+        std::free(name);
+    }
+    return out;
+}
+
 std::string ChatApp::normalize_project_root(const std::string& project_root) const {
     std::string path = project_root;
     if (path.empty() && taiji_handle_ != 0) {
@@ -10134,7 +10192,9 @@ void ChatApp::create_new_session(const std::string& project_root) {
     sync_empty_state();
     apply_composer_after_session_nav(project_root);
     if (session_nav_ != nullptr) {
-        session_nav_->set_draft_title(input_ != nullptr ? input_->value() : "");
+        const std::string explicit_name = current_session_name();
+        session_nav_->set_draft_title(
+            explicit_name.empty() ? (input_ != nullptr ? input_->value() : "") : explicit_name);
     }
     focus_input();
 }
