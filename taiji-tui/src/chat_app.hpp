@@ -121,6 +121,10 @@ class ChatApp {
     void append_local_reply_for_test(const std::string& user, const std::string& assistant) {
         append_local_reply(user, assistant);
     }
+    void switch_to_session_for_test(const std::string& project_root, const std::string& session_id) {
+        switch_to_session(project_root, session_id);
+    }
+    std::string current_session_id_for_test() const { return current_session_id(); }
     void set_turn_metrics_for_test(std::size_t index, std::string model, std::string thinking_level,
                                    int64_t total_duration_ms, int output_tokens);
     bool agent_transcript_open() const;
@@ -228,6 +232,7 @@ class ChatApp {
     void handle_decisions_command();
     void handle_compact_command(const std::string& focus = "");
     void handle_new_command(const std::string& title = "");
+    void handle_fork_command(const std::string& name = "");
     void enqueue_message(const std::string& text);
     void pump_worker();
     void run_job(std::size_t turn_index, const std::string& goal);
@@ -243,7 +248,7 @@ class ChatApp {
     void send_queued_now(std::size_t queue_index);
     void promote_front_queued();
     void redo_turn(std::size_t turn_index);
-    void branch_turn(std::size_t turn_index);
+    void branch_turn(std::size_t turn_index, const std::string& custom_name = "");
     void copy_turn_response(std::size_t turn_index);
     void speak_turn_response(std::size_t turn_index);
     void sync_tts_speaking_indicators();

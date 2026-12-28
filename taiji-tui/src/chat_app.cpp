@@ -3756,6 +3756,17 @@ static std::optional<std::string> parse_new_command_title(const std::string& tex
     return std::nullopt;
 }
 
+static std::optional<std::string> parse_fork_command_name(const std::string& text) {
+    if (text == "/fork") {
+        return std::string{};
+    }
+    if (text.rfind("/fork ", 0) == 0 || text.rfind("/fork\t", 0) == 0) {
+        const std::size_t start = text.find_first_not_of(" \t\r\n", 5);
+        return start == std::string::npos ? std::string{} : text.substr(start);
+    }
+    return std::nullopt;
+}
+
 void ChatApp::submit_message(const std::string& text) {
     const std::string trimmed = [&]() {
         const auto begin = text.find_first_not_of(" \t\n\r");
@@ -3777,6 +3788,11 @@ void ChatApp::submit_message(const std::string& text) {
     if (const auto title = parse_new_command_title(trimmed);
         title.has_value() && !editing_queue_turn_.has_value()) {
         handle_new_command(*title);
+        return;
+    }
+    if (const auto name = parse_fork_command_name(trimmed);
+        name.has_value() && !editing_queue_turn_.has_value()) {
+        handle_fork_command(*name);
         return;
     }
     if (const auto focus = parse_compact_command_focus(trimmed);
@@ -4032,6 +4048,37 @@ void ChatApp::handle_new_command(const std::string& title) {
     if (session_nav_ != nullptr) {
         session_nav_->set_draft_title(trimmed_title);
     }
+}
+
+void ChatApp::handle_fork_command(const std::string& name) {
+    if (input_ != nullptr) {
+        input_->set_value("");
+    }
+    if (taiji_handle_ == 0) {
+        return;
+    }
+    if (worker_busy_) {
+        set_footer_status(ui_shell("status.wait_before_branch"));
+        return;
+    }
+    std::optional<std::size_t> latest_turn;
+    {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        for (std::size_t i = turns_.size(); i > 0; --i) {
+            const ChatTurn& turn = turns_[i - 1];
+            if (!turn.user.empty() && turn.status != TurnStatus::Queued) {
+                latest_turn = i - 1;
+                break;
+            }
+        }
+    }
+    if (!latest_turn.has_value()) {
+        transient_footer_text_ = ui_shell("status.branch_failed_prefix") + "session has no turns to branch";
+        transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        set_footer_status(transient_footer_text_);
+        return;
+    }
+    branch_turn(*latest_turn, name);
 }
 
 void ChatApp::handle_compact_command(const std::string& focus) {
@@ -6820,7 +6867,7 @@ void ChatApp::start_regenerate(std::size_t turn_index, const std::string* overri
     run_job(turn_index, goal);
 }
 
-void ChatApp::branch_turn(std::size_t turn_index) {
+void ChatApp::branch_turn(std::size_t turn_index, const std::string& custom_name) {
     if (taiji_handle_ == 0) {
         return;
     }
@@ -6854,11 +6901,29 @@ void ChatApp::branch_turn(std::size_t turn_index) {
         if (error != nullptr) {
             std::free(error);
         }
+        transient_footer_text_ = msg;
+        transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
         set_footer_status(msg);
         return;
     }
     if (error != nullptr) {
         std::free(error);
+    }
+
+    std::string rename_error;
+    const std::size_t name_beg = custom_name.find_first_not_of(" \t\r\n");
+    if (name_beg != std::string::npos) {
+        const std::size_t name_end = custom_name.find_last_not_of(" \t\r\n");
+        const std::string trimmed_name = custom_name.substr(name_beg, name_end - name_beg + 1);
+        char* name_err = nullptr;
+        if (taiji_session_set_name(taiji_handle_, const_cast<char*>(trimmed_name.c_str()), &name_err) == 0) {
+            if (name_err != nullptr) {
+                rename_error = format_ui_error_inline(name_err);
+                std::free(name_err);
+            }
+        } else if (name_err != nullptr) {
+            std::free(name_err);
+        }
     }
 
     close_agent_transcript_for_session_switch();
@@ -6872,6 +6937,7 @@ void ChatApp::branch_turn(std::size_t turn_index) {
     }
 
     reload_turns_from_backend();
+    refresh_chat_header();
     refresh_session_sidebar();
     refresh_session_nav();
     refresh_context_sidebar();
@@ -6881,7 +6947,9 @@ void ChatApp::branch_turn(std::size_t turn_index) {
     refresh_status_footer();
     sync_empty_state();
     flush_chat_layout(true);
-    set_footer_status(ui_shell("status.branched"));
+    transient_footer_text_ = rename_error.empty() ? ui_shell("status.branched") : rename_error;
+    transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    set_footer_status(transient_footer_text_);
     focus_input();
 }
 

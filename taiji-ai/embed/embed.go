@@ -2314,6 +2314,34 @@ func taiji_session_truncate_after_turn(handle C.uint64_t, turnIndex C.int32_t) C
 	return 1
 }
 
+func branchSessionForHandle(h *runtimeHandle, throughTurn int) (*session.Session, error) {
+	if h == nil || h.cfg == nil || h.session == nil {
+		return nil, fmt.Errorf("invalid taiji handle")
+	}
+
+	root := h.cfg.Root
+	through := throughTurn
+	visible := session.VisibleTurnCount(h.session.State.Messages)
+	if visible == 0 {
+		return nil, fmt.Errorf("session has no turns to branch")
+	}
+	if through >= visible {
+		through = visible - 1
+	}
+
+	br, err := session.BranchFrom(root, h.session, through)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.SaveDirBinding(root, h.workDir, br.State.ID); err != nil {
+		return nil, err
+	}
+	saveLastSessionForHandle(h, root, br.State.ID, false)
+	h.setSession(br)
+	_ = taijicfg.RegisterProject(root, h.localMode)
+	return br, nil
+}
+
 //export taiji_session_branch
 func taiji_session_branch(handle C.uint64_t, throughTurn C.int32_t, errorOut **C.char) C.int {
 	handlesMu.Lock()
@@ -2325,40 +2353,12 @@ func taiji_session_branch(handle C.uint64_t, throughTurn C.int32_t, errorOut **C
 		}
 		return 0
 	}
-
-	root := h.cfg.Root
-	through := int(throughTurn)
-	if through >= 0 {
-		visible := session.VisibleTurnCount(h.session.State.Messages)
-		if visible == 0 {
-			if errorOut != nil {
-				*errorOut = C.CString("session has no turns to branch")
-			}
-			return 0
-		}
-		if through >= visible {
-			through = visible - 1
-		}
-	}
-
-	br, err := session.BranchFrom(root, h.session, through)
-	if err != nil {
+	if _, err := branchSessionForHandle(h, int(throughTurn)); err != nil {
 		if errorOut != nil {
 			*errorOut = C.CString(err.Error())
 		}
 		return 0
 	}
-	if err := session.SaveDirBinding(root, h.workDir, br.State.ID); err != nil {
-		if errorOut != nil {
-			*errorOut = C.CString(err.Error())
-		}
-		return 0
-	}
-	saveLastSessionForHandle(h, root, br.State.ID, false)
-	h.mu.Lock()
-	h.setSession(br)
-	h.mu.Unlock()
-	_ = taijicfg.RegisterProject(root, h.localMode)
 	return 1
 }
 

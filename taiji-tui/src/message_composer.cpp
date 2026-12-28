@@ -374,6 +374,8 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                                 }});
         register_slash_command({"/new", "[title]", "", "Create a fresh session", "built-in",
                                 "new fresh session chat title", {}});
+        register_slash_command({"/fork", "[name]", "", "Branch from latest turn", "built-in",
+                                "fork branch session clone copy name", {}});
         slash_picker_.set_on_commit([this](const std::string&) { confirm_slash_picker_selection(); });
     }
     default_input_placeholder_ = input_options.placeholder;
