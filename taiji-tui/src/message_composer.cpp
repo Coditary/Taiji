@@ -174,10 +174,135 @@ void replace_agent_mode_chip(std::vector<ComposerChip>& chips, ComposerChip chip
 
 MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuinator::Style style,
                                  tuinator::Style focused_style, tuinator::Theme theme)
-    : palette_(theme), theme_picker_(theme), actor_picker_(theme), model_picker_(theme), thinking_picker_(theme),
-      theme_(std::move(theme)) {
+    : palette_(theme), theme_picker_(theme), actor_picker_(theme), slash_picker_(theme), model_picker_(theme),
+      thinking_picker_(theme), theme_(std::move(theme)) {
     set_test_id(taiji::ui::test_id::kComposerRoot);
     palette_.set_test_id(taiji::ui::test_id::kComposerPalette);
+    {
+        ComposerFuzzyPickerView slash_view;
+        slash_view.title = "Commands";
+        slash_view.no_matches_text = "(no matches)";
+        slash_view.show_border_footer = false;
+        slash_view.footer_rows = 0;
+        slash_view.format_row_label = [](const ComposerFuzzyPickerItem& item) {
+            return item.label.empty() ? item.line : item.label;
+        };
+        slash_view.filter_indices = [](const std::string& query,
+                                       const std::vector<ComposerFuzzyPickerItem>& items) -> std::vector<int> {
+            std::vector<int> all;
+            all.reserve(items.size());
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                all.push_back(static_cast<int>(i));
+            }
+            if (query.empty()) {
+                return all;
+            }
+            auto to_lower_ascii = [](std::string s) {
+                std::transform(s.begin(), s.end(), s.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                return s;
+            };
+            const std::string lq = to_lower_ascii(query);
+            std::vector<int> prefix_matches;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const std::string& line = items[i].line;
+                const std::string key = to_lower_ascii((!line.empty() && line[0] == '/') ? line.substr(1) : line);
+                if (key.rfind(lq, 0) == 0) {
+                    prefix_matches.push_back(static_cast<int>(i));
+                }
+            }
+            if (!prefix_matches.empty()) {
+                return prefix_matches;
+            }
+            std::vector<std::string> lines;
+            std::vector<std::string> meta;
+            lines.reserve(items.size());
+            meta.reserve(items.size());
+            for (const auto& item : items) {
+                lines.push_back(item.line);
+                meta.push_back(item.meta);
+            }
+            return skim_fuzzy_filter_indices(query, lines, meta, meta);
+        };
+        slash_view.paint_row = [](tuinator::PaintContext& ctx, const tuinator::Rect& row_rect,
+                                  const ComposerFuzzyPickerItem& item, bool active,
+                                  const tuinator::Style& row_style, const tuinator::Style& active_style) {
+            const tuinator::Style base = active ? active_style : row_style;
+            const int x = row_rect.x;
+            const int y = row_rect.y;
+            const int w = row_rect.width;
+            if (w <= 2) {
+                return;
+            }
+            constexpr int kLeftPad = 1;
+            constexpr int kChevronWidth = 2; // "▸ " or "  "
+            constexpr int kCmdColWidth = 20; // fixed column for command + optional [arg]
+
+            tuinator::Style chevron_style = base;
+            chevron_style.foreground_rgb = active ? active_style.foreground_rgb : ui_accent();
+            chevron_style.bold = active;
+            ctx.canvas.draw_text({x + kLeftPad, y}, active ? "▸ " : "  ", chevron_style);
+
+            const int cmd_x = x + kLeftPad + kChevronWidth;
+            tuinator::Style cmd_style = base;
+            cmd_style.foreground_rgb = active ? active_style.foreground_rgb : ui_accent();
+            cmd_style.bold = active;
+            ctx.canvas.draw_text({cmd_x, y}, item.line, cmd_style);
+            int after_cmd_x = cmd_x + tuinator::text_display_width(item.line);
+
+            if (!item.args.empty()) {
+                tuinator::Style arg_style = base;
+                arg_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
+                arg_style.dim = true;
+                arg_style.italic = true;
+                const std::string arg_text = " " + item.args;
+                ctx.canvas.draw_text({after_cmd_x, y}, arg_text, arg_style);
+            }
+
+            const int right_pad = 1;
+            int tag_w = 0;
+            int tag_x = x + w - right_pad;
+            if (!item.source_tag.empty()) {
+                tag_w = tuinator::text_display_width(item.source_tag);
+                if (w > kLeftPad + kChevronWidth + kCmdColWidth + tag_w + 4) {
+                    tag_x = x + w - right_pad - tag_w;
+                    tuinator::Style tag_style = base;
+                    tag_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
+                    tag_style.dim = true;
+                    ctx.canvas.draw_text({tag_x, y}, item.source_tag, tag_style);
+                } else {
+                    tag_w = 0;
+                }
+            }
+
+            const int desc_x = cmd_x + kCmdColWidth;
+            const int desc_limit = (tag_w > 0 ? tag_x - 2 : x + w - right_pad) - desc_x;
+            if (desc_limit > 0 && !item.description.empty()) {
+                tuinator::Style desc_style = base;
+                desc_style.foreground_rgb = active ? active_style.foreground_rgb : ui_secondary_text();
+                const std::size_t desc_bytes = tuinator::text_byte_length_for_width(item.description, desc_limit);
+                ctx.canvas.draw_text({desc_x, y}, item.description.substr(0, desc_bytes), desc_style);
+            }
+        };
+        slash_picker_.set_view(std::move(slash_view));
+        slash_picker_.set_panel_max_width(0);
+        register_slash_command({"/compact", "", "", "Summarize older turns", "built-in",
+                                "compact summarize older turns", {}});
+        register_slash_command({"/skills", "", "", "List or run loaded skills", "built-in",
+                                "skills list run loaded", {}});
+        register_slash_command({"/decisions", "", "", "Switch or inspect decision profile", "built-in",
+                                "decisions switch inspect profile", {}});
+        register_slash_command({"/settings", "[scope]", "scope", "Personal, project, chat, or admin", "built-in",
+                                "settings prefs scope", []() -> std::vector<SlashCommandArgOption> {
+                                    return {
+                                        {"personal", "Personal preferences & UI theme", "", "personal prefs settings"},
+                                        {"project", "Current project overrides", "", "project settings"},
+                                        {"chat", "Session-specific model & context", "", "chat settings"},
+                                        {"admin", "Global runtime & permission defaults", "", "admin settings"},
+                                    };
+                                }});
+        slash_picker_.set_on_commit([this](const std::string&) { confirm_slash_picker_selection(); });
+    }
     default_input_placeholder_ = input_options.placeholder;
     input_options.prompt = "";
     input_options.content_pad_left = 1;
@@ -194,6 +319,10 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
         }
         if (actor_picker_.is_open()) {
             confirm_actor_picker_selection();
+            return;
+        }
+        if (slash_picker_.is_open()) {
+            confirm_slash_picker_selection();
             return;
         }
         if (model_picker_.is_open()) {
@@ -334,6 +463,15 @@ void MessageComposer::notify_input_changed(const std::string& value) {
         mark_dirty();
         return;
     }
+    if (slash_picker_.is_open()) {
+        if (value.empty() || value[0] != '/') {
+            close_slash_picker();
+            slash_picker_dismissed_ = false;
+        } else {
+            update_slash_picker_for_input(value);
+            return;
+        }
+    }
     sync_trigger_from_input();
     if (input_ != nullptr) {
         const int h = input_->preferred_size().height;
@@ -346,7 +484,8 @@ void MessageComposer::notify_input_changed(const std::string& value) {
 }
 
 void MessageComposer::refresh_locale_strings() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || slash_picker_.is_open() ||
+        model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     const std::string ph = ui_tr("common", "composer.placeholder");
@@ -355,6 +494,8 @@ void MessageComposer::refresh_locale_strings() {
 
 void MessageComposer::clear_after_send() {
     close_actor_picker();
+    close_slash_picker();
+    slash_picker_dismissed_ = false;
     chips_.clear();
     image_attachments_.clear();
     pending_cot_.clear();
@@ -396,6 +537,8 @@ tuinator::Size MessageComposer::preferred_size() const {
         h += std::min(thinking_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     } else if (actor_picker_.is_open()) {
         h += std::min(actor_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
+    } else if (slash_picker_.is_open()) {
+        h += std::min(slash_picker_.preferred_size(42).height, kMaxComposerOverlayPrefHeight);
     }
     return {0, h};
 }
@@ -424,6 +567,8 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         overlay_h = thinking_picker_.preferred_size(stream.width).height;
     } else if (actor_picker_.is_open()) {
         overlay_h = actor_picker_.preferred_size(stream.width).height;
+    } else if (slash_picker_.is_open()) {
+        overlay_h = slash_picker_.preferred_size(stream.width).height;
     }
     overlay_h = std::min(overlay_h, kMaxComposerOverlayPrefHeight);
 
@@ -440,6 +585,7 @@ void MessageComposer::layout(tuinator::Rect bounds) {
 
     theme_picker_bounds_ = {};
     actor_picker_bounds_ = {};
+    slash_picker_bounds_ = {};
     model_picker_bounds_ = {};
     thinking_picker_bounds_ = {};
     if (theme_picker_.is_open() && overlay_slot_h > 0) {
@@ -453,6 +599,12 @@ void MessageComposer::layout(tuinator::Rect bounds) {
         actor_picker_.layout(actor_picker_bounds_);
     } else {
         actor_picker_.layout({0, 0, 0, 0});
+    }
+    if (slash_picker_.is_open() && overlay_slot_h > 0) {
+        slash_picker_bounds_ = {stream.x, overlay_y, stream.width, overlay_slot_h};
+        slash_picker_.layout(slash_picker_bounds_);
+    } else {
+        slash_picker_.layout({0, 0, 0, 0});
     }
     if (model_picker_.is_open() && overlay_slot_h > 0) {
         model_picker_bounds_ = {stream.x, overlay_y, stream.width, overlay_slot_h};
@@ -1242,6 +1394,10 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
         paint_in_bounds(actor_picker_bounds_,
                         [&](tuinator::PaintContext& child_ctx) { actor_picker_.paint(child_ctx); });
     }
+    if (slash_picker_.is_open()) {
+        paint_in_bounds(slash_picker_bounds_,
+                        [&](tuinator::PaintContext& child_ctx) { slash_picker_.paint(child_ctx); });
+    }
 
     const bool has_inside_attachments = image_attachments_bounds_.height > 0 || chips_bounds_.height > 0;
     const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
@@ -1376,7 +1532,8 @@ void MessageComposer::set_vim_key_intercept(VimKeyIntercept handler) {
 }
 
 void MessageComposer::sync_palette_key_intercept() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || slash_picker_.is_open() ||
+        model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     if (palette_.is_open()) {
@@ -1415,6 +1572,38 @@ bool MessageComposer::handle_event(const tuinator::Event& event) {
                     picker_local.y < actor_picker_bounds_.height) {
                     const int delta = mouse->action == tuinator::MouseAction::WheelUp ? -1 : 1;
                     actor_picker_.move_selection(delta);
+                    mark_dirty();
+                    return true;
+                }
+            }
+        }
+    }
+
+    if (slash_picker_.is_open()) {
+        if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+            if (route_slash_picker_key(*key)) {
+                mark_dirty();
+                return true;
+            }
+        }
+        if (const auto* mouse = std::get_if<tuinator::MouseEvent>(&event)) {
+            if (mouse->button == tuinator::MouseButton::Left && mouse->action == tuinator::MouseAction::Release) {
+                int visible_row = -1;
+                const tuinator::Point picker_local{mouse->position.x - slash_picker_bounds_.x,
+                                                   mouse->position.y - slash_picker_bounds_.y};
+                if (slash_picker_.hit_test_row(picker_local, visible_row)) {
+                    slash_picker_.select_visible_row(visible_row);
+                    confirm_slash_picker_selection();
+                    return true;
+                }
+            }
+            if (mouse->action == tuinator::MouseAction::WheelUp || mouse->action == tuinator::MouseAction::WheelDown) {
+                const tuinator::Point picker_local{mouse->position.x - slash_picker_bounds_.x,
+                                                   mouse->position.y - slash_picker_bounds_.y};
+                if (picker_local.x >= 0 && picker_local.y >= 0 && picker_local.x < slash_picker_bounds_.width &&
+                    picker_local.y < slash_picker_bounds_.height) {
+                    const int delta = mouse->action == tuinator::MouseAction::WheelUp ? -1 : 1;
+                    slash_picker_.move_selection(delta);
                     mark_dirty();
                     return true;
                 }
@@ -1681,7 +1870,9 @@ tuinator::Widget* MessageComposer::hit_test_focusable(tuinator::Point point) {
     if (palette_.is_open()) {
         return this;
     }
-    if ((theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) && input_ != nullptr) {
+    if ((theme_picker_.is_open() || actor_picker_.is_open() || slash_picker_.is_open() || model_picker_.is_open() ||
+         thinking_picker_.is_open()) &&
+        input_ != nullptr) {
         return input_->hit_test_focusable(point);
     }
     if (input_ != nullptr) {
@@ -1881,7 +2072,8 @@ bool MessageComposer::route_actor_picker_key(const tuinator::KeyPress& key) {
 }
 
 void MessageComposer::sync_actor_mention_from_input() {
-    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || slash_picker_.is_open() ||
+        model_picker_.is_open() || thinking_picker_.is_open()) {
         return;
     }
     const std::string& value = input_->value();
@@ -1945,6 +2137,8 @@ void MessageComposer::sync_trigger_from_input() {
     const std::string& value = input_->value();
     if (value.empty()) {
         close_actor_picker();
+        close_slash_picker();
+        slash_picker_dismissed_ = false;
         return;
     }
     if (value[0] == '/') {
@@ -1956,8 +2150,11 @@ void MessageComposer::sync_trigger_from_input() {
             }
             mark_layout_dirty();
         }
+        sync_slash_picker_from_input();
         return;
     }
+    slash_picker_dismissed_ = false;
+    close_slash_picker();
     if (palette_.is_open()) {
         palette_.close();
         if (on_palette_open_changed_) {
@@ -1969,7 +2166,8 @@ void MessageComposer::sync_trigger_from_input() {
 }
 
 void MessageComposer::open_palette_with_trigger(const std::string& filter) {
-    if (theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open()) {
+    if (theme_picker_.is_open() || actor_picker_.is_open() || slash_picker_.is_open() || model_picker_.is_open() ||
+        thinking_picker_.is_open()) {
         return;
     }
     close_actor_picker();
@@ -2404,6 +2602,7 @@ void MessageComposer::open_model_picker(std::vector<ComposerFuzzyPickerItem> ite
         return;
     }
     close_actor_picker();
+    close_slash_picker();
     stashed_input_ = input_->value();
     stashed_model_label_ = input_->model_label();
     stashed_provider_label_ = input_->provider_label();
@@ -2530,6 +2729,7 @@ void MessageComposer::open_thinking_picker(std::vector<ComposerFuzzyPickerItem> 
         return;
     }
     close_actor_picker();
+    close_slash_picker();
     stashed_input_ = input_->value();
     stashed_model_label_ = input_->model_label();
     stashed_provider_label_ = input_->provider_label();
@@ -2630,6 +2830,7 @@ void MessageComposer::open_theme_picker(const std::string& active_theme_id) {
         return;
     }
     close_actor_picker();
+    close_slash_picker();
     theme_revert_id_ = active_theme_id;
     stashed_input_ = input_->value();
     stashed_model_label_ = input_->model_label();
@@ -2922,6 +3123,185 @@ bool MessageComposer::try_consume_paste_event(const std::string& pasted) {
     }
 
     return false;
+}
+
+void MessageComposer::register_slash_command(SlashCommandSpec spec) {
+    for (auto& existing : slash_commands_) {
+        if (existing.name == spec.name) {
+            existing = std::move(spec);
+            return;
+        }
+    }
+    slash_commands_.push_back(std::move(spec));
+}
+
+void MessageComposer::update_slash_picker_for_input(const std::string& value) {
+    const std::size_t sp = value.find_first_of(" \t\n");
+    if (sp != std::string::npos) {
+        // Stage 2: argument / enum completion for commands with an arg_provider.
+        const std::string cmd_name = value.substr(0, sp);
+        const std::size_t arg_start = value.find_first_not_of(" \t", sp);
+        const std::string arg_query = arg_start == std::string::npos ? std::string{} : value.substr(arg_start);
+        const SlashCommandSpec* spec = nullptr;
+        for (const auto& s : slash_commands_) {
+            if (s.name == cmd_name && s.arg_provider) {
+                spec = &s;
+                break;
+            }
+        }
+        if (spec == nullptr) {
+            close_slash_picker();
+            return;
+        }
+        if (slash_picker_mode_ != cmd_name) {
+            slash_picker_mode_ = cmd_name;
+            const std::string label = spec->arg_label.empty() ? "arg" : spec->arg_label;
+            slash_picker_.set_title(cmd_name + " › " + label);
+            std::vector<ComposerFuzzyPickerItem> items;
+            for (const auto& opt : spec->arg_provider()) {
+                items.push_back({cmd_name + " " + opt.value, opt.value,
+                                 opt.meta.empty() ? opt.value + " " + opt.description : opt.meta, opt.value, "",
+                                 opt.description, opt.source_tag});
+            }
+            slash_picker_.set_items(std::move(items));
+        }
+        slash_picker_.set_filter(arg_query);
+        mark_layout_dirty();
+        mark_dirty();
+        return;
+    }
+
+    // Stage 1: strictly top-level commands (subcommands live in the Stage 2 drill-down menu).
+    const std::string query = value.size() > 1 ? value.substr(1) : std::string{};
+    if (!slash_picker_mode_.empty()) {
+        slash_picker_mode_.clear();
+        slash_picker_.set_title("Commands");
+        std::vector<ComposerFuzzyPickerItem> items;
+        for (const auto& spec : slash_commands_) {
+            items.push_back({spec.name, spec.name, spec.meta, spec.name, spec.args, spec.description,
+                             spec.source_tag});
+        }
+        slash_picker_.set_items(std::move(items));
+    }
+    slash_picker_.set_filter(query);
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void MessageComposer::sync_slash_picker_from_input() {
+    if (input_ == nullptr || theme_picker_.is_open() || actor_picker_.is_open() || model_picker_.is_open() ||
+        thinking_picker_.is_open() || palette_.is_open()) {
+        return;
+    }
+    const std::string& value = input_->value();
+    if (value.empty() || value[0] != '/') {
+        slash_picker_dismissed_ = false;
+        close_slash_picker();
+        return;
+    }
+    if (slash_picker_dismissed_) {
+        return;
+    }
+    const std::size_t sp = value.find_first_of(" \t\n");
+    if (sp != std::string::npos) {
+        const std::string cmd_name = value.substr(0, sp);
+        bool has_provider = false;
+        for (const auto& s : slash_commands_) {
+            if (s.name == cmd_name && s.arg_provider) {
+                has_provider = true;
+                break;
+            }
+        }
+        if (!has_provider) {
+            close_slash_picker();
+            return;
+        }
+    }
+    if (!slash_picker_.is_open()) {
+        // Force a fresh Stage 1 / Stage 2 item load on open.
+        slash_picker_mode_ = "__unset__";
+        slash_picker_.open();
+        input_->set_composer_intercept_key(
+            [this](const tuinator::KeyPress& key) { return route_slash_picker_key(key); });
+        if (on_palette_open_changed_) {
+            on_palette_open_changed_(true);
+        }
+        mark_layout_dirty();
+    }
+    update_slash_picker_for_input(value);
+}
+
+void MessageComposer::close_slash_picker() {
+    if (!slash_picker_.is_open()) {
+        return;
+    }
+    slash_picker_.close();
+    slash_picker_mode_.clear();
+    if (input_ != nullptr && !theme_picker_.is_open() && !actor_picker_.is_open() && !model_picker_.is_open() &&
+        !thinking_picker_.is_open()) {
+        input_->set_composer_intercept_key({});
+        sync_palette_key_intercept();
+    }
+    if (!palette_.is_open() && !theme_picker_.is_open() && !actor_picker_.is_open() && on_palette_open_changed_) {
+        on_palette_open_changed_(false);
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void MessageComposer::confirm_slash_picker_selection() {
+    if (!slash_picker_.is_open()) {
+        return;
+    }
+    const std::string cmd = slash_picker_.selected_id();
+    if (cmd.empty()) {
+        return;
+    }
+    slash_picker_dismissed_ = false;
+    close_slash_picker();
+    clear_after_send();
+    if (on_submit_) {
+        on_submit_(cmd);
+    }
+}
+
+bool MessageComposer::route_slash_picker_key(const tuinator::KeyPress& key) {
+    if (!slash_picker_.is_open()) {
+        return false;
+    }
+    if (key.key == tuinator::Key::Tab && !key.shift) {
+        const std::string cmd = slash_picker_.selected_id();
+        if (cmd.empty()) {
+            return true;
+        }
+        // Stage 1 -> Stage 2: if the selected command takes arguments, insert trailing space and stay open.
+        if (slash_picker_mode_.empty() && cmd.find(' ') == std::string::npos) {
+            for (const auto& spec : slash_commands_) {
+                if (spec.name == cmd && spec.arg_provider) {
+                    const std::string next = cmd + " ";
+                    if (input_ != nullptr) {
+                        input_->set_value(next);
+                    }
+                    update_slash_picker_for_input(next);
+                    return true;
+                }
+            }
+        }
+        slash_picker_dismissed_ = true;
+        close_slash_picker();
+        if (input_ != nullptr) {
+            input_->set_value(cmd);
+        }
+        mark_dirty();
+        return true;
+    }
+    return composer_fuzzy_picker_route_key(
+        key, slash_picker_,
+        [this]() {
+            slash_picker_dismissed_ = true;
+            close_slash_picker();
+        },
+        [this]() { confirm_slash_picker_selection(); });
 }
 
 bool MessageComposer::try_paste_shortcut(const tuinator::KeyPress& key) {

@@ -334,6 +334,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_image_path_from_paste.cpp
         tests/components/test_model_picker.cpp
         tests/components/test_thinking_picker.cpp
+        tests/components/test_slash_picker.cpp
         tests/components/test_settings_cycle_arrows.cpp
         tests/components/test_settings_redesign.cpp
         tests/components/test_search_modal.cpp

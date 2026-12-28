@@ -13,6 +13,7 @@ inline constexpr const char* kComposerPromptInput = "composer.prompt.input";
 inline constexpr const char* kComposerPalette = "composer.palette";
 inline constexpr const char* kComposerThemePicker = "composer.theme-picker";
 inline constexpr const char* kComposerActorPicker = "composer.actor-picker";
+inline constexpr const char* kComposerSlashPicker = "composer.slash-picker";
 inline constexpr const char* kComposerPlus = "composer.prompt.plus";
 inline constexpr const char* kComposerModelTrigger = "composer.model-trigger";
 inline constexpr const char* kComposerSubmit = "composer.submit";

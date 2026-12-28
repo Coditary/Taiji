@@ -1453,13 +1453,15 @@ void ChatApp::set_root() {
         // Floating + Attach & Tools menu does NOT shift or resize the chat feed / TAIJI splash.
         if (message_composer_ != nullptr &&
             (message_composer_->is_theme_picker_open() || message_composer_->is_model_picker_open() ||
-             message_composer_->is_thinking_picker_open() || message_composer_->is_actor_picker_open())) {
+             message_composer_->is_thinking_picker_open() || message_composer_->is_actor_picker_open() ||
+             message_composer_->is_slash_picker_open())) {
             sync_prompt_and_chat_layout();
         }
         if (message_composer_ != nullptr && !message_composer_->is_theme_picker_open()) {
             refresh_input_model_info();
             focus_input();
         }
+        refresh_status_footer();
         app_.repaint_all();
     });
     message_composer_->set_on_theme_preview([this](const std::string& theme_id) {
@@ -1695,6 +1697,15 @@ void ChatApp::set_root() {
             message_composer_ != nullptr && message_composer_->is_actor_picker_open();
         if (actor_picker_open) {
             if (message_composer_->route_actor_picker_key(*key)) {
+                message_composer_->mark_dirty();
+                app_.repaint_all();
+                return true;
+            }
+        }
+        const bool slash_picker_open =
+            message_composer_ != nullptr && message_composer_->is_slash_picker_open();
+        if (slash_picker_open) {
+            if (message_composer_->route_slash_picker_key(*key)) {
                 message_composer_->mark_dirty();
                 app_.repaint_all();
                 return true;
@@ -3503,19 +3514,19 @@ void ChatApp::submit_message(const std::string& text) {
         handle_decisions_command();
         return;
     }
-    if (trimmed == "/settings" || trimmed == "/prefs") {
+    if (trimmed == "/settings" || trimmed == "/settings personal" || trimmed == "/prefs") {
         open_settings_surface(SettingsModal::Surface::Personal);
         return;
     }
-    if (trimmed == "/project settings") {
+    if (trimmed == "/settings project" || trimmed == "/project-settings" || trimmed == "/project settings") {
         open_settings_surface(SettingsModal::Surface::Project);
         return;
     }
-    if (trimmed == "/chat settings") {
+    if (trimmed == "/settings chat" || trimmed == "/chat-settings" || trimmed == "/chat settings") {
         open_settings_surface(SettingsModal::Surface::Chat);
         return;
     }
-    if (trimmed == "/admin") {
+    if (trimmed == "/settings admin" || trimmed == "/admin") {
         open_settings_surface(SettingsModal::Surface::Admin);
         return;
     }
@@ -5715,6 +5726,20 @@ bool ChatApp::handle_global_keypress(const tuinator::KeyPress& key) {
 
 void ChatApp::refresh_status_footer() {
     if (status_footer_ == nullptr) {
+        return;
+    }
+
+    if (message_composer_ != nullptr && message_composer_->is_slash_picker_open()) {
+        if (taiji_handle_ == 0) {
+            status_footer_->set_path("");
+        } else {
+            char* work_dir = taiji_work_dir(taiji_handle_);
+            status_footer_->set_path(work_dir != nullptr ? work_dir : "");
+            if (work_dir != nullptr) {
+                std::free(work_dir);
+            }
+        }
+        status_footer_->set_status("↑↓ navigate  ·  Tab complete  ·  Enter run  ·  Esc close");
         return;
     }
 

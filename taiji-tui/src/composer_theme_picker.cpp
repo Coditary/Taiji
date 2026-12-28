@@ -60,7 +60,7 @@ void ComposerThemePicker::sync_view() {
                                    const tuinator::Style& panel_fill) {
             tuinator::Style draft = ui_resolve_main_text(ui_secondary_style(theme_));
             draft.dim = true;
-            draft.background_rgb = ui_input_chrome_fill();
+            draft.background_rgb = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
             const std::string draft_line = ui_tr("common", "theme_picker.draft_saved");
             const std::string draft_display =
                 draft_line.empty() ? "Draft saved — Esc restores your message" : draft_line;

@@ -4,6 +4,7 @@
 #include "ui_theme.hpp"
 
 ComposerActorPicker::ComposerActorPicker(tuinator::Theme theme) : picker_(std::move(theme)) {
+    picker_.set_panel_max_width(0);
     picker_.set_on_commit([this](const std::string& id) {
         if (on_commit_) {
             on_commit_(id);

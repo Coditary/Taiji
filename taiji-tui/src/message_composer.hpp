@@ -5,6 +5,7 @@
 #include "composer_image_clipboard.hpp"
 #include "composer_palette.hpp"
 #include "composer_actor_picker.hpp"
+#include "composer_fuzzy_picker.hpp"
 #include "composer_model_picker.hpp"
 #include "composer_thinking_picker.hpp"
 #include "composer_theme_picker.hpp"
@@ -19,6 +20,25 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+/// One dynamic or enum completion entry for a slash command argument (e.g. `/settings › scope`).
+struct SlashCommandArgOption {
+    std::string value;
+    std::string description;
+    std::string source_tag;
+    std::string meta;
+};
+
+/// Declarative command spec powering Stage 1 (commands) and Stage 2 (argument) autocomplete.
+struct SlashCommandSpec {
+    std::string name;
+    std::string args;
+    std::string arg_label;
+    std::string description;
+    std::string source_tag;
+    std::string meta;
+    std::function<std::vector<SlashCommandArgOption>()> arg_provider;
+};
 
 struct MessageComposerHostContext {
     uint64_t taiji_handle = 0;
@@ -77,10 +97,11 @@ class MessageComposer : public tuinator::Widget {
     bool is_model_picker_open() const { return model_picker_.is_open(); }
     bool is_thinking_picker_open() const { return thinking_picker_.is_open(); }
     bool is_actor_picker_open() const { return actor_picker_.is_open(); }
+    bool is_slash_picker_open() const { return slash_picker_.is_open(); }
     bool is_palette_open() const { return palette_.is_open(); }
     bool is_composer_overlay_open() const {
         return palette_.is_open() || theme_picker_.is_open() || actor_picker_.is_open() ||
-               model_picker_.is_open() || thinking_picker_.is_open();
+               slash_picker_.is_open() || model_picker_.is_open() || thinking_picker_.is_open();
     }
     bool route_palette_key(const tuinator::KeyPress& key);
     /// Theme-picker list navigation (also used from global key preprocess while the overlay is open).
@@ -89,7 +110,9 @@ class MessageComposer : public tuinator::Widget {
     bool route_thinking_picker_key(const tuinator::KeyPress& key);
     /// Letters and backspace edit the prompt query even when the text field is not focused yet.
     bool insert_picker_query_key(const tuinator::KeyPress& key);
+    void register_slash_command(SlashCommandSpec spec);
     bool route_actor_picker_key(const tuinator::KeyPress& key);
+    bool route_slash_picker_key(const tuinator::KeyPress& key);
     static bool theme_picker_navigation_key(const tuinator::KeyPress& key);
 
     void tick(int dt_ms);
@@ -188,10 +211,14 @@ class MessageComposer : public tuinator::Widget {
     bool submit_hit(tuinator::Point local) const;
     void sync_trigger_from_input();
     void sync_actor_mention_from_input();
+    void sync_slash_picker_from_input();
+    void update_slash_picker_for_input(const std::string& value);
     void sync_palette_key_intercept();
     void rebuild_actor_picker_entries();
     void close_actor_picker();
+    void close_slash_picker();
     void confirm_actor_picker_selection();
+    void confirm_slash_picker_selection();
     void confirm_model_picker_selection();
     void confirm_thinking_picker_selection();
     void confirm_theme_picker_selection();
@@ -203,6 +230,7 @@ class MessageComposer : public tuinator::Widget {
     ComposerPalette palette_;
     ComposerThemePicker theme_picker_;
     ComposerActorPicker actor_picker_;
+    ComposerFuzzyPicker slash_picker_;
     ComposerModelPicker model_picker_;
     ComposerThinkingPicker thinking_picker_;
     std::vector<ComposerChip> chips_;
@@ -266,11 +294,15 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect image_attachments_bounds_{};
     tuinator::Rect theme_picker_bounds_{};
     tuinator::Rect actor_picker_bounds_{};
+    tuinator::Rect slash_picker_bounds_{};
     tuinator::Rect model_picker_bounds_{};
     tuinator::Rect thinking_picker_bounds_{};
     std::function<void(const std::string&)> on_model_picked_;
     std::function<void(const std::string&)> on_thinking_picked_;
     std::size_t actor_mention_at_ = std::string::npos;
+    std::vector<SlashCommandSpec> slash_commands_;
+    std::string slash_picker_mode_;
+    bool slash_picker_dismissed_ = false;
     int layout_input_height_ = 3;
 
     tuinator::Theme theme_;

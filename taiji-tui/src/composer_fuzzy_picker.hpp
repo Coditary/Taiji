@@ -13,6 +13,10 @@ struct ComposerFuzzyPickerItem {
     std::string meta;
     /// If empty, `line` is shown in the list.
     std::string label;
+    /// Optional structured columns for rich command rows (e.g. slash command picker).
+    std::string args;
+    std::string description;
+    std::string source_tag;
 };
 
 struct ComposerFuzzyPickerView {
@@ -20,11 +24,23 @@ struct ComposerFuzzyPickerView {
     std::string no_matches_text = "(no matches)";
     /// Extra hint on the bottom border (e.g. "  Tab").
     std::string footer_suffix;
+    bool show_border_footer = true;
     int header_rows = 0;
+    int footer_rows = 0;
     std::function<void(tuinator::PaintContext& ctx, const tuinator::Rect& inner, int y, int inner_w,
                        const tuinator::Style& panel_fill)>
         paint_header;
+    std::function<void(tuinator::PaintContext& ctx, const tuinator::Rect& row_rect,
+                       const ComposerFuzzyPickerItem& item, bool active, const tuinator::Style& row_style,
+                       const tuinator::Style& active_style)>
+        paint_row;
+    std::function<void(tuinator::PaintContext& ctx, const tuinator::Rect& inner, int y, int inner_w,
+                       const tuinator::Style& panel_fill, int selected_index, int total_count)>
+        paint_footer;
     std::function<std::string(const ComposerFuzzyPickerItem& item)> format_row_label;
+    /// Optional custom matcher/ranker; when empty, uses skim fuzzy matching across line/meta.
+    std::function<std::vector<int>(const std::string& query, const std::vector<ComposerFuzzyPickerItem>& items)>
+        filter_indices;
 };
 
 /// Shared fuzzy list overlay used by theme picker, @-mention picker, and similar UIs.
@@ -37,6 +53,7 @@ class ComposerFuzzyPicker {
     void close();
 
     void set_view(ComposerFuzzyPickerView view);
+    void set_title(std::string title) { view_.title = std::move(title); }
     void set_items(std::vector<ComposerFuzzyPickerItem> items);
     void set_filter(const std::string& query);
     void set_initial_selection_id(const std::string& id);

@@ -45,6 +45,11 @@ message_composer:
           trigger: "@"
           title: "Context"
           sources: [actors, context_packs, workspace_files]
+        - id: slash_picker
+          test_id: composer.slash-picker
+          trigger: "/"
+          title: "Commands"
+          features: [fuzzy_filter, execute_on_confirm]
         - id: composer_palette
           test_id: composer.palette
           trigger: "plus_button"

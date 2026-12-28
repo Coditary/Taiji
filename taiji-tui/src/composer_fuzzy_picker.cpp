@@ -22,13 +22,14 @@ void draw_bottom_border_caption(tuinator::PaintContext& ctx, const tuinator::Rec
     const int y = panel.y + panel.height - 1;
     const int text_w = tuinator::text_display_width(text);
     const int x = panel.x + panel.width - 2 - text_w;
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
     tuinator::Style erase = frame;
-    erase.background_rgb = ui_input_chrome_fill();
+    erase.background_rgb = surface_bg;
     ctx.canvas.fill_rect({x - 1, y, text_w + 2, 1}, ' ', erase);
     tuinator::Style label = frame;
     label.dim = true;
     label.foreground_rgb = ui_secondary_text();
-    label.background_rgb = ui_input_chrome_fill();
+    label.background_rgb = surface_bg;
     ctx.canvas.draw_text({x, y}, text, label);
 }
 
@@ -54,32 +55,36 @@ void ComposerFuzzyPicker::set_items(std::vector<ComposerFuzzyPickerItem> items) 
 
 void ComposerFuzzyPicker::rebuild_filter(bool preview) {
     filtered_.clear();
-    std::vector<std::string> lines;
-    std::vector<std::string> meta;
-    lines.reserve(items_.size());
-    meta.reserve(items_.size());
-    for (const ComposerFuzzyPickerItem& item : items_) {
-        lines.push_back(item.line);
-        meta.push_back(item.meta);
-    }
-    filtered_ = skim_fuzzy_filter_indices(filter_, lines, meta, meta);
-    auto mention_rank = [](const std::string& id) {
-        if (id.rfind("actor.", 0) == 0) {
-            return 0;
+    if (view_.filter_indices) {
+        filtered_ = view_.filter_indices(filter_, items_);
+    } else {
+        std::vector<std::string> lines;
+        std::vector<std::string> meta;
+        lines.reserve(items_.size());
+        meta.reserve(items_.size());
+        for (const ComposerFuzzyPickerItem& item : items_) {
+            lines.push_back(item.line);
+            meta.push_back(item.meta);
         }
-        if (id.rfind("pack.", 0) == 0) {
+        filtered_ = skim_fuzzy_filter_indices(filter_, lines, meta, meta);
+        auto mention_rank = [](const std::string& id) {
+            if (id.rfind("actor.", 0) == 0) {
+                return 0;
+            }
+            if (id.rfind("pack.", 0) == 0) {
+                return 1;
+            }
+            if (id.rfind("file.", 0) == 0) {
+                return 2;
+            }
             return 1;
-        }
-        if (id.rfind("file.", 0) == 0) {
-            return 2;
-        }
-        return 1;
-    };
-    std::stable_sort(filtered_.begin(), filtered_.end(), [&](int a, int b) {
-        const std::string& id_a = items_[static_cast<std::size_t>(a)].id;
-        const std::string& id_b = items_[static_cast<std::size_t>(b)].id;
-        return mention_rank(id_a) < mention_rank(id_b);
-    });
+        };
+        std::stable_sort(filtered_.begin(), filtered_.end(), [&](int a, int b) {
+            const std::string& id_a = items_[static_cast<std::size_t>(a)].id;
+            const std::string& id_b = items_[static_cast<std::size_t>(b)].id;
+            return mention_rank(id_a) < mention_rank(id_b);
+        });
+    }
     if (selected_ >= static_cast<int>(filtered_.size())) {
         selected_ = std::max(0, static_cast<int>(filtered_.size()) - 1);
     }
@@ -192,7 +197,7 @@ int ComposerFuzzyPicker::visible_list_rows(int panel_h) const {
     if (panel_h <= 0) {
         return 1;
     }
-    return std::max(1, panel_h - 2 - view_.header_rows);
+    return std::max(1, panel_h - 2 - view_.header_rows - view_.footer_rows);
 }
 
 int ComposerFuzzyPicker::panel_height(int max_rows) const {
@@ -201,8 +206,8 @@ int ComposerFuzzyPicker::panel_height(int max_rows) const {
     }
     const int row_count = std::max(1, static_cast<int>(filtered_.empty() ? 1 : filtered_.size()));
     const int visible = std::min(std::min(max_rows, kPanelMaxListRows), row_count);
-    const int inner = view_.header_rows + visible;
-    return std::min(kPanelMaxListRows + view_.header_rows + 2, inner + 2);
+    const int inner = view_.header_rows + visible + view_.footer_rows;
+    return std::min(kPanelMaxListRows + view_.header_rows + view_.footer_rows + 2, inner + 2);
 }
 
 tuinator::Rect ComposerFuzzyPicker::panel_rect() const {
@@ -243,9 +248,10 @@ void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
         return;
     }
 
+    const tuinator::Rgb surface_bg = ui_corners_rounded() ? ui_main_bg() : ui_input_chrome_fill();
     const tuinator::BorderGlyphs border = tuinator::unicode_rounded_border_glyphs();
     tuinator::Style frame = theme_.label;
-    frame.background_rgb = ui_input_chrome_fill();
+    frame.background_rgb = surface_bg;
     frame.foreground_rgb = ui_border_chrome();
     ctx.canvas.draw_box(panel, frame, border);
 
@@ -254,17 +260,17 @@ void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
     const int inner_w = panel.width - 2;
 
     tuinator::Style panel_fill = ui_overlay_panel_style();
-    panel_fill.background_rgb = ui_input_chrome_fill();
+    panel_fill.background_rgb = surface_bg;
     ctx.canvas.fill_rect({inner_x, inner_y, inner_w, panel.height - 2}, ' ', panel_fill);
 
     tuinator::Style caption = ui_resolve_main_text(theme_.heading);
     caption.bold = true;
-    caption.background_rgb = ui_input_chrome_fill();
+    caption.background_rgb = surface_bg;
     const std::string& picker_title = view_.title;
     ctx.canvas.draw_text({panel.x + 2, panel.y}, " " + picker_title + " ", caption);
 
     tuinator::Style row_style = ui_resolve_main_text(theme_.label);
-    row_style.background_rgb = ui_input_chrome_fill();
+    row_style.background_rgb = surface_bg;
     tuinator::Style row_active = row_style;
     row_active.background_rgb = ui_list_active_bg();
     row_active.foreground_rgb = ui_list_active_fg();
@@ -283,6 +289,11 @@ void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
         empty.dim = true;
         ctx.canvas.fill_rect({inner_x, list_y, inner_w, 1}, ' ', panel_fill);
         ctx.canvas.draw_text({inner_x, list_y}, " " + view_.no_matches_text, empty);
+        if (view_.paint_footer && view_.footer_rows > 0) {
+            const int footer_y = panel.y + panel.height - 1 - view_.footer_rows;
+            view_.paint_footer(ctx, {inner_x, footer_y, inner_w, view_.footer_rows}, footer_y, inner_w, panel_fill,
+                               0, 0);
+        }
         return;
     }
 
@@ -296,18 +307,40 @@ void ComposerFuzzyPicker::paint(tuinator::PaintContext& ctx) const {
         const tuinator::Style row_bg = active ? row_active : panel_fill;
         ctx.canvas.fill_rect({inner_x, list_y + row, inner_w, 1}, ' ', row_bg);
 
-        tuinator::Style label_style = active ? row_active : row_style;
-        const std::string label = view_.format_row_label(item);
-        const std::size_t label_bytes = tuinator::text_byte_length_for_width(label, inner_w);
-        ctx.canvas.draw_text({inner_x, list_y + row}, label.substr(0, label_bytes), label_style);
+        if (view_.paint_row) {
+            view_.paint_row(ctx, {inner_x, list_y + row, inner_w, 1}, item, active, row_style, row_active);
+        } else {
+            tuinator::Style label_style = active ? row_active : row_style;
+            const std::string label = view_.format_row_label(item);
+            const std::size_t label_bytes = tuinator::text_byte_length_for_width(label, inner_w);
+            ctx.canvas.draw_text({inner_x, list_y + row}, label.substr(0, label_bytes), label_style);
+        }
     }
 
-    std::string scroll_text = std::to_string(selected_ + 1) + "/" + std::to_string(filtered_.size());
-    if (static_cast<int>(filtered_.size()) > max_rows) {
-        scroll_text += "  ↑↓";
+    if (view_.paint_footer && view_.footer_rows > 0) {
+        const int footer_y = panel.y + panel.height - 1 - view_.footer_rows;
+        view_.paint_footer(ctx, {inner_x, footer_y, inner_w, view_.footer_rows}, footer_y, inner_w, panel_fill,
+                           selected_, static_cast<int>(filtered_.size()));
     }
-    scroll_text += view_.footer_suffix;
-    draw_bottom_border_caption(ctx, panel, scroll_text, frame);
+
+    const std::string count_text = std::to_string(selected_ + 1) + "/" + std::to_string(filtered_.size());
+    if (view_.show_border_footer) {
+        std::string scroll_text = count_text;
+        if (static_cast<int>(filtered_.size()) > max_rows) {
+            scroll_text += "  ↑↓";
+        }
+        scroll_text += view_.footer_suffix;
+        draw_bottom_border_caption(ctx, panel, scroll_text, frame);
+    } else if (panel.width > 4) {
+        const int count_w = tuinator::text_display_width(count_text);
+        const int count_x = panel.x + panel.width - 2 - count_w;
+        tuinator::Style count_style = frame;
+        count_style.dim = true;
+        count_style.foreground_rgb = ui_secondary_text();
+        count_style.background_rgb = surface_bg;
+        ctx.canvas.fill_rect({count_x - 1, panel.y, count_w + 2, 1}, ' ', count_style);
+        ctx.canvas.draw_text({count_x, panel.y}, count_text, count_style);
+    }
 }
 
 bool ComposerFuzzyPicker::move_selection(int delta) {
