@@ -1477,6 +1477,7 @@ void ChatApp::set_root() {
         app_.invalidate();
     });
     message_composer_->set_host_context([this]() { return build_message_composer_context(); });
+    message_composer_->set_on_plan_handoff([this](const std::string& command) { submit_message(command); });
     bind_slash_model_think_commands();
     message_composer_->set_async_image_attach(true);
     message_composer_->set_on_request_async_pick([this](const std::string& kind) {
@@ -1664,6 +1665,9 @@ void ChatApp::set_root() {
     composer_switch_ = composer_switch.get();
     if (input_ != nullptr) {
         input_->set_quick_key_handler([this](const tuinator::KeyPress& key) {
+            if (message_composer_ != nullptr && message_composer_->route_plan_handoff_key(key)) {
+                return true;
+            }
             if (message_composer_ != nullptr && message_composer_->try_paste_shortcut(key)) {
                 return true;
             }
@@ -3776,6 +3780,27 @@ static std::optional<std::string> parse_slash_command_arg(const std::string& tex
     return std::nullopt;
 }
 
+static std::optional<std::string> parse_plan_command_task(const std::string& text) {
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const std::string raw = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const auto begin = raw.find_first_not_of(" \t\r");
+        if (begin != std::string::npos) {
+            const auto last = raw.find_last_not_of(" \t\r");
+            const std::string line = raw.substr(begin, last - begin + 1);
+            if (const auto task = parse_slash_command_arg(line, "/plan"); task.has_value()) {
+                return task;
+            }
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return std::nullopt;
+}
+
 static std::optional<std::string> parse_fork_command_name(const std::string& text) {
     if (const auto name = parse_slash_command_arg(text, "/fork"); name.has_value()) {
         return name;
@@ -3788,6 +3813,26 @@ static std::string ascii_lower_copy(std::string value) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
     return value;
+}
+
+static std::string normalize_ascii_words_lower(const std::string& value) {
+    std::string out;
+    bool pending_space = false;
+    for (const char raw : value) {
+        const unsigned char ch = static_cast<unsigned char>(raw);
+        if (std::isspace(ch)) {
+            if (!out.empty()) {
+                pending_space = true;
+            }
+            continue;
+        }
+        if (pending_space) {
+            out.push_back(' ');
+            pending_space = false;
+        }
+        out.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    return out;
 }
 
 static bool ascii_equal_fold(const std::string& a, const std::string& b) {
@@ -3855,6 +3900,17 @@ void ChatApp::submit_message(const std::string& text) {
         }
         quit_requested_ = true;
         app_.quit();
+        return;
+    }
+
+    if (const auto plan_task = parse_plan_command_task(trimmed); plan_task.has_value() && plan_task->empty()) {
+        if (input_ != nullptr) {
+            input_->set_value("");
+        }
+        transient_footer_text_ = "Usage: /plan [task]";
+        transient_footer_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        set_footer_status(transient_footer_text_);
+        refresh_status_footer();
         return;
     }
 
@@ -4035,6 +4091,32 @@ void ChatApp::submit_message(const std::string& text) {
         input_->set_value("");
     }
     new_session_composer_drafts_.erase(normalize_project_root(""));
+
+    if (const auto plan_task = parse_plan_command_task(trimmed); plan_task.has_value() && !plan_task->empty()) {
+        const std::string task = normalize_ascii_words_lower(*plan_task);
+        const bool is_enter = task == "on";
+        const bool handoff = task == "approve" || task == "approve fresh" || task == "execute" ||
+                             task == "execute fresh" || task == "exit" || task == "cancel" || task == "refine";
+        if (message_composer_ != nullptr && !handoff) {
+            if (is_enter) {
+                message_composer_->activate_plan_mode();
+            } else {
+                plan_ready_ = false;
+                message_composer_->set_plan_mode(true, false);
+            }
+            interaction_mode_ = "plan";
+            publish_agent_state("");
+        }
+        if (handoff && (task == "exit" || task == "cancel" || task == "approve" || task == "approve fresh" ||
+                        task == "execute" || task == "execute fresh")) {
+            interaction_mode_ = "agent";
+            plan_ready_ = false;
+            if (message_composer_ != nullptr) {
+                message_composer_->set_plan_mode(false, false);
+            }
+            publish_agent_state("");
+        }
+    }
 
     enqueue_message(trimmed);
     pump_worker();
@@ -10974,6 +11056,7 @@ void ChatApp::on_job_finished(std::size_t turn_index, bool ok, const std::string
         }
         refresh_context_sidebar();
         refresh_skills_sidebar();
+        refresh_actor_state_from_backend();
         refresh_queue_ui(true);
         focus_input();
         if (!ok && !is_cancellation_error(error)) {
@@ -11983,6 +12066,14 @@ void ChatApp::apply_switched_session_settings_for_test(const std::string& settin
 }
 
 void ChatApp::show_actor_state_for_settings(const std::string& settings_json) {
+    interaction_mode_ = json_extract_string(settings_json, "interaction_mode");
+    if (interaction_mode_.empty()) {
+        interaction_mode_ = "agent";
+    }
+    plan_ready_ = json_extract_bool(settings_json, "plan_ready");
+    if (message_composer_ != nullptr) {
+        message_composer_->set_plan_mode(interaction_mode_ == "plan", plan_ready_);
+    }
     {
         std::lock_guard<std::mutex> lock(state_mu_);
         has_pending_actor_state_summary_ = false;

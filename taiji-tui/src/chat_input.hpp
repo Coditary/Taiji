@@ -50,6 +50,7 @@ class ChatTextInput : public tuinator::TextInput {
     void set_bottom_toolbar_rows(int rows);
     int bottom_toolbar_rows() const { return bottom_toolbar_rows_; }
     void set_suppress_frame_chrome(bool suppress);
+    void set_plan_mode_border(bool enabled) { plan_mode_border_ = enabled; }
     void tick_chrome(int dt_ms);
     bool chrome_animating() const { return chrome_busy_ || call_active_; }
     bool needs_caret_animation() const { return is_focused(); }
@@ -75,6 +76,7 @@ class ChatTextInput : public tuinator::TextInput {
     tuinator::TextInputOptions options_;
     int bottom_toolbar_rows_ = 0;
     bool suppress_frame_chrome_ = false;
+    bool plan_mode_border_ = false;
     bool show_border_label_ = true;
     int top_junction_left_ = -1;
     int top_junction_right_ = -1;

@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import type { ProviderModelOption } from '../types/protocol';
 import { formatRecordingTime } from '../lib/audioLevel';
 import { buildModelPickerItems } from '../lib/modelPicker';
@@ -69,6 +69,9 @@ interface ComposerProps {
   recordingLevels?: number[];
   recordingSpeaking?: boolean;
   onToggleMic: () => void;
+  planMode?: boolean;
+  planReady?: boolean;
+  onPlanHandoff?: (command: string) => void;
 }
 
 const PALETTE = [
@@ -81,6 +84,35 @@ const PALETTE = [
   ['graph', 'Guided graph'],
   ['clipboard', 'Clipboard'],
   ['files', 'Files'],
+  ['plan', 'Plan'],
+] as const;
+
+const PLAN_HANDOFF_HOTKEYS: Record<string, string> = {
+  '1': '/plan approve',
+  '2': '/plan approve fresh',
+  '3': '/plan refine',
+  '4': '/plan exit',
+};
+
+const SLASH_COMMANDS = [
+  { command: '/plan [task]', insert: '/plan ', description: 'Explore and draft a reviewable plan', run: false },
+  { command: '/plan on', insert: '/plan on', description: 'Enter read-only plan mode', run: true },
+  { command: '/plan approve', insert: '/plan approve', description: 'Approve & execute the plan', run: true },
+  { command: '/plan approve fresh', insert: '/plan approve fresh', description: 'Approve & execute with fresh context', run: true },
+  { command: '/plan refine', insert: '/plan refine', description: 'Keep refining the plan', run: true },
+  { command: '/plan exit', insert: '/plan exit', description: 'Cancel and leave plan mode', run: true },
+  { command: '/compact [focus]', insert: '/compact ', description: 'Compact conversation history', run: false },
+  { command: '/skills [name]', insert: '/skills', description: 'List or inspect skills', run: false },
+  { command: '/decisions', insert: '/decisions', description: 'Show decisions', run: false },
+  { command: '/settings', insert: '/settings', description: 'Open settings', run: false },
+  { command: '/new [title]', insert: '/new ', description: 'Start a new session', run: false },
+  { command: '/fork [name]', insert: '/fork ', description: 'Fork current session', run: false },
+  { command: '/branch [name]', insert: '/branch ', description: 'Branch current session', run: false },
+  { command: '/model [ref]', insert: '/model ', description: 'Switch model', run: false },
+  { command: '/provider [id]', insert: '/provider ', description: 'Switch provider', run: false },
+  { command: '/think [level]', insert: '/think ', description: 'Set thinking level', run: false },
+  { command: '/quit', insert: '/quit', description: 'Quit Taiji', run: false },
+  { command: '/exit', insert: '/exit', description: 'Exit Taiji', run: false },
 ] as const;
 
 export function Composer({
@@ -119,6 +151,9 @@ export function Composer({
   recordingLevels = [0, 0, 0, 0, 0],
   recordingSpeaking = false,
   onToggleMic,
+  planMode = false,
+  planReady = false,
+  onPlanHandoff,
 }: ComposerProps) {
   const isModelPicker = overlay === 'model' && modelPicker != null;
   const modelItems = useMemo(
@@ -146,10 +181,64 @@ export function Composer({
   const lineCount = isModelPicker ? 1 : Math.min(5, Math.max(1, draft.split('\n').length));
   const isVisualRecording = recording && sttIndicatorMode === 'visual' && !isModelPicker;
   const compactLevels = recordingLevels.slice(-5);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [dismissedSlashDraft, setDismissedSlashDraft] = useState<string | null>(null);
+  const slashMatches = useMemo(() => {
+    if (isModelPicker || overlay || recording || !draft.startsWith('/') || draft.includes('\n')) {
+      return [];
+    }
+    const q = draft.toLowerCase().trimEnd();
+    return SLASH_COMMANDS.filter((item) => {
+      const cmd = item.command.toLowerCase();
+      const ins = item.insert.toLowerCase().trimEnd();
+      return cmd.startsWith(q) || ins.startsWith(q);
+    });
+  }, [draft, isModelPicker, overlay, recording]);
+  const showSlashPicker = slashMatches.length > 0 && dismissedSlashDraft !== draft;
+  const clampedSlashIndex = showSlashPicker
+    ? Math.min(Math.max(0, slashIndex), slashMatches.length - 1)
+    : 0;
+  const applySlashItem = (item: (typeof SLASH_COMMANDS)[number]) => {
+    setDismissedSlashDraft(null);
+    setSlashIndex(0);
+    if (item.run && onPlanHandoff) {
+      onDraftChange('');
+      onPlanHandoff(item.insert);
+      return;
+    }
+    onDraftChange(item.insert);
+  };
 
   return (
     <div className="composer-wrap" data-testid="chat.input-bar">
       <div className="chat-stream-column composer-slot" data-testid="composer">
+      {showSlashPicker ? (
+        <div className="composer-overlay" data-testid="composer.slash-picker" role="listbox" aria-label="Commands">
+          <div className="composer-overlay-title">Commands</div>
+          {slashMatches.map((item, idx) => (
+            <button
+              key={item.command}
+              type="button"
+              role="option"
+              aria-selected={idx === clampedSlashIndex}
+              className={`composer-overlay-row${idx === clampedSlashIndex ? ' is-active' : ''}`}
+              onMouseEnter={() => setSlashIndex(idx)}
+              onClick={() => applySlashItem(item)}
+            >
+              <span className="composer-slash-item-cmd">{item.command}</span>
+              <span className="composer-slash-item-desc">{item.description}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {planMode && planReady ? (
+        <div className="composer-plan-handoff" data-testid="composer.plan-handoff">
+          <button type="button" onClick={() => onPlanHandoff?.('/plan approve')}>[1] Approve & execute</button>
+          <button type="button" onClick={() => onPlanHandoff?.('/plan approve fresh')}>[2] Approve & execute with fresh context</button>
+          <button type="button" onClick={() => onPlanHandoff?.('/plan refine')}>[3] Keep refining</button>
+          <button type="button" onClick={() => onPlanHandoff?.('/plan exit')}>[4] Cancel</button>
+        </div>
+      ) : null}
       {isModelPicker ? (
         <ModelPickerPopover
           provider={modelPicker.provider}
@@ -213,8 +302,14 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      {chips.length > 0 ? (
+      {planMode || chips.length > 0 ? (
         <div className="composer-chips">
+          {planMode ? (
+            <span className="composer-chip">
+              Plan
+              <button type="button" aria-label="Remove" onClick={() => onRemoveChip('plan')}>×</button>
+            </span>
+          ) : null}
           {chips.map((chip) => (
             <span key={chip.id} className="composer-chip">
               {chip.label}
@@ -224,7 +319,7 @@ export function Composer({
         </div>
       ) : null}
       <div
-        className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}${isMultiline ? ' is-multiline' : ''}${recording ? ' is-recording' : ''}${recording && recordingSpeaking ? ' is-speaking' : ''}${isVisualRecording ? ' is-visual-recording' : ''}`}
+        className={`composer-frame${isModelPicker ? ' is-picking-model' : ''}${isMultiline ? ' is-multiline' : ''}${recording ? ' is-recording' : ''}${recording && recordingSpeaking ? ' is-speaking' : ''}${isVisualRecording ? ' is-visual-recording' : ''}${planMode ? ' is-plan-mode' : ''}`}
       >
         {recording && !isModelPicker ? (
           <div className={`composer-rec-badge${recordingSpeaking ? ' is-speaking' : ''}`} aria-live="polite">
@@ -313,6 +408,47 @@ export function Composer({
                   return;
                 }
                 return;
+              }
+              if (
+                planMode &&
+                planReady &&
+                onPlanHandoff &&
+                draft === '' &&
+                !overlay &&
+                !recording &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey
+              ) {
+                const handoffCmd = PLAN_HANDOFF_HOTKEYS[e.key];
+                if (handoffCmd) {
+                  e.preventDefault();
+                  onPlanHandoff(handoffCmd);
+                  return;
+                }
+              }
+              if (showSlashPicker) {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setDismissedSlashDraft(draft);
+                  return;
+                }
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSlashIndex((idx) => Math.min(idx + 1, slashMatches.length - 1));
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSlashIndex((idx) => Math.max(0, idx - 1));
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                  e.preventDefault();
+                  const chosen = slashMatches[clampedSlashIndex];
+                  if (chosen) applySlashItem(chosen);
+                  return;
+                }
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();

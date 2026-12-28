@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/coditary/taiji/internal/config"
@@ -90,6 +91,128 @@ func TestHandleSlashCommandClear(t *testing.T) {
 	}
 	if state.session.State.ID == oldID {
 		t.Fatal("expected new session after /clear")
+	}
+}
+
+func TestHandleSlashCommandPlanRequiresTask(t *testing.T) {
+	state := &chatState{
+		app:     &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{State: session.State{ID: "abc123"}},
+	}
+	var handled, exit bool
+	var err error
+	out := captureStderr(t, func() {
+		handled, exit, err = state.handleSlashCommand("/plan")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !handled || exit {
+		t.Fatalf("handled=%v exit=%v", handled, exit)
+	}
+	if strings.Contains(out, "unknown command") {
+		t.Fatalf("bare /plan must show usage, got %q", out)
+	}
+	if !strings.Contains(out, "/plan [task]") {
+		t.Fatalf("bare /plan usage missing command hint: %q", out)
+	}
+}
+
+func TestHandleSlashCommandPlanWithTaskStartsPlanningRun(t *testing.T) {
+	state := &chatState{
+		app:     &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{Dir: t.TempDir(), State: session.State{ID: "abc123"}},
+	}
+	handled, exit, err := state.handleSlashCommand("/plan add oauth login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handled || exit {
+		t.Fatalf("/plan with a task must fall through to the agent: handled=%v exit=%v", handled, exit)
+	}
+	if state.session.State.Settings.InteractionMode != "plan" {
+		t.Fatalf("mode=%q", state.session.State.Settings.InteractionMode)
+	}
+}
+
+func TestHandleSlashCommandPlanApproveStartsExecution(t *testing.T) {
+	state := &chatState{
+		app: &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{
+			Dir: t.TempDir(),
+			State: session.State{
+				ID:       "abc123",
+				Settings: session.Settings{InteractionMode: "plan"},
+				Plan: &session.PlanArtifact{
+					Goal:     "add oauth login",
+					Markdown: "inspect auth, then add oauth",
+				},
+			},
+		},
+	}
+	handled, exit, err := state.handleSlashCommand("/plan approve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handled || exit {
+		t.Fatalf("/plan approve must fall through to execution: handled=%v exit=%v", handled, exit)
+	}
+	if state.session.State.Settings.InteractionMode != "agent" {
+		t.Fatalf("mode=%q", state.session.State.Settings.InteractionMode)
+	}
+}
+
+func TestHandleSlashCommandPlanExitLeavesPlanMode(t *testing.T) {
+	state := &chatState{
+		app: &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{
+			Dir:   t.TempDir(),
+			State: session.State{ID: "abc123", Settings: session.Settings{InteractionMode: "plan"}},
+		},
+	}
+	handled, exit, err := state.handleSlashCommand("/plan exit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !handled || exit {
+		t.Fatalf("/plan exit must be handled without quitting: handled=%v exit=%v", handled, exit)
+	}
+	if state.session.State.Settings.InteractionMode != "agent" {
+		t.Fatalf("mode=%q", state.session.State.Settings.InteractionMode)
+	}
+}
+
+func TestHandleSlashCommandPlanOnEntersPlanModeWithoutATask(t *testing.T) {
+	state := &chatState{
+		app:     &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{Dir: t.TempDir(), State: session.State{ID: "abc123", Settings: session.Settings{InteractionMode: "agent"}}},
+	}
+	handled, exit, err := state.handleSlashCommand("/plan on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !handled || exit {
+		t.Fatalf("/plan on must enter plan mode without starting a run: handled=%v exit=%v", handled, exit)
+	}
+	if state.session.State.Settings.InteractionMode != "plan" {
+		t.Fatalf("mode=%q", state.session.State.Settings.InteractionMode)
+	}
+}
+
+func TestHandleSlashCommandPlanOnboardingStillStartsPlanningRun(t *testing.T) {
+	state := &chatState{
+		app:     &App{Config: &config.Config{Root: t.TempDir()}},
+		session: &session.Session{Dir: t.TempDir(), State: session.State{ID: "abc123"}},
+	}
+	handled, exit, err := state.handleSlashCommand("/plan onboarding checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handled || exit {
+		t.Fatalf("/plan onboarding must fall through to the agent: handled=%v exit=%v", handled, exit)
+	}
+	if state.session.State.Settings.InteractionMode != "plan" {
+		t.Fatalf("mode=%q", state.session.State.Settings.InteractionMode)
 	}
 }
 

@@ -13,7 +13,7 @@ type SwitchAgentMode struct{}
 func (SwitchAgentMode) Name() string { return "switch_agent_mode" }
 
 func (SwitchAgentMode) Description() string {
-	return "Switch between agent mode (tools enabled) and plan mode (no tools; planning text only). Takes effect on the next model step."
+	return "Switch from agent mode into plan mode (read-only exploration, then a reviewable plan). Plan mode stays locked until the user approves or exits."
 }
 
 func (SwitchAgentMode) Parameters() map[string]any {
@@ -39,6 +39,10 @@ func (SwitchAgentMode) Run(ctx context.Context, args map[string]any) (string, er
 	case "agent", "plan":
 	default:
 		return "", fmt.Errorf("mode must be agent or plan")
+	}
+	current := strings.ToLower(strings.TrimSpace(sess.State.Settings.InteractionMode))
+	if current == "plan" && mode == "agent" {
+		return "", fmt.Errorf("plan mode stays locked until the user approves or exits")
 	}
 	sess.State.Settings.InteractionMode = mode
 	if err := sess.Save(); err != nil {

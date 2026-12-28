@@ -373,6 +373,11 @@ func toolSearchAllowed(ctx context.Context, reg *tools.Registry, name string) er
 			return fmt.Errorf("tool %q is disabled for this chat", name)
 		}
 	}
+	if sess, ok := session.ActiveSessionFrom(ctx); ok && sess != nil && strings.EqualFold(strings.TrimSpace(sess.State.Settings.InteractionMode), "plan") {
+		if !planModeToolAllowed(name) {
+			return fmt.Errorf("tool %q is blocked in plan mode", name)
+		}
+	}
 	return nil
 }
 

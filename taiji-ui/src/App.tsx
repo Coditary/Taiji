@@ -1450,6 +1450,12 @@ export function App() {
             running={running}
             onSend={() => void sendGoal(draft)}
             onCancel={() => void handleCancel()}
+            planMode={contextPanel?.interaction_mode === 'plan'}
+            planReady={Boolean(contextPanel?.plan_ready)}
+            onPlanHandoff={(command) => {
+              const allowed = ['/plan on', '/plan approve', '/plan approve fresh', '/plan refine', '/plan exit'];
+              if (allowed.includes(command)) void sendGoal(command);
+            }}
             onOpenModelPicker={toggleModelPicker}
             modelLabel={contextPanel?.model_label || providerLabel}
             thinkingMode={contextPanel?.thinking_mode}
@@ -1527,6 +1533,9 @@ export function App() {
                   if (text) setDraft((prev) => (prev ? `${prev}\n${text}` : text));
                 }).catch(() => setError('Clipboard is not available.'));
                 setOverlay(null);
+              } else if (action === 'plan') {
+                setOverlay(null);
+                void sendGoal('/plan on');
               }
             }}
             images={images}
@@ -1539,7 +1548,13 @@ export function App() {
             onRemoveImage={(id) => setImages((prev) => prev.filter((img) => img.id !== id))}
             onOpenImage={setOpenImageId}
             chips={chips}
-            onRemoveChip={(id) => setChips((prev) => prev.filter((chip) => chip.id !== id))}
+            onRemoveChip={(id) => {
+              if (id === 'plan') {
+                void sendGoal('/plan exit');
+                return;
+              }
+              setChips((prev) => prev.filter((chip) => chip.id !== id));
+            }}
             sttEnabled={sttEnabled}
             sttIndicatorMode={sttIndicatorMode}
             recording={recording}

@@ -4062,6 +4062,40 @@ html[data-ui-corners='flat'] .asst-frame-glyph {
   border-color: var(--accent);
 }
 
+.composer-frame.is-plan-mode {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--status-warn, var(--accent)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.composer-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0.6rem 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.composer-plan-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.45rem;
+}
+
+.composer-plan-handoff button {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  cursor: pointer;
+}
+
 .composer-frame.is-recording {
   border-color: var(--accent);
 }

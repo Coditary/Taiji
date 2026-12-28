@@ -20,6 +20,7 @@ type Env struct {
 	WorkDir   string
 	Goal      string
 	Step      int
+	Mode      string
 }
 
 // PromptData is the mutable payload for prompt.before.

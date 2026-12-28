@@ -66,8 +66,14 @@ message_composer:
           padding: { top: 0, bottom: 0, left: 2, right: 2 }
           no_layout_shift: true
           sections:
-            attach: [file_or_folder, image, pack]
+            attach: [file_or_folder, image, pack, plan]
             tools: [web_search, deep_research, create_image]
+            plan:
+              id: plan
+              label: "Plan"
+              action: enter_session_plan_mode
+              command: "/plan on"
+              note: "Selecting Plan switches the current session into read-only plan mode without starting a planning task."
           tools_exclusive: true
 
     - id: image_attachments_bar
@@ -82,11 +88,32 @@ message_composer:
       placement: inside_prompt_frame_top_same_row
       visible_when: "attachment_chips.length > 0"
       item_anatomy: "[borderless_solid_card(icon, filename, type_badge, size_meta), hover_trash_button]"
+      plan_chip:
+        visible_when: "session.interaction_mode == plan"
+        label: "Plan"
+        remove_action: exit_session_plan_mode
+        command: "/plan exit"
+        note: "Removing the Plan chip leaves plan mode for the current session."
 
     - id: prompt_frame
       framed: true
       busy_animation: perimeter_wave
       recording_highlight: "border accent while listening; danger highlight while speaking"
+      plan_mode:
+        visible_when: "session.interaction_mode == plan"
+        badge: hidden
+        border_tint: accent
+        note: "Plan mode is session-scoped. The prompt does not print a Read only label; the Plan chip and border tint show the mode."
+      plan_handoff:
+        test_id: composer.plan-handoff
+        visible_when: "session.interaction_mode == plan && plan_ready"
+        placement: above_prompt_frame
+        hotkeys_when_prompt_empty: true
+        choices:
+          - { id: approve, label: "Approve & execute", command: "/plan approve", hotkey: "1" }
+          - { id: approve_fresh, label: "Approve & execute with fresh context", command: "/plan approve fresh", hotkey: "2" }
+          - { id: refine, label: "Keep refining", command: "/plan refine", hotkey: "3" }
+          - { id: cancel, label: "Cancel", command: "/plan exit", hotkey: "4" }
       multiline_divider: true
       bottom_toolbar:
         model_trigger:
@@ -129,7 +156,7 @@ message_composer:
             Enter: "send (unless running; if picker open, confirm picker)"
             Shift+Enter: "insert newline"
             Ctrl+V: "paste image if clipboard has image, else paste text"
-          slash_commands_local: ["/compact [focus]", "/skills [name]", "/decisions", "/settings", "/new [title]", "/fork [name]", "/branch [name]", "/model [ref]", "/provider [id]", "/think [level]", "/quit", "/exit"]
+          slash_commands_local: ["/compact [focus]", "/skills [name]", "/decisions", "/settings", "/new [title]", "/fork [name]", "/branch [name]", "/model [ref]", "/provider [id]", "/think [level]", "/plan [task]", "/plan on", "/plan approve", "/plan approve fresh", "/plan refine", "/plan exit", "/quit", "/exit"]
 
         call_button:
           test_id: composer.call-toggle

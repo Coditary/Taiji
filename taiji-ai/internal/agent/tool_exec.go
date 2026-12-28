@@ -3,12 +3,13 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/coditary/taiji/internal/hooks"
-	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/provider"
+	"github.com/coditary/taiji/internal/question"
 	"github.com/coditary/taiji/internal/session"
 	"github.com/coditary/taiji/internal/tools"
 )
@@ -104,6 +105,11 @@ func runToolCallWithDeferred(ctx context.Context, hookRunner *hooks.Runner, reg 
 			}
 		} else if !rt.BuiltinToolAllowed(toolData.Tool) {
 			return toolExecOutcome{err: fmt.Errorf("tool %q is disabled for this chat", toolData.Tool), durationMs: 0}
+		}
+	}
+	if sess, ok := session.ActiveSessionFrom(ctx); ok && strings.EqualFold(strings.TrimSpace(sess.State.Settings.InteractionMode), "plan") {
+		if !planModeToolAllowed(toolData.Tool) {
+			return toolExecOutcome{err: fmt.Errorf("tool %q is blocked in plan mode", toolData.Tool), durationMs: 0}
 		}
 	}
 

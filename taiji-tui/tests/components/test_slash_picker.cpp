@@ -89,7 +89,7 @@ TAIJI_TUI_TEST(slash_picker_opens_on_leading_slash_and_renders_commands) {
     TAIJI_TUI_CHECK(mc->is_slash_picker_open());
     const std::string snap = driver.snapshot_text();
     TAIJI_TUI_CHECK(snap.find("Commands") != std::string::npos);
-    TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/13") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("▸ /compact") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
     TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -346,7 +346,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     driver.present();
     {
         const std::string snap = driver.snapshot_text();
-        TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/13") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/compact") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/decisions") != std::string::npos);
@@ -365,7 +365,7 @@ TAIJI_TUI_TEST(slash_picker_narrows_with_prefix_priority_on_s) {
     {
         const std::string snap = driver.snapshot_text();
         TAIJI_TUI_CHECK(snap.find("1/2") != std::string::npos);
-        TAIJI_TUI_CHECK(snap.find("1/12") == std::string::npos);
+        TAIJI_TUI_CHECK(snap.find("1/13") == std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/skills") != std::string::npos);
         TAIJI_TUI_CHECK(snap.find("/settings") != std::string::npos);
         // Must not pull in /compact ("Summarize") or /decisions ("s" in middle).
@@ -2729,7 +2729,7 @@ TAIJI_TUI_TEST(slash_picker_lists_quit_and_exit_commands) {
     driver.step_frame();
     driver.present();
     const std::string snap = driver.snapshot_text();
-    TAIJI_TUI_CHECK(snap.find("1/12") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("1/13") != std::string::npos);
 
     set_prompt_and_notify(driver, mc, "/quit");
     driver.step_frame();
@@ -2786,4 +2786,75 @@ TAIJI_TUI_TEST(quit_and_exit_aliases_do_not_close_on_partial_or_extra_args) {
 
     env.chat->submit_message_for_test("/exit please");
     TAIJI_TUI_CHECK(!env.chat->quit_requested_for_test());
+}
+
+TAIJI_TUI_TEST(slash_picker_lists_plan_command_with_task_hint) {
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    auto bar = std::make_unique<ChatInputBar>();
+    bar->set_composer(std::move(composer));
+    tuinator::testing::AppDriver driver({120, 24}, std::move(bar));
+    driver.present();
+
+    set_prompt_and_notify(driver, mc, "/plan");
+    driver.step_frame();
+    driver.present();
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("/plan") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("[task]") != std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("Explores the codebase") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(plan_command_without_task_does_not_start_a_run) {
+    IsolatedChatHarness env(
+        "slash-plan-usage",
+        "default_provider: dummy_a\nproviders:\n  dummy_a:\n    type: dummy\n    model: alpha\n");
+    env.chat->set_worker_busy_for_test(true);
+    env.chat->submit_message_for_test("/plan");
+    TAIJI_TUI_CHECK(env.chat->queued_items_for_test().empty());
+    TAIJI_TUI_CHECK(env.chat->footer_status_for_test().find("/plan [task]") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(plan_command_with_task_queues_the_planning_request) {
+    IsolatedChatHarness env(
+        "slash-plan-task",
+        "default_provider: dummy_a\nproviders:\n  dummy_a:\n    type: dummy\n    model: alpha\n");
+    env.chat->set_worker_busy_for_test(true);
+    env.chat->submit_message_for_test("/plan add oauth login");
+    const auto queued = env.chat->queued_items_for_test();
+    TAIJI_TUI_CHECK(queued.size() == 1);
+    TAIJI_TUI_CHECK(queued[0] == "/plan add oauth login");
+    const std::string screen = env.dump();
+    TAIJI_TUI_CHECK(screen.find("Plan") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(plan_handoff_commands_queue_instead_of_showing_usage) {
+    IsolatedChatHarness env(
+        "slash-plan-handoff",
+        "default_provider: dummy_a\nproviders:\n  dummy_a:\n    type: dummy\n    model: alpha\n");
+    env.chat->set_worker_busy_for_test(true);
+    env.chat->submit_message_for_test("/plan approve");
+    env.chat->submit_message_for_test("/plan approve fresh");
+    env.chat->submit_message_for_test("/plan exit");
+    const auto queued = env.chat->queued_items_for_test();
+    TAIJI_TUI_CHECK(queued.size() == 3);
+    TAIJI_TUI_CHECK(queued[0] == "/plan approve");
+    TAIJI_TUI_CHECK(queued[1] == "/plan approve fresh");
+    TAIJI_TUI_CHECK(queued[2] == "/plan exit");
+    TAIJI_TUI_CHECK(env.chat->footer_status_for_test().find("/plan [task]") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(plan_command_queues_a_different_task_and_ignores_lookalikes) {
+    IsolatedChatHarness env(
+        "slash-plan-other",
+        "default_provider: dummy_a\nproviders:\n  dummy_a:\n    type: dummy\n    model: alpha\n");
+    env.chat->set_worker_busy_for_test(true);
+    env.chat->submit_message_for_test("/plan retry failed invoices");
+    env.chat->submit_message_for_test("/planner skip");
+    const auto queued = env.chat->queued_items_for_test();
+    TAIJI_TUI_CHECK(queued.size() == 2);
+    TAIJI_TUI_CHECK(queued[0] == "/plan retry failed invoices");
+    TAIJI_TUI_CHECK(queued[1] == "/planner skip");
+    const std::string screen = env.dump();
+    TAIJI_TUI_CHECK(screen.find("Plan") != std::string::npos);
 }

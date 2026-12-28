@@ -78,6 +78,7 @@ class ChatApp {
     void set_runtime_ready_for_test(bool ready);
     void submit_message_for_test(const std::string& text);
     bool quit_requested_for_test() const { return quit_requested_; }
+    const std::string& footer_status_for_test() const { return last_footer_status_; }
     void pump_worker_for_test() { pump_worker(); }
     std::vector<std::string> queued_items_for_test() const;
     std::size_t turn_count_for_test() const;
@@ -519,6 +520,8 @@ class ChatApp {
     int last_main_width_ = 0;
     ChatTextInput* input_ = nullptr;
     MessageComposer* message_composer_ = nullptr;
+    std::string interaction_mode_;
+    bool plan_ready_ = false;
     SpeechMicButton* speech_mic_ = nullptr;
     CallToggleButton* call_button_ = nullptr;
     ChatInputBar* input_bar_ = nullptr;

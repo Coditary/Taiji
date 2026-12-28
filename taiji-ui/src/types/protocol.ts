@@ -322,6 +322,8 @@ export interface ContextPanelSnapshot {
   todos: TodoItem[];
   hud_line: string;
   graph?: GraphView | null;
+  interaction_mode?: string;
+  plan_ready?: boolean;
 }
 
 export interface TemplateSummary {

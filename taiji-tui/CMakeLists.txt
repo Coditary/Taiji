@@ -361,6 +361,7 @@ if(TAIJI_TUI_BUILD_TESTS)
         tests/components/test_status_footer.cpp
         tests/components/test_context_panel.cpp
         tests/components/test_actor_state_sidebar.cpp
+        tests/components/test_plan_mode_ui.cpp
         tests/components/test_sidebar_sections.cpp
         tests/components/test_sources_ui.cpp
         tests/components/test_artifacts_ui.cpp

@@ -46,32 +46,32 @@ type RunRequest struct {
 	// SystemPromptSections optionally overrides the base system prompt sections for this run (useful for tests/A-B evals).
 	SystemPromptSections *taijicfg.SystemPromptSections
 	// ExtraSystemPrompt appends a temporary instruction for this run only (e.g. Voice Call Mode).
-	ExtraSystemPrompt    string
-	ProviderID           string
-	SkillNames           []string
-	ManualSkills         []string
-	Session              *session.Session
-	Providers            *provider.Registry
-	Tools                *tools.Registry
-	Skills               *skills.Loader
-	SkillsCatalog        *skills.Catalog
-	Config               *taijicfg.Config
-	RAG                  *rag.Service
-	Memory               *memory.Service
-	MCP                  *mcp.Bridge
-	DecisionProfiles     *decisions.Loader
-	PackIndex            *packs.Index
-	Sources              *sources.Service
-	Artifacts            *artifacts.Service
-	Hooks                *hooks.Runner
-	Questions            *question.Service
-	WorkDir              string
-	EventHandler         func(events.Event)
-	StreamDelta          func(delta string) error
-	StreamThinkDelta     func(delta string) error
-	StreamThoughtStart   func(thoughtNum int) error
-	StreamEnd            func() error
-	SubRun               SubRunConfig
+	ExtraSystemPrompt  string
+	ProviderID         string
+	SkillNames         []string
+	ManualSkills       []string
+	Session            *session.Session
+	Providers          *provider.Registry
+	Tools              *tools.Registry
+	Skills             *skills.Loader
+	SkillsCatalog      *skills.Catalog
+	Config             *taijicfg.Config
+	RAG                *rag.Service
+	Memory             *memory.Service
+	MCP                *mcp.Bridge
+	DecisionProfiles   *decisions.Loader
+	PackIndex          *packs.Index
+	Sources            *sources.Service
+	Artifacts          *artifacts.Service
+	Hooks              *hooks.Runner
+	Questions          *question.Service
+	WorkDir            string
+	EventHandler       func(events.Event)
+	StreamDelta        func(delta string) error
+	StreamThinkDelta   func(delta string) error
+	StreamThoughtStart func(thoughtNum int) error
+	StreamEnd          func() error
+	SubRun             SubRunConfig
 }
 
 // RunResult is the final agent output.
@@ -310,6 +310,76 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				}
 			}
 		}
+	}
+
+	finishPlanControl := func(displayGoal, answer string) *RunResult {
+		now := time.Now().UTC()
+		userText := strings.TrimSpace(displayGoal)
+		if userText == "" {
+			userText = strings.TrimSpace(req.Goal)
+		}
+		turnMsgs := []provider.Message{
+			{Role: provider.RoleUser, Content: userText, Timestamp: now},
+			{Role: provider.RoleAssistant, Content: answer, Timestamp: now, Provider: providerID},
+		}
+		var persisted []provider.Message
+		if req.Session != nil {
+			base := session.SanitizeStoredMessages(req.Session.State.Messages, req.Session.State.Settings)
+			persisted = append(append([]provider.Message(nil), base...), turnMsgs...)
+			req.Session.State.Messages = persisted
+			if strings.TrimSpace(req.Session.Dir) != "" {
+				_ = req.Session.Save()
+			}
+		}
+		ev := events.Event{Type: events.TypeDone, Step: 0, Text: answer}
+		if req.Session != nil {
+			ev.SessionID = req.Session.State.ID
+		}
+		if req.EventHandler != nil {
+			req.EventHandler(ev)
+		}
+		if req.Session != nil && req.Session.Events != nil {
+			_ = req.Session.Events.Emit(ev)
+		}
+		return &RunResult{Answer: answer, Messages: persisted, TurnMessages: turnMsgs}
+	}
+
+	handoff, isHandoff := session.ParsePlanHandoff(req.Goal)
+	if !isHandoff {
+		handoff, isHandoff = session.ParsePlanHandoff(req.DisplayGoal)
+	}
+	if newGoal, newDisplay, applied, err := session.ApplyPlanHandoff(req.Session, req.Goal, req.DisplayGoal); err != nil {
+		return nil, err
+	} else if applied {
+		req.Goal = newGoal
+		req.DisplayGoal = newDisplay
+		if req.Session != nil {
+			agentRT = req.Session.AgentRuntimeForRun(req.Config)
+		}
+		if isHandoff && (handoff.Action == session.PlanHandoffExit || handoff.Action == session.PlanHandoffRefine) {
+			return finishPlanControl(newDisplay, newGoal), nil
+		}
+	}
+
+	if newGoal, newDisplay, applied := session.ApplyPlanEnter(req.Session, req.Goal, req.DisplayGoal); applied {
+		req.Goal = newGoal
+		req.DisplayGoal = newDisplay
+		return finishPlanControl(newDisplay, newGoal), nil
+	}
+
+	if newGoal, newDisplay, emptyTask, applied := session.ApplyPlanCommand(req.Session, req.Goal, req.DisplayGoal); applied {
+		if emptyTask {
+			return finishPlanControl(newDisplay, session.PlanCommandUsage), nil
+		}
+		req.Goal = newGoal
+		req.DisplayGoal = newDisplay
+		if req.Session != nil {
+			agentRT = req.Session.AgentRuntimeForRun(req.Config)
+		}
+	}
+	if strings.EqualFold(interactionModeFromContext(ctx, req.Session, agentRT), "plan") {
+		toolDefs = applyInteractionModeTools(toolDefs, "plan")
+		deferredTools = filterDeferredPlanTools(deferredTools)
 	}
 
 	goal := strings.TrimSpace(req.Goal)
@@ -698,10 +768,10 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			}
 		}
 
-		interactionMode := sessionInteractionMode(req.Session, agentRT)
+		interactionMode := interactionModeFromContext(ctx, req.Session, agentRT)
 		stepToolDefs := applyInteractionModeTools(toolDefs, interactionMode)
 		if strings.EqualFold(interactionMode, "plan") {
-			stepMessages = attachStepContext(stepMessages, "Plan mode: write a structured plan only. Do not call tools except switch_agent_mode to return to agent mode.")
+			stepMessages = attachStepContext(stepMessages, planModeStepInstruction())
 		}
 		isPlanResetStep := false
 		stepToolChoice := ""

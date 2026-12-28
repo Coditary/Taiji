@@ -147,14 +147,16 @@ type settingsPayload struct {
 	Templates       []session.TemplateSummary `json:"templates"`
 	ApplyTemplateID string                    `json:"apply_template_id,omitempty"`
 
-	Avatar              string            `json:"avatar,omitempty"`
-	ThemeColor          string            `json:"theme_color,omitempty"`
-	TemplateDisplayName string            `json:"template_display_name,omitempty"`
-	ActorState          map[string]string `json:"actor_state,omitempty"`
-	ActorStateSummary   string            `json:"actor_state_summary,omitempty"`
-	StreamPacing        string            `json:"stream_pacing,omitempty"`
-	CouncilEnabled      bool              `json:"council_enabled,omitempty"`
-	CouncilActors       []string          `json:"council_actors,omitempty"`
+	Avatar              string                 `json:"avatar,omitempty"`
+	ThemeColor          string                 `json:"theme_color,omitempty"`
+	TemplateDisplayName string                 `json:"template_display_name,omitempty"`
+	ActorState          map[string]string      `json:"actor_state,omitempty"`
+	ActorStateSummary   string                 `json:"actor_state_summary,omitempty"`
+	InteractionMode     string                 `json:"interaction_mode,omitempty"`
+	PlanReady           bool                   `json:"plan_ready,omitempty"`
+	StreamPacing        string                 `json:"stream_pacing,omitempty"`
+	CouncilEnabled      bool                   `json:"council_enabled,omitempty"`
+	CouncilActors       []string               `json:"council_actors,omitempty"`
 	SubAgentIDs         []string               `json:"subagent_ids,omitempty"`
 	SubAgents           []session.SubAgentMeta `json:"subagents,omitempty"`
 
@@ -403,6 +405,11 @@ func buildSettingsPayload(h *runtimeHandle, scope string) settingsPayload {
 			}
 		}
 		out.ActorStateSummary = session.FormatAgentStates(st)
+		out.InteractionMode = strings.TrimSpace(st.InteractionMode)
+		if out.InteractionMode == "" {
+			out.InteractionMode = "agent"
+		}
+		out.PlanReady = h.session.State.Plan != nil && strings.TrimSpace(h.session.State.Plan.Goal) != ""
 		out.StreamPacing = strings.TrimSpace(st.StreamPacing)
 		out.CouncilEnabled = st.CouncilEnabled
 		out.CouncilActors = append([]string(nil), st.CouncilActors...)

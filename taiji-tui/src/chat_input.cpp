@@ -826,7 +826,9 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
     tuinator::TextInput::paint(input_ctx);
     paint_border_label(ctx);
     if (composer_mode && !suppress_frame_chrome_) {
-        paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_);
+        const std::optional<tuinator::Rgb> border_override =
+            (plan_mode_border_ && !recording_) ? std::optional<tuinator::Rgb>(ui_accent()) : std::nullopt;
+        paint_composer_frame_chrome(ctx, bounds_.width, bounds_.height, focused, recording_, speaking_, border_override);
     }
     if (composer_mode && recording_) {
         paint_recording_border_label(ctx);
@@ -838,7 +840,9 @@ void ChatTextInput::paint(tuinator::PaintContext& ctx) const {
         top_junction_right_ > top_junction_left_ && top_junction_right_ < bounds_.width - 1) {
         tuinator::Style tee;
         tee.background_rgb = ui_main_bg();
-        tee.foreground_rgb = (recording_ && speaking_) ? ui_danger() : (recording_ ? ui_accent() : ui_border_chrome());
+        tee.foreground_rgb = (recording_ && speaking_) ? ui_danger()
+                             : (recording_ || plan_mode_border_) ? ui_accent()
+                                                                 : ui_border_chrome();
         ctx.canvas.draw_text({top_junction_left_, 0}, "┴", tee);
         ctx.canvas.draw_text({top_junction_right_, 0}, "┴", tee);
     }

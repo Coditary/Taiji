@@ -9,6 +9,8 @@ inline constexpr const char* kAppShell = "app.shell";
 
 inline constexpr const char* kChatInputBar = "chat.input-bar";
 inline constexpr const char* kComposerRoot = "composer";
+inline constexpr const char* kComposerPlanBadge = "composer.plan-badge";
+inline constexpr const char* kComposerPlanHandoff = "composer.plan-handoff";
 inline constexpr const char* kComposerPromptInput = "composer.prompt.input";
 inline constexpr const char* kComposerPalette = "composer.palette";
 inline constexpr const char* kComposerThemePicker = "composer.theme-picker";

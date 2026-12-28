@@ -185,9 +185,9 @@ export function ContextPanel({
   }, [selectedAgentId, agentRows]);
 
   const agentStateEntries = useMemo(() => {
-    if (!effectiveSelectedId || !snapshot) return [];
-    const raw = snapshot.agent_states?.[effectiveSelectedId];
-    const structured = snapshot.agent_state_entries?.[effectiveSelectedId];
+    if (!snapshot) return [];
+    const raw = effectiveSelectedId ? snapshot.agent_states?.[effectiveSelectedId] : '';
+    const structured = effectiveSelectedId ? snapshot.agent_state_entries?.[effectiveSelectedId] : undefined;
     return parseAgentStateEntries(raw, structured);
   }, [effectiveSelectedId, snapshot]);
 

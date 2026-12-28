@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chat_input.hpp"
+#include "left_label.hpp"
 #include "composer_attachments.hpp"
 #include "composer_image_clipboard.hpp"
 #include "composer_palette.hpp"
@@ -133,6 +134,11 @@ class MessageComposer : public tuinator::Widget {
     /// Letters and backspace edit the prompt query even when the text field is not focused yet.
     bool insert_picker_query_key(const tuinator::KeyPress& key);
     void register_slash_command(SlashCommandSpec spec);
+    void activate_plan_mode();
+    void set_plan_mode(bool enabled, bool plan_ready = false);
+    bool plan_mode() const { return plan_mode_; }
+    void set_on_plan_handoff(std::function<void(const std::string&)> handler);
+    bool route_plan_handoff_key(const tuinator::KeyPress& key);
     bool route_actor_picker_key(const tuinator::KeyPress& key);
     bool route_slash_picker_key(const tuinator::KeyPress& key);
     static bool theme_picker_navigation_key(const tuinator::KeyPress& key);
@@ -249,6 +255,11 @@ class MessageComposer : public tuinator::Widget {
     tuinator::Rect stream_bounds(const tuinator::Rect& bounds) const;
 
     std::unique_ptr<ChatTextInput> input_;
+    LeftLabel plan_badge_mark_{"Plan", {}};
+    LeftLabel plan_handoff_mark_{"Approve & execute", {}};
+    bool plan_mode_ = false;
+    bool plan_ready_ = false;
+    std::function<void(const std::string&)> on_plan_handoff_;
     ComposerPalette palette_;
     ComposerThemePicker theme_picker_;
     ComposerActorPicker actor_picker_;

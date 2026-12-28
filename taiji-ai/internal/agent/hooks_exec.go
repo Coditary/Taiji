@@ -16,6 +16,10 @@ func hookEnvFor(req RunRequest, step int, goal string) hooks.Env {
 	}
 	if req.Session != nil {
 		env.SessionID = req.Session.State.ID
+		env.Mode = strings.TrimSpace(req.Session.State.Settings.InteractionMode)
+	}
+	if env.Mode == "" {
+		env.Mode = "agent"
 	}
 	return env
 }

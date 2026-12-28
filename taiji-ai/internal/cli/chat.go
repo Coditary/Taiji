@@ -47,7 +47,8 @@ Slash commands:
   /provider [id]   show or switch provider
   /tools           list available tools
   /skills          list invokable skills
-  /compact         summarize older turns to save context`,
+  /compact         summarize older turns to save context
+  /plan [task]     explore the codebase and draft a reviewable plan`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !stdinIsTTY() {
 				return fmt.Errorf("chat requires an interactive terminal (stdin must be a TTY)")
@@ -57,11 +58,11 @@ Slash commands:
 				ctx = context.Background()
 			}
 			return runChatREPL(ctx, app, chatOptions{
-				providerID:   providerID,
-				skillNames:   skillNames,
-				sessionID:    sessionID,
-				sessionName:  sessionName,
-				runtimeOpts:  app.runtimeOptions(cmd),
+				providerID:  providerID,
+				skillNames:  skillNames,
+				sessionID:   sessionID,
+				sessionName: sessionName,
+				runtimeOpts: app.runtimeOptions(cmd),
 			})
 		},
 	}
@@ -208,23 +209,23 @@ func runChatREPL(parent context.Context, app *App, opts chatOptions) error {
 		answerShown := false
 
 		result, err := agent.Run(runCtx, agent.RunRequest{
-			Goal:       line,
-			ProviderID: state.providerID,
-			SkillNames: state.skillNames,
-			Session:    state.session,
-			Providers:  state.rt.Providers,
-			Tools:      state.rt.Tools,
-			Skills:        state.rt.Skills,
-			SkillsCatalog: state.rt.SkillsCatalog,
-			Config:     state.app.Config,
-			RAG:        state.rt.RAG,
-			Memory:     state.rt.Memory,
+			Goal:             line,
+			ProviderID:       state.providerID,
+			SkillNames:       state.skillNames,
+			Session:          state.session,
+			Providers:        state.rt.Providers,
+			Tools:            state.rt.Tools,
+			Skills:           state.rt.Skills,
+			SkillsCatalog:    state.rt.SkillsCatalog,
+			Config:           state.app.Config,
+			RAG:              state.rt.RAG,
+			Memory:           state.rt.Memory,
 			MCP:              state.rt.MCP,
 			DecisionProfiles: state.rt.DecisionProfiles,
 			PackIndex:        state.rt.PackIndex,
 			Hooks:            state.rt.Hooks,
 			Questions:        state.rt.Questions,
-			WorkDir:    state.workDir,
+			WorkDir:          state.workDir,
 			EventHandler: func(ev events.Event) {
 				switch ev.Type {
 				case events.TypeStep:
@@ -434,6 +435,48 @@ func (s *chatState) handleSlashCommand(line string) (handled bool, exit bool, er
 			fmt.Fprintln(os.Stderr, "(no tools registered)")
 		}
 		return true, false, nil
+	case "/plan":
+		if session.ParsePlanEnter(line) {
+			if _, _, applied := session.ApplyPlanEnter(s.session, line, line); !applied {
+				fmt.Fprintln(os.Stderr, session.PlanCommandUsage)
+				return true, false, nil
+			}
+			fmt.Fprintln(os.Stderr, "Entered plan mode.")
+			return true, false, nil
+		}
+		if handoff, ok := session.ParsePlanHandoff(line); ok {
+			goal, _, applied, err := session.ApplyPlanHandoff(s.session, line, line)
+			if err != nil {
+				return true, false, err
+			}
+			if !applied {
+				fmt.Fprintln(os.Stderr, session.PlanCommandUsage)
+				return true, false, nil
+			}
+			if handoff.Action == session.PlanHandoffExit {
+				fmt.Fprintln(os.Stderr, goal)
+				return true, false, nil
+			}
+			if handoff.Action == session.PlanHandoffRefine {
+				fmt.Fprintln(os.Stderr, "Still in plan mode. Send the next planning instruction.")
+				return true, false, nil
+			}
+			return false, false, nil
+		}
+		task, ok := session.ParsePlanCommand(line)
+		if !ok || strings.TrimSpace(task) == "" {
+			fmt.Fprintln(os.Stderr, session.PlanCommandUsage)
+			return true, false, nil
+		}
+		if s.session != nil {
+			s.session.State.Settings.InteractionMode = "plan"
+			if strings.TrimSpace(s.session.Dir) != "" {
+				if err := s.session.Save(); err != nil {
+					return true, false, err
+				}
+			}
+		}
+		return false, false, nil
 	case "/compact":
 		summary, err := agent.CompactSessionHistory(context.Background(), s.session, s.rt.Providers, s.providerID, s.rt.Config)
 		if err != nil {
@@ -559,6 +602,7 @@ func printChatHelp(w io.Writer) {
 	fmt.Fprintln(w, "  /tools           list available tools")
 	fmt.Fprintln(w, "  /skills          list invokable skills")
 	fmt.Fprintln(w, "  /compact         summarize older turns to save context")
+	fmt.Fprintln(w, "  /plan [task]     explore the codebase and draft a reviewable plan")
 }
 
 func stdinIsTTY() bool {

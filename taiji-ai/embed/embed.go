@@ -843,7 +843,23 @@ func taiji_chat(handle C.uint64_t, goal *C.char, provider *C.char, onDelta C.tai
 		h.callOnTurnDone()
 	}
 
-	if err == nil && result != nil {
+	isPlanControl := session.ParsePlanEnter(effectiveGoal) || session.ParsePlanEnter(goalText)
+	if !isPlanControl {
+		if h, ok := session.ParsePlanHandoff(effectiveGoal); ok && (h.Action == session.PlanHandoffExit || h.Action == session.PlanHandoffRefine) {
+			isPlanControl = true
+		} else if h, ok := session.ParsePlanHandoff(goalText); ok && (h.Action == session.PlanHandoffExit || h.Action == session.PlanHandoffRefine) {
+			isPlanControl = true
+		}
+	}
+	if !isPlanControl {
+		if task, ok := session.ParsePlanCommand(effectiveGoal); ok && strings.TrimSpace(task) == "" {
+			isPlanControl = true
+		} else if task, ok := session.ParsePlanCommand(goalText); ok && strings.TrimSpace(task) == "" {
+			isPlanControl = true
+		}
+	}
+
+	if err == nil && result != nil && !isPlanControl {
 		if fu, fuErr := h.runFollowUpActor(ctx, providerID, rt, result.Answer, sendDelta, eventHandler); fuErr == nil && fu != nil {
 			if ans := strings.TrimSpace(fu.Answer); ans != "" {
 				combined := strings.TrimSpace(result.Answer)

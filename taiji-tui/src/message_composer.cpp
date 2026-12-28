@@ -178,6 +178,8 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
       thinking_picker_(theme), theme_(std::move(theme)) {
     set_test_id(taiji::ui::test_id::kComposerRoot);
     palette_.set_test_id(taiji::ui::test_id::kComposerPalette);
+    plan_badge_mark_.set_test_id(taiji::ui::test_id::kComposerPlanBadge);
+    plan_handoff_mark_.set_test_id(taiji::ui::test_id::kComposerPlanHandoff);
     {
         ComposerFuzzyPickerView slash_view;
         slash_view.title = "Commands";
@@ -468,6 +470,9 @@ MessageComposer::MessageComposer(tuinator::TextInputOptions input_options, tuina
                                 }});
         register_slash_command({"/quit", "", "", "Quit Taiji", "built-in", "quit exit leave close", {}});
         register_slash_command({"/exit", "", "", "Quit Taiji", "built-in", "exit quit leave close", {}});
+        register_slash_command({"/plan", "[task]", "",
+                                "Explores the codebase, clarifies requirements, and drafts a reviewable implementation plan.",
+                                "built-in", "plan explore requirements implementation plan", {}});
         slash_picker_.set_on_commit([this](const std::string&) { confirm_slash_picker_selection(); });
     }
     default_input_placeholder_ = input_options.placeholder;
@@ -1596,8 +1601,19 @@ void MessageComposer::paint(tuinator::PaintContext& ctx) const {
         const bool focused = input_ != nullptr && input_->is_focused();
         const bool rec = input_ != nullptr && input_->is_recording();
         const bool spk = input_ != nullptr && input_->is_speaking();
+        const std::optional<tuinator::Rgb> border_override =
+            (plan_mode_ && !rec) ? std::optional<tuinator::Rgb>(ui_accent()) : std::nullopt;
         paint_in_bounds(frame_bounds_, [&](tuinator::PaintContext& child_ctx) {
-            paint_composer_frame_chrome(child_ctx, frame_bounds_.width, frame_bounds_.height, focused, rec, spk);
+            paint_composer_frame_chrome(child_ctx, frame_bounds_.width, frame_bounds_.height, focused, rec, spk,
+                                        border_override);
+        });
+    }
+    if (plan_mode_ && plan_ready_ && frame_bounds_.width > 2) {
+        paint_in_bounds(frame_bounds_, [&](tuinator::PaintContext& child_ctx) {
+            tuinator::Style st;
+            st.foreground_rgb = ui_accent();
+            st.background_rgb = surface_bg;
+            child_ctx.canvas.draw_text({2, 0}, "[1] Approve  [2] Fresh  [3] Refine  [4] Cancel", st);
         });
     }
 }
@@ -1713,7 +1729,44 @@ void MessageComposer::sync_palette_key_intercept() {
     }
 }
 
+bool MessageComposer::route_plan_handoff_key(const tuinator::KeyPress& key) {
+    if (!plan_mode_ || !plan_ready_ || !on_plan_handoff_) {
+        return false;
+    }
+    if (input_ != nullptr && !input_->value().empty()) {
+        return false;
+    }
+    if (is_composer_overlay_open()) {
+        return false;
+    }
+    std::string command;
+    switch (key.character) {
+    case '1':
+        command = "/plan approve";
+        break;
+    case '2':
+        command = "/plan approve fresh";
+        break;
+    case '3':
+        command = "/plan refine";
+        break;
+    case '4':
+        command = "/plan exit";
+        break;
+    default:
+        return false;
+    }
+    on_plan_handoff_(command);
+    return true;
+}
+
 bool MessageComposer::handle_event(const tuinator::Event& event) {
+    if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
+        if (route_plan_handoff_key(*key)) {
+            mark_dirty();
+            return true;
+        }
+    }
     if (actor_picker_.is_open()) {
         if (const auto* key = std::get_if<tuinator::KeyPress>(&event)) {
             if (route_actor_picker_key(*key)) {
@@ -2061,6 +2114,12 @@ void MessageComposer::for_each_descendant(const std::function<void(tuinator::Wid
     }
     visitor(&palette_);
     palette_.for_each_descendant(visitor);
+    if (plan_mode_) {
+        visitor(&plan_badge_mark_);
+    }
+    if (plan_mode_ && plan_ready_) {
+        visitor(&plan_handoff_mark_);
+    }
     Widget::for_each_descendant(visitor);
 }
 
@@ -2071,6 +2130,12 @@ void MessageComposer::for_each_descendant(const std::function<void(const tuinato
     }
     visitor(&palette_);
     palette_.for_each_descendant(visitor);
+    if (plan_mode_) {
+        visitor(&plan_badge_mark_);
+    }
+    if (plan_mode_ && plan_ready_) {
+        visitor(&plan_handoff_mark_);
+    }
     Widget::for_each_descendant(visitor);
 }
 
@@ -2505,6 +2570,16 @@ void MessageComposer::rebuild_palette_rows(const std::string& filter) {
         rows.push_back(std::move(r));
     }
 
+    {
+        ComposerPaletteRow r;
+        r.id = "mode.plan";
+        r.section = "attach";
+        r.icon = kNfBolt;
+        r.title = "Plan";
+        r.active = plan_mode_;
+        rows.push_back(std::move(r));
+    }
+
     // ── TOOLS section (bottom, mutually exclusive) ──────────────────────────
     {
         ComposerPaletteRow r;
@@ -2627,7 +2702,12 @@ void MessageComposer::handle_palette_select(const std::string& row_id) {
         close_palette();
         return;
     } else if (row_id == "mode.plan") {
-        replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "plan", "Plan", "", ui_accent()});
+        activate_plan_mode();
+        close_palette();
+        if (on_plan_handoff_) {
+            on_plan_handoff_("/plan on");
+        }
+        return;
     } else if (row_id == "mode.debug") {
         replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "debug", "Debug", "", ui_accent()});
     } else if (row_id == "mode.ask") {
@@ -2757,6 +2837,16 @@ void MessageComposer::remove_chip_at(std::size_t index) {
     }
     if (removed.kind == ComposerChipKind::Thinking) {
         pending_cot_.clear();
+    }
+    if (removed.kind == ComposerChipKind::AgentMode && removed.id == "plan") {
+        plan_mode_ = false;
+        plan_ready_ = false;
+        if (input_ != nullptr) {
+            input_->set_plan_mode_border(false);
+        }
+        if (on_plan_handoff_) {
+            on_plan_handoff_("/plan exit");
+        }
     }
     mark_layout_dirty();
     mark_dirty();
@@ -3290,6 +3380,33 @@ bool MessageComposer::try_consume_paste_event(const std::string& pasted) {
     }
 
     return false;
+}
+
+void MessageComposer::activate_plan_mode() {
+    set_plan_mode(true, plan_ready_);
+}
+
+void MessageComposer::set_plan_mode(bool enabled, bool plan_ready) {
+    plan_mode_ = enabled;
+    plan_ready_ = enabled && plan_ready;
+    if (input_ != nullptr) {
+        input_->set_plan_mode_border(plan_mode_);
+    }
+    if (plan_mode_) {
+        replace_agent_mode_chip(chips_, {ComposerChipKind::AgentMode, "plan", "Plan", "", ui_accent()});
+    } else {
+        chips_.erase(std::remove_if(chips_.begin(), chips_.end(),
+                                    [](const ComposerChip& c) {
+                                        return c.kind == ComposerChipKind::AgentMode && c.id == "plan";
+                                    }),
+                     chips_.end());
+    }
+    mark_layout_dirty();
+    mark_dirty();
+}
+
+void MessageComposer::set_on_plan_handoff(std::function<void(const std::string&)> handler) {
+    on_plan_handoff_ = std::move(handler);
 }
 
 void MessageComposer::register_slash_command(SlashCommandSpec spec) {

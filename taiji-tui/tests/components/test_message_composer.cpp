@@ -544,6 +544,7 @@ TAIJI_TUI_TEST(composer_plus_menu_shows_attach_and_tools_left_aligned_without_ch
     const int file_y = find_row_containing(lines, "File or Folder");
     const int image_y = find_row_containing(lines, "Image");
     const int pack_y = find_row_containing(lines, "Pack");
+    const int plan_y = find_row_containing(lines, "Plan");
     const int tools_y = find_row_containing(lines, "TOOLS");
     const int web_y = find_row_containing(lines, "Web Search");
     const int deep_y = find_row_containing(lines, "Deep Research");
@@ -557,9 +558,9 @@ TAIJI_TUI_TEST(composer_plus_menu_shows_attach_and_tools_left_aligned_without_ch
     TAIJI_TUI_CHECK(top_border_row.find("╭") != std::string::npos);
     TAIJI_TUI_CHECK(top_border_row.find("╮") != std::string::npos);
 
-    TAIJI_TUI_CHECK(attach_y >= 0 && file_y >= 0 && image_y >= 0 && pack_y >= 0);
+    TAIJI_TUI_CHECK(attach_y >= 0 && file_y >= 0 && image_y >= 0 && pack_y >= 0 && plan_y >= 0);
     TAIJI_TUI_CHECK(tools_y >= 0 && web_y >= 0 && deep_y >= 0 && create_img_y >= 0);
-    if (attach_y < 0 || file_y < 0 || image_y < 0 || pack_y < 0 ||
+    if (attach_y < 0 || file_y < 0 || image_y < 0 || pack_y < 0 || plan_y < 0 ||
         tools_y < 0 || web_y < 0 || deep_y < 0 || create_img_y < 0) {
         restore_composer_test_theme();
         return;
@@ -570,9 +571,10 @@ TAIJI_TUI_TEST(composer_plus_menu_shows_attach_and_tools_left_aligned_without_ch
     TAIJI_TUI_CHECK(file_y == attach_y + 1);
     TAIJI_TUI_CHECK(image_y == file_y + 1);
     TAIJI_TUI_CHECK(pack_y == image_y + 1);
+    TAIJI_TUI_CHECK(plan_y == pack_y + 1);
     // Single thin divider line between ATTACH and TOOLS (no extra blank lines above/below it).
-    TAIJI_TUI_CHECK(tools_y == pack_y + 2);
-    TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(pack_y + 1)].find("─") != std::string::npos);
+    TAIJI_TUI_CHECK(tools_y == plan_y + 2);
+    TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(plan_y + 1)].find("─") != std::string::npos);
     TAIJI_TUI_CHECK(web_y == tools_y + 1);
     TAIJI_TUI_CHECK(deep_y == web_y + 1);
     TAIJI_TUI_CHECK(create_img_y == deep_y + 1);
@@ -585,6 +587,7 @@ TAIJI_TUI_TEST(composer_plus_menu_shows_attach_and_tools_left_aligned_without_ch
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(file_y)].find("▸") != std::string::npos);
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(image_y)].find("▸") != std::string::npos);
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(pack_y)].find("▸") != std::string::npos);
+    TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(plan_y)].find("▸") == std::string::npos);
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(web_y)].find("▸") == std::string::npos);
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(deep_y)].find("▸") == std::string::npos);
     TAIJI_TUI_CHECK(lines[static_cast<std::size_t>(create_img_y)].find("▸") == std::string::npos);
@@ -1100,4 +1103,156 @@ TAIJI_TUI_TEST(composer_attach_image_path_async_shows_placeholder_then_loads) {
 
     std::error_code ec;
     fs::remove(tmp_png, ec);
+}
+
+TAIJI_TUI_TEST(composer_plus_menu_plan_enters_read_only_mode) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+
+    auto root = std::make_unique<tuinator::VBox>();
+    auto spacer = std::make_unique<tuinator::Label>("");
+    spacer->set_flex(1);
+    root->add_child(std::move(spacer));
+    root->add_child(std::move(bar));
+
+    tuinator::testing::AppDriver driver({96, 26}, std::make_unique<TestOverlayShell>(std::move(root), mc));
+    driver.present();
+
+    std::string submitted;
+    mc->set_on_plan_handoff([&](const std::string& command) { submitted = command; });
+
+    click_left_at(driver, {mc->plus_bounds().x + 1, mc->plus_bounds().y});
+    TAIJI_TUI_CHECK(mc->is_palette_open());
+    auto lines = split_lines(driver.snapshot_text());
+    const int plan_y = find_row_containing(lines, "Plan");
+    TAIJI_TUI_CHECK(plan_y >= 0);
+    if (plan_y < 0) {
+        return;
+    }
+    click_left_at(driver, {mc->palette_panel_bounds().x + 4, plan_y});
+
+    TAIJI_TUI_CHECK(mc->plan_mode());
+    TAIJI_TUI_CHECK(submitted == "/plan on");
+    const std::string snap = driver.snapshot_text();
+    TAIJI_TUI_CHECK(snap.find("Read only") == std::string::npos);
+    TAIJI_TUI_CHECK(snap.find("PLAN · READ-ONLY") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(composer_plan_mode_does_not_print_read_only_inside_the_prompt) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+
+    tuinator::testing::AppDriver driver({90, 16}, std::move(bar));
+    driver.present();
+
+    const std::string idle = driver.snapshot_text();
+    TAIJI_TUI_CHECK(idle.find("Read only") == std::string::npos);
+    TAIJI_TUI_CHECK(idle.find("PLAN · READ-ONLY") == std::string::npos);
+
+    mc->set_plan_mode(true, false);
+    driver.present();
+    const std::string planning = driver.snapshot_text();
+    TAIJI_TUI_CHECK(mc->plan_mode());
+    TAIJI_TUI_CHECK(planning.find("Read only") == std::string::npos);
+    TAIJI_TUI_CHECK(planning.find("PLAN · READ-ONLY") == std::string::npos);
+
+    mc->set_plan_mode(true, true);
+    driver.present();
+    const std::string ready = driver.snapshot_text();
+    TAIJI_TUI_CHECK(mc->plan_mode());
+    TAIJI_TUI_CHECK(ready.find("Read only") == std::string::npos);
+    TAIJI_TUI_CHECK(ready.find("PLAN · READ-ONLY") == std::string::npos);
+    TAIJI_TUI_CHECK(ready.find("[1] Approve") != std::string::npos);
+}
+
+TAIJI_TUI_TEST(composer_removing_plan_chip_leaves_plan_mode) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    mc->text_input()->set_model_info("qwen3.8_27b", "llama");
+    bar->set_composer(std::move(composer));
+
+    auto root = std::make_unique<tuinator::VBox>();
+    auto spacer = std::make_unique<tuinator::Label>("");
+    spacer->set_flex(1);
+    root->add_child(std::move(spacer));
+    root->add_child(std::move(bar));
+
+    tuinator::testing::AppDriver driver({100, 26}, std::make_unique<TestOverlayShell>(std::move(root), mc));
+    driver.present();
+
+    std::string submitted;
+    mc->set_on_plan_handoff([&](const std::string& command) { submitted = command; });
+    mc->set_plan_mode(true, false);
+    driver.present();
+
+    TAIJI_TUI_CHECK(mc->plan_mode());
+    TAIJI_TUI_CHECK(!mc->chips().empty());
+    const tuinator::Rect pill_b = mc->tool_pill_bounds(0);
+    TAIJI_TUI_CHECK(pill_b.width > 0 && pill_b.height == 1);
+    move_mouse_to(driver, {pill_b.x + pill_b.width / 2, pill_b.y});
+    const auto hover_lines = split_lines(driver.snapshot_text());
+    TAIJI_TUI_CHECK(hover_lines[static_cast<std::size_t>(pill_b.y)].find("×") != std::string::npos);
+    click_left_at(driver, {pill_b.x + pill_b.width / 2, pill_b.y});
+
+    TAIJI_TUI_CHECK(!mc->plan_mode());
+    TAIJI_TUI_CHECK(submitted == "/plan exit");
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Read only") == std::string::npos);
+}
+
+TAIJI_TUI_TEST(composer_removing_a_tool_chip_keeps_plan_mode) {
+    auto bar = std::make_unique<ChatInputBar>();
+    auto composer = taiji::ui::test_scenes::make_message_composer();
+    MessageComposer* mc = composer.get();
+    bar->set_composer(std::move(composer));
+
+    auto root = std::make_unique<tuinator::VBox>();
+    auto spacer = std::make_unique<tuinator::Label>("");
+    spacer->set_flex(1);
+    root->add_child(std::move(spacer));
+    root->add_child(std::move(bar));
+
+    tuinator::testing::AppDriver driver({96, 26}, std::make_unique<TestOverlayShell>(std::move(root), mc));
+    driver.present();
+
+    std::string submitted;
+    mc->set_on_plan_handoff([&](const std::string& command) { submitted = command; });
+    mc->set_plan_mode(true, false);
+    driver.present();
+
+    click_left_at(driver, {mc->plus_bounds().x + 1, mc->plus_bounds().y});
+    auto lines = split_lines(driver.snapshot_text());
+    const int web_y = find_row_containing(lines, "Web Search");
+    TAIJI_TUI_CHECK(web_y >= 0);
+    if (web_y < 0) {
+        return;
+    }
+    click_left_at(driver, {mc->palette_panel_bounds().x + 4, web_y});
+    TAIJI_TUI_CHECK(mc->plan_mode());
+
+    std::size_t web_tool = 0;
+    bool found_web = false;
+    std::size_t tool_i = 0;
+    for (const ComposerChip& chip : mc->chips()) {
+        if (!composer_chip_is_tool(chip.kind)) {
+            continue;
+        }
+        if (chip.kind == ComposerChipKind::WebSearch) {
+            web_tool = tool_i;
+            found_web = true;
+        }
+        ++tool_i;
+    }
+    TAIJI_TUI_CHECK(found_web);
+    const tuinator::Rect tool_b = mc->tool_pill_bounds(web_tool);
+    TAIJI_TUI_CHECK(tool_b.width > 0);
+    click_left_at(driver, {tool_b.x + 1, tool_b.y});
+
+    TAIJI_TUI_CHECK(mc->plan_mode());
+    TAIJI_TUI_CHECK(submitted.empty());
+    TAIJI_TUI_CHECK(driver.snapshot_text().find("Read only") == std::string::npos);
 }

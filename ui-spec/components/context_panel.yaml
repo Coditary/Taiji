@@ -152,6 +152,8 @@ vertical_slots:
         layout: "two_column_key_value"
         collapse_when_empty: true
         source: "agent_states[selected_agent_id]"
+        plan_mode: hidden
+        note: "AGENT STATE shows only the selected agent's state. Plan mode stays on the Plan chip in the composer."
 
       - id: todos
         test_id: session.todo-panel

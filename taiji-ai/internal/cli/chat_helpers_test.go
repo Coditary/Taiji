@@ -13,7 +13,7 @@ func TestPrintChatHelpListsCommands(t *testing.T) {
 	var buf bytes.Buffer
 	printChatHelp(&buf)
 	out := buf.String()
-	for _, cmd := range []string{"/exit", "/provider", "/compact"} {
+	for _, cmd := range []string{"/exit", "/provider", "/compact", "/plan"} {
 		if !strings.Contains(out, cmd) {
 			t.Fatalf("missing %q in help:\n%s", cmd, out)
 		}

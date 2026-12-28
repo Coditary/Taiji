@@ -91,11 +91,53 @@ func TestFilterProviderToolsRespectsAllowDeny(t *testing.T) {
 func TestApplyInteractionModeToolsPlan(t *testing.T) {
 	in := []provider.ToolDef{{Name: "grep"}, {Name: "switch_agent_mode"}, {Name: "read_file"}}
 	out := applyInteractionModeTools(in, "plan")
-	if len(out) != 1 || out[0].Name != "switch_agent_mode" {
-		t.Fatalf("plan mode: %#v", out)
+	if len(out) != 2 {
+		t.Fatalf("plan mode should keep exploration tools and hide mode unlock: %#v", out)
 	}
 	if got := applyInteractionModeTools(in, "agent"); len(got) != 3 {
 		t.Fatalf("agent mode: len=%d", len(got))
+	}
+}
+
+func TestApplyInteractionModeToolsPlanBlocksMutations(t *testing.T) {
+	in := []provider.ToolDef{
+		{Name: "ask_user"},
+		{Name: "list_dir"},
+		{Name: "write_file"},
+		{Name: "edit_file"},
+		{Name: "shell"},
+		{Name: "switch_agent_mode"},
+	}
+	out := applyInteractionModeTools(in, "plan")
+	got := map[string]bool{}
+	for _, d := range out {
+		got[d.Name] = true
+	}
+	for _, name := range []string{"ask_user", "list_dir"} {
+		if !got[name] {
+			t.Fatalf("plan mode missing %s: %#v", name, out)
+		}
+	}
+	for _, name := range []string{"write_file", "edit_file", "shell", "switch_agent_mode"} {
+		if got[name] {
+			t.Fatalf("plan mode must block %s: %#v", name, out)
+		}
+	}
+
+	mcp := applyInteractionModeTools([]provider.ToolDef{
+		{Name: "docs__read_file"},
+		{Name: "docs__write_file"},
+		{Name: "docs__grep"},
+	}, "plan")
+	mcpGot := map[string]bool{}
+	for _, d := range mcp {
+		mcpGot[d.Name] = true
+	}
+	if !mcpGot["docs__read_file"] || !mcpGot["docs__grep"] {
+		t.Fatalf("plan mode should keep MCP read tools: %#v", mcp)
+	}
+	if mcpGot["docs__write_file"] {
+		t.Fatalf("plan mode must block MCP write tools: %#v", mcp)
 	}
 }
 

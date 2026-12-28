@@ -23,12 +23,44 @@ func TestSwitchAgentModeUpdatesSession(t *testing.T) {
 		t.Fatalf("mode=%q out=%q", sess.State.Settings.InteractionMode, out)
 	}
 
-	out, err = (SwitchAgentMode{}).Run(ctx, map[string]any{"mode": "AGENT"})
+	if _, err = (SwitchAgentMode{}).Run(ctx, map[string]any{"mode": "AGENT"}); err == nil {
+		t.Fatal("plan mode must stay locked until the user approves or exits")
+	}
+	if sess.State.Settings.InteractionMode != "plan" {
+		t.Fatalf("mode=%q", sess.State.Settings.InteractionMode)
+	}
+}
+
+func TestSwitchAgentModeFromAgentToPlan(t *testing.T) {
+	root := t.TempDir()
+	sess, err := session.New(root, "to-plan", "dummy", "chat")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.State.Settings.InteractionMode != "agent" {
+	sess.State.Settings.InteractionMode = "agent"
+	ctx := session.WithActiveSession(context.Background(), sess)
+	out, err := (SwitchAgentMode{}).Run(ctx, map[string]any{"mode": "plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out == "" || sess.State.Settings.InteractionMode != "plan" {
 		t.Fatalf("mode=%q out=%q", sess.State.Settings.InteractionMode, out)
+	}
+}
+
+func TestSwitchAgentModeStayingInAgentIsAllowed(t *testing.T) {
+	root := t.TempDir()
+	sess, err := session.New(root, "stay-agent", "dummy", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.State.Settings.InteractionMode = "agent"
+	ctx := session.WithActiveSession(context.Background(), sess)
+	if _, err := (SwitchAgentMode{}).Run(ctx, map[string]any{"mode": "agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if sess.State.Settings.InteractionMode != "agent" {
+		t.Fatalf("mode=%q", sess.State.Settings.InteractionMode)
 	}
 }
 

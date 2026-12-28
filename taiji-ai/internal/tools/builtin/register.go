@@ -34,4 +34,5 @@ func Register(r *tools.Registry) {
 	r.Register(UpdateGoal{})
 	r.Register(SetActiveBranch{})
 	r.Register(SwitchAgentMode{})
+	r.Register(WritePlan{})
 }

@@ -4,8 +4,8 @@ import (
 	"sort"
 	"strings"
 
-	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/agent"
+	taijicfg "github.com/coditary/taiji/internal/config"
 	"github.com/coditary/taiji/internal/decisions"
 	"github.com/coditary/taiji/internal/events"
 	"github.com/coditary/taiji/internal/modelref"
@@ -55,21 +55,21 @@ type CapabilitiesMeta struct {
 
 // ContextPanelSnapshot is the right-sidebar aggregate payload.
 type ContextPanelSnapshot struct {
-	ContextTokens    int                 `json:"context_tokens"`
-	ContextWindow    int                 `json:"context_window"`
-	ContextUsedPct   float64             `json:"context_used_pct"`
-	InputTokens      int                 `json:"input_tokens"`
-	OutputTokens     int                 `json:"output_tokens"`
-	EstimatedCostUSD float64             `json:"estimated_cost_usd"`
-	TokensPerSec     float64             `json:"tokens_per_sec"`
-	IsLocalProvider  bool                `json:"is_local_provider"`
-	ModelLabel       string              `json:"model_label"`
-	ProviderLabel    string              `json:"provider_label"`
-	ThinkingMode     string              `json:"thinking_mode"`
-	ActiveSkills     []string            `json:"active_skills"`
-	AvailableSkills  []NamedItem         `json:"available_skills"`
-	Decisions        []NamedItem         `json:"decisions"`
-	LSP              []NamedItem         `json:"lsp"`
+	ContextTokens     int                          `json:"context_tokens"`
+	ContextWindow     int                          `json:"context_window"`
+	ContextUsedPct    float64                      `json:"context_used_pct"`
+	InputTokens       int                          `json:"input_tokens"`
+	OutputTokens      int                          `json:"output_tokens"`
+	EstimatedCostUSD  float64                      `json:"estimated_cost_usd"`
+	TokensPerSec      float64                      `json:"tokens_per_sec"`
+	IsLocalProvider   bool                         `json:"is_local_provider"`
+	ModelLabel        string                       `json:"model_label"`
+	ProviderLabel     string                       `json:"provider_label"`
+	ThinkingMode      string                       `json:"thinking_mode"`
+	ActiveSkills      []string                     `json:"active_skills"`
+	AvailableSkills   []NamedItem                  `json:"available_skills"`
+	Decisions         []NamedItem                  `json:"decisions"`
+	LSP               []NamedItem                  `json:"lsp"`
 	Agents            []AgentEntry                 `json:"agents"`
 	AgentStates       map[string]string            `json:"agent_states"`
 	AgentStateEntries map[string]map[string]string `json:"agent_state_entries"`
@@ -78,16 +78,18 @@ type ContextPanelSnapshot struct {
 	ContextBreakdown  []session.ContextUsageItem   `json:"context_breakdown"`
 	Capabilities      CapabilitiesMeta             `json:"capabilities"`
 	Todos             []builtin.TodoItem           `json:"todos"`
-	HUDLine          string              `json:"hud_line"`
-	Graph            *session.GraphView  `json:"graph,omitempty"`
+	HUDLine           string                       `json:"hud_line"`
+	Graph             *session.GraphView           `json:"graph,omitempty"`
+	InteractionMode   string                       `json:"interaction_mode,omitempty"`
+	PlanReady         bool                         `json:"plan_ready,omitempty"`
 }
 
 func emptyContextPanel() ContextPanelSnapshot {
 	return ContextPanelSnapshot{
-		ActiveSkills:    []string{},
-		AvailableSkills: []NamedItem{},
-		Decisions:       []NamedItem{},
-		LSP:             []NamedItem{},
+		ActiveSkills:      []string{},
+		AvailableSkills:   []NamedItem{},
+		Decisions:         []NamedItem{},
+		LSP:               []NamedItem{},
 		Agents:            []AgentEntry{},
 		AgentStates:       map[string]string{},
 		AgentStateEntries: map[string]map[string]string{},
@@ -148,6 +150,11 @@ func BuildContextPanelSnapshot(rt *runtime.Runtime, projectRoot string, sess *se
 	}
 	out.ProviderLabel = providerID
 	out.ThinkingMode = strings.TrimSpace(sess.State.Settings.ChainOfThought)
+	out.InteractionMode = strings.TrimSpace(sess.State.Settings.InteractionMode)
+	if out.InteractionMode == "" {
+		out.InteractionMode = "agent"
+	}
+	out.PlanReady = sess.State.Plan != nil && strings.TrimSpace(sess.State.Plan.Goal) != ""
 
 	sk := skills.ActiveFromMessages(sess.State.Messages)
 	if len(sk) > 0 {
@@ -285,6 +292,11 @@ func BuildChatOnlyContextPanelSnapshot(rt *runtime.Runtime, sess *session.Sessio
 	}
 	out.ProviderLabel = providerID
 	out.ThinkingMode = strings.TrimSpace(sess.State.Settings.ChainOfThought)
+	out.InteractionMode = strings.TrimSpace(sess.State.Settings.InteractionMode)
+	if out.InteractionMode == "" {
+		out.InteractionMode = "agent"
+	}
+	out.PlanReady = sess.State.Plan != nil && strings.TrimSpace(sess.State.Plan.Goal) != ""
 	br := agent.EstimateContextUsage(agent.RunRequest{
 		Session: sess,
 		Config:  cfg,

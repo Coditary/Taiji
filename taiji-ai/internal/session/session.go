@@ -27,6 +27,7 @@ type State struct {
 	Settings          Settings           `json:"settings,omitempty"`
 	Graph             *GraphSession      `json:"graph,omitempty"`
 	PendingPermission *PendingPermission `json:"pending_permission,omitempty"`
+	Plan              *PlanArtifact      `json:"plan,omitempty"`
 }
 
 // Stats aggregates usage for a session.
